@@ -163,3 +163,64 @@ def test_fluid_grid_seabed_and_tied_gradients(gravity):
     kernels=[api.compute_kernels(s,basis='stiffness',outputs=('hv_ratio',)).gradients['hv_ratio'].reshape(-1,6) for s in solutions]
     # Solid parameters and halfspace; fluid stiffness components are constrained.
     np.testing.assert_allclose(np.stack([kernels[1][2]+kernels[1][3],kernels[1][4]]),kernels[0][1:],rtol=1e-5,atol=1e-9)
+
+
+def test_surface_displacement_zeros_both_pivots_regular():
+    """Verify the two-branch free-surface Rayleigh initialization at both
+    horizontal-zero (y3=0, vertical pivot) and vertical-zero (y1=0, horizontal
+    pivot) points: eigenfunctions, variational kernels, and variational Hessian
+    must remain finite and agree with independent references."""
+    l, _, hs = stack()
+
+    # 1) Horizontal-displacement zero (y3(0) = 0, eps = 0 -> vertical pivot |Y14| >= |Y23|).
+    period_h0 = 4.4
+    h_y3_zero = brentq(lambda v: solve(l, [v], hs, period_h0)[1], 0.96, 1.1, xtol=1e-12)
+    mats_y3 = [api.Material(p.rho, p.c11, p.c33, p.c13, p.c44, p.c66) for p in l + [hs]]
+    model_y3 = api.create_layer_cake_model(mats_y3[:-1], [h_y3_zero], mats_y3[-1])
+    sol_y3 = api.compute_dispersion(model_y3, period=period_h0, outputs=('phase_velocity', 'group_velocity', 'hv_ratio'))
+    assert abs(sol_y3.hv_ratio) < 1e-8
+    hess_var_y3 = api.compute_hessian(sol_y3, basis='velocity_iso', options=api.Options(method='variational_ad'))
+    hess_ad_y3 = api.compute_hessian(sol_y3, basis='velocity_iso', options=api.Options(method='ad'))
+    assert np.all(np.isfinite(hess_var_y3.hessian))
+    np.testing.assert_allclose(hess_var_y3.hessian, hess_ad_y3.hessian, rtol=1e-4, atol=1e-7)
+
+    # 2) Vertical-displacement zero (y1(0) = 0, 1/eps = 0 -> horizontal pivot |Y23| > |Y14|).
+    # Bisect the unnormalized mode-count jump (0 -> 1) so the root is located
+    # cleanly even right at the Y_14 = 0 pole where Y_24/|Y_14| has a 0/|0| jump.
+    def root_by_mode_count(p):
+        w = 2.0 * math.pi / p
+        lo, hi = 2.2, 2.6
+        for _ in range(52):
+            mid = 0.5 * (lo + hi)
+            if raw.calculate_mode_count(l, [1.0], hs, w, mid, 'Rayleigh') == 0:
+                lo = mid
+            else:
+                hi = mid
+        c = 0.5 * (lo + hi)
+        ef0 = raw.compute_eigenfunctions_rayleigh(l, [1.0], hs, w, c, 4)
+        # Return y1(0)/y3(0) = 1/eps, which is smooth through y1(0) = 0.
+        return c, float(np.real(ef0['uz'][0]) / np.real(ef0['ur'][0]))
+
+    period_y1_zero = brentq(lambda p: root_by_mode_count(p)[1], 7.8, 8.0, xtol=1e-11)
+    c_y1, inv_e_y1 = root_by_mode_count(period_y1_zero)
+    assert abs(inv_e_y1) < 1e-7
+    w_y1 = 2.0 * math.pi / period_y1_zero
+    ef = raw.compute_eigenfunctions_rayleigh(l, [1.0], hs, w_y1, c_y1, 8)
+    assert np.all(np.isfinite(np.real(ef['ur']))) and np.all(np.isfinite(np.real(ef['uz'])))
+    assert abs(ef['ur'][0]) > 0.5 and abs(ef['uz'][0]) < 1e-6
+
+    # Public API check on the horizontal-pivot branch (T=7.93 s, |hv| ~ 640 => |Y23/Y14| > 4e5),
+    # exercising vertical_pivot=False in both eigenfunction reconstruction and variational AD.
+    model_y1 = api.create_layer_cake_model(mats_y3[:-1], [1.0], mats_y3[-1])
+    sol_y1 = api.compute_dispersion(model_y1, period=7.93, outputs=('phase_velocity', 'group_velocity'))
+    kern_var = api.compute_kernels(sol_y1, basis='velocity_iso', outputs=('phase_velocity', 'group_velocity'),
+                                   options=api.Options(method='variational'))
+    kern_ad = api.compute_kernels(sol_y1, basis='velocity_iso', outputs=('phase_velocity', 'group_velocity'),
+                                  options=api.Options(method='ad'))
+    for q in ('phase_velocity', 'group_velocity'):
+        assert np.all(np.isfinite(kern_var.gradients[q]))
+        np.testing.assert_allclose(kern_var.gradients[q], kern_ad.gradients[q], rtol=1e-5, atol=1e-8)
+    hess_var_y1 = api.compute_hessian(sol_y1, basis='velocity_iso', options=api.Options(method='variational_ad'))
+    hess_ad_y1 = api.compute_hessian(sol_y1, basis='velocity_iso', options=api.Options(method='ad'))
+    assert np.all(np.isfinite(hess_var_y1.hessian))
+    np.testing.assert_allclose(hess_var_y1.hessian, hess_ad_y1.hessian, rtol=1e-4, atol=1e-7)

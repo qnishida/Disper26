@@ -2722,6 +2722,14 @@ BranModeCountResult calculateBranModeCountRayleighSolid(
     int signed_liquid = 0;
     Eigen::Matrix<double, 2, 1> Z;
 
+    // Track final free-surface secular value, derivative, and conjugate so an
+    // exiting crossing shifted just outside z=0 by roundoff (matching Love's
+    // 1e-8 km boundary tolerance) is still recognized on exact cap-over-LVZ roots.
+    double surface_secular = 0.0;
+    double surface_derivative = 0.0;
+    double surface_conjugate = 0.0;
+    bool have_surface_state = false;
+
     // Crossing depths are tracked as cumulative height above the halfspace top
     // so that the dedup in countBranHermiteCrossings compares positions in one
     // global coordinate; per-layer local depths would collide across layers.
@@ -2768,6 +2776,12 @@ BranModeCountResult calculateBranModeCountRayleighSolid(
                 Y = top.first;
                 bottom_val = top.first;
                 bottom_der = top.second;
+                if (i == 0 && step == num_steps - 1) {
+                    surface_secular = y2;
+                    surface_derivative = dy2;
+                    surface_conjugate = c2;
+                    have_surface_state = true;
+                }
                 double max_val = 0.0;
                 for (int m = 0; m < 5; ++m) max_val = std::max(max_val, std::abs(Y(m)));
                 if (max_val > 1.0e10) {
@@ -2838,14 +2852,17 @@ BranModeCountResult calculateBranModeCountRayleighSolid(
         depth_offset += thicknesses[i];
     }
 
-    int endpoint_correction = 0;
+    bool surface_crossing = false;
     // The initial contribution already accounts for the halfspace Rayleigh
     // root, so use the same surface convention on both sides of that root.
+    // Subtract a free-surface crossing only when it is an entering crossing
+    // (contribution < 0 for solid Rayleigh, contribution > 0 for supercritical
+    // fluid Rayleigh); retain exiting crossings in an evanescent cap over an LVZ.
     if (!result.crossings.empty() && !layers.empty()) {
         const auto& last = result.crossings.back();
         // depth_offset now equals the total stack height, i.e. the free surface.
         if (last.layer_index == 0 && std::abs(last.local_depth_km - depth_offset) < 1.0e-6) {
-            endpoint_correction = 1;
+            surface_crossing = true;
         }
     }
     if (in_liquid_mode) {
@@ -2855,7 +2872,7 @@ BranModeCountResult calculateBranModeCountRayleighSolid(
         // pairs (e.g. grazing zeros) that an unsigned tally would count.
         int s_solid = result.initial_signed_count + result.signed_count - signed_liquid;
         int s_liquid = signed_liquid;
-        if (endpoint_correction != 0 && !result.crossings.empty()) {
+        if (surface_crossing && result.crossings.back().contribution > 0) {
             // The free-surface crossing (layer 0) belongs to the fluid regime.
             s_liquid -= result.crossings.back().contribution;
         }
@@ -2865,8 +2882,19 @@ BranModeCountResult calculateBranModeCountRayleighSolid(
         result.n_integer = crossing_count;
     } else {
         result.calibrated_signed_count = result.initial_signed_count + result.signed_count;
-        if (endpoint_correction != 0 && !result.crossings.empty()) {
+        if (surface_crossing && result.crossings.back().contribution < 0) {
             result.calibrated_signed_count -= result.crossings.back().contribution;
+        } else if (!surface_crossing && have_surface_state &&
+                   std::abs(surface_derivative) > 1.0e-30) {
+            // An exiting crossing (conjugate * dy < 0 -> contribution +1)
+            // sitting at z = 0 can be nudged by ~1e-13 km past the free surface
+            // by substep roundoff on an exact root; retain it within Love's
+            // 1e-8 km boundary window.
+            const double s_ext = -surface_secular / surface_derivative;
+            if (s_ext > 0.0 && s_ext < 1.0e-8 &&
+                surface_conjugate * surface_derivative < 0.0) {
+                result.calibrated_signed_count += 1;
+            }
         }
         result.n_integer = std::abs(result.calibrated_signed_count);
     }
@@ -3098,7 +3126,11 @@ BranModeCountResult calculateBranModeCountLoveSolid(
     if (!result.crossings.empty() && !layers.empty()) {
         const auto& last = result.crossings.back();
         // depth_offset now equals the total stack height, i.e. the free surface.
-        if (last.layer_index == 0 && std::abs(last.local_depth_km - depth_offset) < 1.0e-6) {
+        // Subtract only entering crossings (contribution < 0); retain exiting
+        // crossings (contribution > 0) in an evanescent cap over an LVZ.
+        if (last.layer_index == 0 &&
+            std::abs(last.local_depth_km - depth_offset) < 1.0e-6 &&
+            last.contribution < 0) {
             result.calibrated_signed_count -= last.contribution;
         }
     }

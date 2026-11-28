@@ -135,9 +135,57 @@ def test_bran_mode_count_reports_unsupported_fluid_love_cases():
         assert "liquid" in str(exc)
 
 
+def test_bran_mode_count_cap_over_lvz_exiting_surface_crossing():
+    """High-velocity surface cap over an LVZ places an exiting crossing (+1) at
+    the free surface on exact trapped-mode roots with beta_LVZ < c0 < beta_cap.
+    Only entering surface crossings may be subtracted; exiting ones must stay."""
+    cap = dp.create_isotropic_parameters(4.0, 6.8, 2.9)
+    lvz = dp.create_isotropic_parameters(2.0, 3.6, 2.3)
+    hs = dp.create_isotropic_parameters(4.5, 7.8, 3.2)
+    layers = [cap, lvz]
+    thicknesses = [2.0, 6.0]
+    omega = 2.0 * math.pi * 0.35
+
+    for wave in ("Love", "Rayleigh"):
+        roots = dp.search_roots(layers, thicknesses, hs, omega, 1.8, 4.45, 800, wave)
+        evanescent_cap_roots = [(idx, c0) for idx, c0 in enumerate(roots) if 2.0 < c0 < 3.95]
+        assert len(evanescent_cap_roots) >= 2, f"Expected >=2 evanescent-cap roots for {wave}, got {roots}"
+
+        for expected_mode, c0 in evanescent_cap_roots:
+            # Polish c0 tightly so the zero sits directly on the free surface z=0.
+            lo, hi = c0 - 1e-6, c0 + 1e-6
+            flo = dp.compute_dispersion_value(layers, thicknesses, hs, omega, lo, wave)
+            fhi = dp.compute_dispersion_value(layers, thicknesses, hs, omega, hi, wave)
+            assert flo * fhi <= 0.0
+            for _ in range(60):
+                mid = 0.5 * (lo + hi)
+                fmid = dp.compute_dispersion_value(layers, thicknesses, hs, omega, mid, wave)
+                if flo * fmid <= 0.0:
+                    hi, fhi = mid, fmid
+                else:
+                    lo, flo = mid, fmid
+            c_exact = 0.5 * (lo + hi)
+
+            count_at_root = dp.calculate_mode_count(layers, thicknesses, hs, omega, c_exact, wave)
+            debug = dp.debug_mode_count_crossings(layers, thicknesses, hs, omega, c_exact, wave)
+            assert_aliases_agree(layers, thicknesses, hs, omega, c_exact, wave, count_at_root)
+            assert debug["status"] == "ok"
+            assert count_at_root == expected_mode, (
+                f"{wave} mode {expected_mode} at c={c_exact:.12f}: got {count_at_root}, "
+                f"debug={debug}"
+            )
+
+            dc = 1e-4
+            n_below = dp.calculate_mode_count(layers, thicknesses, hs, omega, c_exact - dc, wave)
+            n_above = dp.calculate_mode_count(layers, thicknesses, hs, omega, c_exact + dc, wave)
+            assert n_below == expected_mode
+            assert n_above == expected_mode + 1
+
+
 if __name__ == "__main__":
     test_bran_mode_count_debug_runs_on_solid_rayleigh_roots()
     test_bran_mode_count_debug_runs_on_solid_love_roots()
     test_bran_mode_count_debug_runs_on_ocean_rayleigh_roots()
     test_bran_mode_count_reports_unsupported_fluid_love_cases()
+    test_bran_mode_count_cap_over_lvz_exiting_surface_crossing()
     print("OK")

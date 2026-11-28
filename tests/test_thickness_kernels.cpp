@@ -135,6 +135,54 @@ int main() {
         } else {
              cout << "SUCCESS: AD dc/dH matches FD." << endl;
         }
+
+        // Verify dU/dH (Section 6.3 Eq. 27) against central finite differences
+        // for both Rayleigh and Love waves.
+        auto check_dU_dH = [&](WaveType wave_type, const char* label) -> bool {
+            auto root_for = [&](double h, double f_hz, double c_hint) {
+                auto fn = [&](double c) {
+                    double w = 2.0 * M_PI * f_hz;
+                    return calculateDispersionFunction(layers, {h}, HS, w, c, wave_type)(4);
+                };
+                double cl = c_hint - 0.05, cr = c_hint + 0.05;
+                double fl = fn(cl);
+                for (int it = 0; it < 60; ++it) {
+                    double mid = 0.5 * (cl + cr);
+                    double fm = fn(mid);
+                    if (fl * fm <= 0.0) cr = mid; else { cl = mid; fl = fm; }
+                }
+                return 0.5 * (cl + cr);
+            };
+            auto group_vel_for = [&](double h, double c_hint) {
+                double c0 = root_for(h, freq, c_hint);
+                return calculateGroupVelocityFullAD(layers, {h}, HS, 2.0 * M_PI * freq, c0, wave_type);
+            };
+            auto f_wave = [&](double c) {
+                return calculateDispersionFunction(layers, thicknesses, HS, 2.0 * M_PI * freq, c, wave_type)(4);
+            };
+            auto wroots = searchRoots(f_wave, 1.5, 2.5, 0.01);
+            if (wroots.empty()) {
+                cerr << "FAILURE: no " << label << " root found." << endl;
+                return false;
+            }
+            double cw = wroots[0];
+            auto kw = computeSensitivityKernelsFullAD(layers, thicknesses, HS, freq, cw, wave_type, SensitivityMode::Isotropic, true);
+            double dU_ad = get_kernel_val(kw, "Thickness", 0, "U");
+            double dh_u = 1e-4;
+            double U_p = group_vel_for(H0 + dh_u, cw);
+            double U_m = group_vel_for(H0 - dh_u, cw);
+            double dU_fd = (U_p - U_m) / (2.0 * dh_u);
+            double rel_err = std::abs(dU_ad - dU_fd) / std::max(1.0, std::abs(dU_fd));
+            cout << label << " dU/dH AD=" << setprecision(12) << dU_ad
+                 << " FD=" << dU_fd << " rel_err=" << rel_err << endl;
+            if (!std::isfinite(dU_ad) || rel_err > 1e-6) {
+                cerr << "FAILURE: " << label << " AD dU/dH mismatch." << endl;
+                return false;
+            }
+            return true;
+        };
+        if (!check_dU_dH(WaveType::Rayleigh, "Rayleigh")) return 1;
+        if (!check_dU_dH(WaveType::Love, "Love")) return 1;
     }
 
     return 0;
