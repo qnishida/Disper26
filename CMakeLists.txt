@@ -2,8 +2,13 @@ cmake_minimum_required(VERSION 3.18)
 include("${CMAKE_CURRENT_LIST_DIR}/cmake/MacOSCompiler.cmake")
 project(Disper26 VERSION 0.1.106 LANGUAGES CXX)
 
-option(DISPER26_BUILD_TESTS "Build the C++ test executables" ON)
-option(DISPER26_BUILD_PYTHON "Build Python bindings when pybind11 is available" ON)
+include(GNUInstallDirs)
+set(_disper26_standalone OFF)
+if(CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)
+    set(_disper26_standalone ON)
+endif()
+option(DISPER26_BUILD_TESTS "Build the C++ test executables" ${_disper26_standalone})
+option(DISPER26_BUILD_PYTHON "Build Python bindings when pybind11 is available" ${_disper26_standalone})
 option(DISPER26_REQUIRE_PYTHON "Fail if Python bindings cannot be configured" OFF)
 option(DISPER26_EXPERIMENTAL_REAL_RAYLEIGH
     "Use real finite-layer arithmetic in Rayleigh phase values and integer counts" ON)
@@ -21,7 +26,6 @@ endif()
 option(DISPER26_BUILD_FORTRAN "Build the ISO_C_BINDING Fortran interface" OFF)
 if(DISPER26_BUILD_FORTRAN)
     enable_language(Fortran)
-    enable_testing()
 endif()
 
 # C++17 Standard (required for autodiff)
@@ -65,13 +69,6 @@ endif()
 message(STATUS "Disper26: using Eigen ${Eigen3_VERSION} from ${Eigen3_DIR}")
 
 # --- Use the same autodiff source for native and Python builds ---
-# Disable building autodiff's own tests, examples, docs, and Python bindings
-set(AUTODIFF_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-set(AUTODIFF_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
-set(AUTODIFF_BUILD_DOCS OFF CACHE BOOL "" FORCE)
-set(AUTODIFF_BUILD_PYTHON OFF CACHE BOOL "" FORCE)
-
-include(FetchContent)
 set(DISPER26_AUTODIFF_COMMIT b0a4feff5b2a61262e94305452ac53369fe35e75)
 # An explicit source override takes precedence over the populated submodule or
 # the source bundled in an sdist. Do not select a previous build's dependency.
@@ -86,14 +83,25 @@ if(FETCHCONTENT_SOURCE_DIR_AUTODIFF)
         message(FATAL_ERROR
             "FETCHCONTENT_SOURCE_DIR_AUTODIFF must name a complete autodiff source directory.")
     endif()
+    set(disper26_autodiff_SOURCE_DIR "${FETCHCONTENT_SOURCE_DIR_AUTODIFF}")
+else()
+    include(FetchContent)
+    FetchContent_Declare(disper26_autodiff
+        GIT_REPOSITORY https://github.com/autodiff/autodiff.git
+        GIT_TAG ${DISPER26_AUTODIFF_COMMIT}
+        # Only the headers are used. Skip the upstream CUDA and install rules.
+        SOURCE_SUBDIR autodiff/forward
+    )
+    FetchContent_MakeAvailable(disper26_autodiff)
 endif()
-FetchContent_Declare(
-    autodiff
-    GIT_REPOSITORY https://github.com/autodiff/autodiff.git
-    GIT_TAG ${DISPER26_AUTODIFF_COMMIT}
-)
-FetchContent_MakeAvailable(autodiff)
-message(STATUS "Disper26: autodiff source ${autodiff_SOURCE_DIR}")
+add_library(disper26_autodiff_headers INTERFACE)
+target_include_directories(disper26_autodiff_headers INTERFACE "${disper26_autodiff_SOURCE_DIR}")
+message(STATUS "Disper26: autodiff source ${disper26_autodiff_SOURCE_DIR}")
+
+if(DISPER26_BUILD_TESTS)
+    enable_language(C)
+    enable_testing()
+endif()
 
 # Add subdirectories
 add_subdirectory(src)
@@ -101,6 +109,17 @@ if(DISPER26_BUILD_FORTRAN)
     add_subdirectory(fortran)
 endif()
 if(DISPER26_BUILD_TESTS)
-    enable_testing()
     add_subdirectory(tests)
 endif()
+
+include(CMakePackageConfigHelpers)
+set(_disper26_cmake_dir "${CMAKE_INSTALL_LIBDIR}/cmake/Disper26")
+configure_package_config_file(cmake/Disper26Config.cmake.in
+    "${CMAKE_CURRENT_BINARY_DIR}/Disper26Config.cmake"
+    INSTALL_DESTINATION "${_disper26_cmake_dir}")
+write_basic_package_version_file("${CMAKE_CURRENT_BINARY_DIR}/Disper26ConfigVersion.cmake"
+    VERSION "${PROJECT_VERSION}" COMPATIBILITY ExactVersion)
+install(EXPORT Disper26Targets NAMESPACE disper26:: DESTINATION "${_disper26_cmake_dir}")
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/Disper26Config.cmake"
+              "${CMAKE_CURRENT_BINARY_DIR}/Disper26ConfigVersion.cmake"
+        DESTINATION "${_disper26_cmake_dir}")

@@ -10,7 +10,7 @@ from typing import Optional, Sequence
 import warnings
 
 import numpy as np
-from disper26py import _api
+from disper26py import __version__, _api
 
 Material = _api.Material
 Geometry = _api.Geometry

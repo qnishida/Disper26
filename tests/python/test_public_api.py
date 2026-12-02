@@ -39,6 +39,16 @@ class PublicAPI(unittest.TestCase):
         with self.assertRaisesRegex(dp.Error, "hessian.*error estimate"):
             dp.compute_hessian(self.solution, basis="velocity_iso", options=dp.Options(strict=True))
 
+    def test_interactive_api(self):
+        self.assertEqual(dp.__version__, raw.__version__)
+        self.assertIn("kind='layer_cake'", repr(self.model))
+        self.assertIn("period=5", repr(self.solution))
+        self.assertIn("convergence=", repr(self.solution.diagnostics))
+        help_text = dp.Options.__init__.__doc__
+        for name in vars(dp.Options):
+            if isinstance(getattr(dp.Options, name), property):
+                self.assertIn(name + "=", help_text)
+
     def test_read_only_properties_in_type_stub(self):
         stub = Path(dp.__file__).with_name("__init__.pyi")
         for cls in ast.parse(stub.read_text()).body:

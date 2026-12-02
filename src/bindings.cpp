@@ -1598,6 +1598,7 @@ py::dict py_computePhaseVelocityHessianRef(
 }
 
 PYBIND11_MODULE(disper26py, m) {
+    m.attr("__version__") = DISPER26_VERSION;
     disper26::api::python::register_api(m);
     m.doc() = "Python bindings for Disper26 VTI Dispersion Engine";
     py::enum_<SensitivityMode>(m, "SensitivityMode")

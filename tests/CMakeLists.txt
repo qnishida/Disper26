@@ -14,12 +14,18 @@ add_test(NAME dispersion_tracking_snapshot COMMAND test_dispersion_tracking_snap
 
 add_executable(test_dispersion_tracking test_dispersion_tracking.cpp)
 target_compile_options(test_dispersion_tracking PRIVATE ${DISPER26_MATH_FLAGS})
-target_link_libraries(test_dispersion_tracking PRIVATE Eigen3::Eigen autodiff::autodiff)
+target_link_libraries(test_dispersion_tracking PRIVATE Eigen3::Eigen disper26_autodiff_headers)
 add_test(NAME dispersion_tracking COMMAND test_dispersion_tracking)
 
 add_executable(test_api_c test_api_c.cpp)
 target_link_libraries(test_api_c PRIVATE disper26::api)
 add_test(NAME public_api_c COMMAND test_api_c)
+
+add_executable(test_api_c11 ../examples/native/dispersion.c)
+target_compile_features(test_api_c11 PRIVATE c_std_11)
+target_link_libraries(test_api_c11 PRIVATE disper26::api)
+add_test(NAME public_api_c11 COMMAND test_api_c11)
+set_tests_properties(public_api_c11 PROPERTIES PASS_REGULAR_EXPRESSION "2[.]856 km/s")
 
 find_package(Threads REQUIRED)
 add_executable(test_api_threads test_api_threads.cpp)
@@ -28,14 +34,14 @@ add_test(NAME public_api_threads COMMAND test_api_threads)
 
 add_executable(test_brent_known_values test_brent_known_values.cpp)
 target_compile_options(test_brent_known_values PRIVATE ${DISPER26_MATH_FLAGS})
-target_link_libraries(test_brent_known_values Eigen3::Eigen autodiff::autodiff)
+target_link_libraries(test_brent_known_values Eigen3::Eigen disper26_autodiff_headers)
 add_test(NAME brent_known_values COMMAND test_brent_known_values)
 
 foreach(backend_variant default custom)
     set(backend_test test_dispersion_math_backend_${backend_variant})
     add_executable(${backend_test} test_dispersion_math_backend.cpp)
     target_compile_options(${backend_test} PRIVATE ${DISPER26_MATH_FLAGS})
-    target_link_libraries(${backend_test} PRIVATE Eigen3::Eigen autodiff::autodiff)
+    target_link_libraries(${backend_test} PRIVATE Eigen3::Eigen disper26_autodiff_headers)
     if(backend_variant STREQUAL "custom")
         target_compile_definitions(${backend_test} PRIVATE
             DISPER26_HYPERBOLIC_BACKEND_HEADER="${CMAKE_CURRENT_SOURCE_DIR}/math_backend_probe.hpp")
@@ -43,37 +49,37 @@ foreach(backend_variant default custom)
     add_test(NAME dispersion_math_backend_${backend_variant} COMMAND ${backend_test})
 endforeach()
 
-add_executable(benchmark_dispersion_math benchmark_dispersion_math.cpp)
+add_executable(benchmark_dispersion_math EXCLUDE_FROM_ALL benchmark_dispersion_math.cpp)
 target_compile_options(benchmark_dispersion_math PRIVATE ${DISPER26_MATH_FLAGS})
-target_link_libraries(benchmark_dispersion_math PRIVATE Eigen3::Eigen autodiff::autodiff)
+target_link_libraries(benchmark_dispersion_math PRIVATE Eigen3::Eigen disper26_autodiff_headers)
 
 add_executable(test_regular_layer_propagation test_regular_layer_propagation.cpp)
 target_compile_options(test_regular_layer_propagation PRIVATE ${DISPER26_MATH_FLAGS})
-target_link_libraries(test_regular_layer_propagation PRIVATE Eigen3::Eigen autodiff::autodiff)
+target_link_libraries(test_regular_layer_propagation PRIVATE Eigen3::Eigen disper26_autodiff_headers)
 add_test(NAME regular_layer_propagation COMMAND test_regular_layer_propagation)
 
 add_executable(test_love_upward_convention test_love_upward_convention.cpp)
 target_compile_options(test_love_upward_convention PRIVATE ${DISPER26_MATH_FLAGS})
-target_link_libraries(test_love_upward_convention PRIVATE Eigen3::Eigen autodiff::autodiff)
+target_link_libraries(test_love_upward_convention PRIVATE Eigen3::Eigen disper26_autodiff_headers)
 add_test(NAME love_upward_convention COMMAND test_love_upward_convention)
 
 add_executable(test_real_rayleigh test_real_rayleigh.cpp)
 target_compile_options(test_real_rayleigh PRIVATE ${DISPER26_MATH_FLAGS} $<$<NOT:$<PLATFORM_ID:Darwin>>:-march=native>)
-target_link_libraries(test_real_rayleigh PRIVATE Eigen3::Eigen autodiff::autodiff)
+target_link_libraries(test_real_rayleigh PRIVATE Eigen3::Eigen disper26_autodiff_headers)
 add_test(NAME real_rayleigh COMMAND test_real_rayleigh)
 
-add_executable(probe_group_velocity_accuracy probe_group_velocity_accuracy.cpp)
+add_executable(probe_group_velocity_accuracy EXCLUDE_FROM_ALL probe_group_velocity_accuracy.cpp)
 target_compile_options(probe_group_velocity_accuracy PRIVATE ${DISPER26_MATH_FLAGS})
-target_link_libraries(probe_group_velocity_accuracy PRIVATE Eigen3::Eigen autodiff::autodiff)
+target_link_libraries(probe_group_velocity_accuracy PRIVATE Eigen3::Eigen disper26_autodiff_headers)
 
 add_executable(test_regular_energy_integrals test_regular_energy_integrals.cpp)
 target_compile_options(test_regular_energy_integrals PRIVATE ${DISPER26_MATH_FLAGS})
-target_link_libraries(test_regular_energy_integrals PRIVATE Eigen3::Eigen autodiff::autodiff)
+target_link_libraries(test_regular_energy_integrals PRIVATE Eigen3::Eigen disper26_autodiff_headers)
 add_test(NAME regular_energy_integrals COMMAND test_regular_energy_integrals)
 
-add_executable(probe_energy_integrals probe_energy_integrals.cpp)
+add_executable(probe_energy_integrals EXCLUDE_FROM_ALL probe_energy_integrals.cpp)
 target_compile_options(probe_energy_integrals PRIVATE ${DISPER26_MATH_FLAGS})
-target_link_libraries(probe_energy_integrals PRIVATE Eigen3::Eigen autodiff::autodiff)
+target_link_libraries(probe_energy_integrals PRIVATE Eigen3::Eigen disper26_autodiff_headers)
 
 # These reference checks require more precision than binary64. Apple Silicon
 # has a 53-bit long double; keep the checks intact and report their exclusion.
@@ -86,7 +92,7 @@ if(DISPER26_HAS_EXTENDED_LONG_DOUBLE)
     target_compile_definitions(test_dispersion_taylor_double PRIVATE
         DISPER26_EXPERIMENT_TAYLOR_CS=1 DISPER26_EXPERIMENT_TAYLOR_CS_PAIRED=1)
     target_compile_options(test_dispersion_taylor_double PRIVATE ${DISPER26_MATH_FLAGS})
-    target_link_libraries(test_dispersion_taylor_double Eigen3::Eigen autodiff::autodiff)
+    target_link_libraries(test_dispersion_taylor_double Eigen3::Eigen disper26_autodiff_headers)
     add_test(NAME dispersion_taylor_double COMMAND test_dispersion_taylor_double)
 
     function(add_shared_hyperbolic_test target taylor_mode paired_mode)
@@ -97,7 +103,7 @@ if(DISPER26_HAS_EXTENDED_LONG_DOUBLE)
             DISPER26_EXPERIMENT_TAYLOR_CS=${taylor_mode}
             DISPER26_EXPERIMENT_TAYLOR_CS_PAIRED=${paired_mode})
         target_compile_options(${shared_test} PRIVATE ${DISPER26_MATH_FLAGS})
-        target_link_libraries(${shared_test} Eigen3::Eigen autodiff::autodiff)
+        target_link_libraries(${shared_test} Eigen3::Eigen disper26_autodiff_headers)
         add_test(NAME dispersion_shared_hyperbolic_${target} COMMAND ${shared_test})
     endfunction()
 
@@ -110,27 +116,27 @@ else()
 endif()
 
 # Build the autodiff verification test (minimal)
-add_executable(test_autodiff_basic test_autodiff_basic.cpp)
-target_link_libraries(test_autodiff_basic disper26_lib Eigen3::Eigen autodiff::autodiff)
+add_executable(test_autodiff_basic EXCLUDE_FROM_ALL test_autodiff_basic.cpp)
+target_link_libraries(test_autodiff_basic disper26_lib Eigen3::Eigen disper26_autodiff_headers)
 
 add_executable(test_autodiff_eigen_indexed test_autodiff_eigen_indexed.cpp)
-target_link_libraries(test_autodiff_eigen_indexed Eigen3::Eigen autodiff::autodiff)
+target_link_libraries(test_autodiff_eigen_indexed Eigen3::Eigen disper26_autodiff_headers)
 add_test(NAME autodiff_eigen_indexed COMMAND test_autodiff_eigen_indexed)
 
 # Build the autodiff forward mode sensitivity test
-add_executable(test_autodiff_forward_sensitivity test_autodiff_forward_sensitivity.cpp)
-target_link_libraries(test_autodiff_forward_sensitivity disper26_lib Eigen3::Eigen autodiff::autodiff)
+add_executable(test_autodiff_forward_sensitivity EXCLUDE_FROM_ALL test_autodiff_forward_sensitivity.cpp)
+target_link_libraries(test_autodiff_forward_sensitivity disper26_lib Eigen3::Eigen disper26_autodiff_headers)
 
 # Build the Full AD group velocity kernel test (with L2 scaling)
 # add_executable(test_full_ad_group_velocity_kernel test_full_ad_group_velocity_kernel.cpp)
-# target_link_libraries(test_full_ad_group_velocity_kernel disper26_lib Eigen3::Eigen autodiff::autodiff)
+# target_link_libraries(test_full_ad_group_velocity_kernel disper26_lib Eigen3::Eigen disper26_autodiff_headers)
 
 # Build the Love wave group velocity kernel test
-add_executable(test_love_group_velocity_kernel test_love_group_velocity_kernel.cpp)
+add_executable(test_love_group_velocity_kernel EXCLUDE_FROM_ALL test_love_group_velocity_kernel.cpp)
 target_link_libraries(test_love_group_velocity_kernel disper26_lib Eigen3::Eigen)
 
 # Build the Romberg stability test
-add_executable(test_romberg_stability test_romberg_stability.cpp)
+add_executable(test_romberg_stability EXCLUDE_FROM_ALL test_romberg_stability.cpp)
 target_link_libraries(test_romberg_stability disper26_lib Eigen3::Eigen)
 
 # Direct-dispersion level roots retained for derivative consumers.
@@ -140,46 +146,46 @@ add_test(NAME romberg_root_trace COMMAND test_romberg_root_trace)
 
 # Build the Full AD group velocity sensitivity test
 add_executable(test_group_velocity_full_ad EXCLUDE_FROM_ALL test_group_velocity_full_ad.cpp)
-target_link_libraries(test_group_velocity_full_ad disper26_lib Eigen3::Eigen autodiff::autodiff)
+target_link_libraries(test_group_velocity_full_ad disper26_lib Eigen3::Eigen disper26_autodiff_headers)
 
 # Build the backward mode sensitivity test
 add_executable(test_backward_mode_sensitivity EXCLUDE_FROM_ALL test_backward_mode_sensitivity.cpp)
-target_link_libraries(test_backward_mode_sensitivity disper26_lib Eigen3::Eigen autodiff::autodiff)
+target_link_libraries(test_backward_mode_sensitivity disper26_lib Eigen3::Eigen disper26_autodiff_headers)
 
 # Build the vectorized forward mode test
-add_executable(test_vectorized_forward test_vectorized_forward.cpp)
+add_executable(test_vectorized_forward EXCLUDE_FROM_ALL test_vectorized_forward.cpp)
 target_link_libraries(test_vectorized_forward disper26_lib Eigen3::Eigen)
 
 # Build the isotropic half-space test
-add_executable(test_halfspace_isotropic test_halfspace_isotropic.cpp)
+add_executable(test_halfspace_isotropic EXCLUDE_FROM_ALL test_halfspace_isotropic.cpp)
 target_link_libraries(test_halfspace_isotropic disper26_lib Eigen3::Eigen)
 
 # Build the sensitivity verification test
-add_executable(test_sensitivity_halfspace test_sensitivity_halfspace.cpp)
+add_executable(test_sensitivity_halfspace EXCLUDE_FROM_ALL test_sensitivity_halfspace.cpp)
 target_link_libraries(test_sensitivity_halfspace disper26_lib Eigen3::Eigen)
 
 # Build the group velocity test
-add_executable(test_group_velocity test_group_velocity.cpp)
+add_executable(test_group_velocity EXCLUDE_FROM_ALL test_group_velocity.cpp)
 target_link_libraries(test_group_velocity disper26_lib Eigen3::Eigen)
 
 # Build the group sensitivity test
-add_executable(test_group_sensitivity test_group_sensitivity.cpp)
+add_executable(test_group_sensitivity EXCLUDE_FROM_ALL test_group_sensitivity.cpp)
 target_link_libraries(test_group_sensitivity disper26_lib Eigen3::Eigen)
 
 # Build the scaling verification test
-add_executable(test_scaling test_scaling.cpp)
+add_executable(test_scaling EXCLUDE_FROM_ALL test_scaling.cpp)
 target_link_libraries(test_scaling disper26_lib Eigen3::Eigen)
 
 # Build the love wave model test
-add_executable(test_love_model test_love_model.cpp)
+add_executable(test_love_model EXCLUDE_FROM_ALL test_love_model.cpp)
 target_link_libraries(test_love_model disper26_lib Eigen3::Eigen)
 
 # Build the love kernels test
-add_executable(test_love_kernels test_love_kernels.cpp)
+add_executable(test_love_kernels EXCLUDE_FROM_ALL test_love_kernels.cpp)
 target_link_libraries(test_love_kernels disper26_lib Eigen3::Eigen)
 
 # Build the isotropic helper test
-add_executable(test_isotropic_helper test_isotropic_helper.cpp)
+add_executable(test_isotropic_helper EXCLUDE_FROM_ALL test_isotropic_helper.cpp)
 target_link_libraries(test_isotropic_helper disper26_lib Eigen3::Eigen)
 
 # Build the Rayleigh direct-apply equivalence test
@@ -188,36 +194,39 @@ target_link_libraries(test_isotropic_helper disper26_lib Eigen3::Eigen)
 
 # Thickness kernel regression
 add_executable(test_thickness_kernels test_thickness_kernels.cpp)
-target_link_libraries(test_thickness_kernels Eigen3::Eigen autodiff::autodiff)
+target_link_libraries(test_thickness_kernels Eigen3::Eigen disper26_autodiff_headers)
 add_test(NAME thickness_kernels COMMAND test_thickness_kernels)
+
+add_executable(test_ocean_mode_count EXCLUDE_FROM_ALL test_ocean_mode_count.cpp)
+target_link_libraries(test_ocean_mode_count PRIVATE Eigen3::Eigen disper26_autodiff_headers)
 
 # Per-layer phase counters (countModesLayerRayleigh / countModesLayerLove).
 # Was an orphan for months -- absent from this list, so nobody noticed it had
 # stopped building. Keep it here.
 add_executable(verify_mode_count verify_mode_count.cpp)
 target_compile_options(verify_mode_count PRIVATE ${DISPER26_MATH_FLAGS})
-target_link_libraries(verify_mode_count Eigen3::Eigen autodiff::autodiff)
+target_link_libraries(verify_mode_count Eigen3::Eigen disper26_autodiff_headers)
 add_test(NAME legacy_layer_mode_count COMMAND verify_mode_count)
 
 add_executable(benchmark_energy_candidates EXCLUDE_FROM_ALL benchmark_energy_candidates.cpp)
 target_compile_options(benchmark_energy_candidates PRIVATE ${DISPER26_MATH_FLAGS} $<$<NOT:$<PLATFORM_ID:Darwin>>:-march=native>)
-target_link_libraries(benchmark_energy_candidates PRIVATE Eigen3::Eigen autodiff::autodiff)
+target_link_libraries(benchmark_energy_candidates PRIVATE Eigen3::Eigen disper26_autodiff_headers)
 
 add_executable(benchmark_group_velocity EXCLUDE_FROM_ALL benchmark_group_velocity.cpp)
 target_compile_options(benchmark_group_velocity PRIVATE ${DISPER26_MATH_FLAGS} $<$<NOT:$<PLATFORM_ID:Darwin>>:-march=native>)
-target_link_libraries(benchmark_group_velocity PRIVATE Eigen3::Eigen autodiff::autodiff)
+target_link_libraries(benchmark_group_velocity PRIVATE Eigen3::Eigen disper26_autodiff_headers)
 
 # Allocation instrumentation runs separately from wall-clock benchmarks.
 add_executable(benchmark_dispersion_allocations EXCLUDE_FROM_ALL benchmark_dispersion_allocations.cpp)
 target_include_directories(benchmark_dispersion_allocations PRIVATE ../src)
 target_compile_definitions(benchmark_dispersion_allocations PRIVATE DISPER26_CONTEXT_AVAILABLE=1)
 target_compile_options(benchmark_dispersion_allocations PRIVATE ${DISPER26_MATH_FLAGS})
-target_link_libraries(benchmark_dispersion_allocations PRIVATE Eigen3::Eigen autodiff::autodiff Threads::Threads)
+target_link_libraries(benchmark_dispersion_allocations PRIVATE Eigen3::Eigen disper26_autodiff_headers Threads::Threads)
 
 
 add_executable(test_signed_ellipticity test_signed_ellipticity.cpp)
 target_compile_options(test_signed_ellipticity PRIVATE ${DISPER26_MATH_FLAGS})
-target_link_libraries(test_signed_ellipticity PRIVATE Eigen3::Eigen autodiff::autodiff)
+target_link_libraries(test_signed_ellipticity PRIVATE Eigen3::Eigen disper26_autodiff_headers)
 add_test(NAME signed_ellipticity COMMAND test_signed_ellipticity)
 
 # Runtime assertions are part of the test contract, including Release builds.

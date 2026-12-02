@@ -3,14 +3,17 @@
 
 # Core library with autodiff support
 add_library(disper26_lib disper26.cpp)
+if(NOT _disper26_standalone)
+    set_target_properties(disper26_lib PROPERTIES EXCLUDE_FROM_ALL ON)
+endif()
 target_compile_options(disper26_lib PRIVATE ${DISPER26_MATH_FLAGS})
-target_link_libraries(disper26_lib Eigen3::Eigen autodiff::autodiff)
+target_link_libraries(disper26_lib Eigen3::Eigen disper26_autodiff_headers)
 
 # Main Executable
-add_executable(disper26_run disper26.cpp)
+add_executable(disper26_run EXCLUDE_FROM_ALL disper26.cpp)
 target_compile_definitions(disper26_run PRIVATE BUILD_MAIN)
 target_compile_options(disper26_run PRIVATE ${DISPER26_MATH_FLAGS})
-target_link_libraries(disper26_run Eigen3::Eigen autodiff::autodiff)
+target_link_libraries(disper26_run Eigen3::Eigen disper26_autodiff_headers)
 
 # Public C++ and C facade. The adapter includes the numerical implementation
 # once; linking disper26_lib here would duplicate its definitions.
@@ -18,13 +21,21 @@ add_library(disper26_c STATIC disper26_c.cpp api_c.cpp)
 add_library(disper26::api ALIAS disper26_c)
 find_package(Threads REQUIRED)
 target_compile_options(disper26_c PRIVATE ${DISPER26_MATH_FLAGS})
-target_link_libraries(disper26_c PRIVATE Eigen3::Eigen autodiff::autodiff Threads::Threads)
+target_compile_features(disper26_c PUBLIC cxx_std_17)
+target_link_libraries(disper26_c PUBLIC Threads::Threads PRIVATE
+    $<BUILD_INTERFACE:Eigen3::Eigen> $<BUILD_INTERFACE:disper26_autodiff_headers>)
+foreach(header api.hpp api_c.h disper26_c.h)
+    file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/include/disper26/${header}"
+        CONTENT "#include \"${CMAKE_CURRENT_SOURCE_DIR}/${header}\"\n")
+endforeach()
 target_include_directories(disper26_c PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}/include>
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}>
-    $<INSTALL_INTERFACE:include/disper26>)
-set_target_properties(disper26_c PROPERTIES POSITION_INDEPENDENT_CODE ON)
-install(TARGETS disper26_c ARCHIVE DESTINATION lib)
-install(FILES api.hpp api_c.h disper26_c.h DESTINATION include/disper26)
+    $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
+    $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/disper26>)
+set_target_properties(disper26_c PROPERTIES POSITION_INDEPENDENT_CODE ON EXPORT_NAME api)
+install(TARGETS disper26_c EXPORT Disper26Targets ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")
+install(FILES api.hpp api_c.h disper26_c.h DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/disper26")
 
 # --- Python Bindings ---
 if(DISPER26_BUILD_PYTHON)
@@ -43,12 +54,13 @@ if(DISPER26_BUILD_PYTHON)
     if(pybind11_FOUND AND Python_Development.Module_FOUND)
         # Avoid pybind11's implicit LTO: bindings.cpp is a large translation unit.
         pybind11_add_module(disper26py NO_EXTRAS bindings.cpp)
+        target_compile_definitions(disper26py PRIVATE DISPER26_VERSION="${PROJECT_VERSION}")
         target_compile_options(disper26py PRIVATE ${DISPER26_MATH_FLAGS})
         if(NOT APPLE)
             # Preserve the existing Linux setuptools build's CPU optimization.
             target_compile_options(disper26py PRIVATE -march=native)
         endif()
-        target_link_libraries(disper26py PRIVATE Eigen3::Eigen autodiff::autodiff)
+        target_link_libraries(disper26py PRIVATE Eigen3::Eigen disper26_autodiff_headers)
         message(STATUS "Python bindings target 'disper26py' added for ${Python_EXECUTABLE}")
     elseif(DISPER26_REQUIRE_PYTHON)
         message(FATAL_ERROR "Python development headers and pybind11 are required. Use python -m pip install .")

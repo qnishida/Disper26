@@ -83,7 +83,11 @@ inline void register_api(py::module_& parent) {
             PyErr_SetObject(type.ptr(), instance.ptr());
         }
     });
-    py::class_<Material>(m, "Material")
+    py::class_<Material>(m, "Material", "VTI stiffnesses in GPa, density in g/cm³ and gravity in km/s².")
+        .def("__repr__", [](const Material& x) {
+            return py::str("Material(rho={}, A={}, L={})").format(
+                x.rho, x.A, x.L);
+        })
         .def(py::init([](double rho, double A, double C, double F, double L, double N,
                 double gravity, double internal, double surface) {
             return Material{rho, A, C, F, L, N, gravity, internal, surface};
@@ -96,7 +100,11 @@ inline void register_api(py::module_& parent) {
         .def_readonly("gravity", &Material::gravity)
         .def_readonly("gravity_internal_scale", &Material::gravity_internal_scale)
         .def_readonly("gravity_surface_scale", &Material::gravity_surface_scale);
-    py::class_<Geometry>(m, "Geometry")
+    py::class_<Geometry>(m, "Geometry", "Model coordinates, planet radius in km and density flattening exponent.")
+        .def("__repr__", [](const Geometry& x) {
+            return py::str("Geometry(kind={!r}, planet_radius={})").format(
+                x.kind, x.planet_radius);
+        })
         .def(py::init([](const std::string& kind, double radius, double exponent) {
             return Geometry{kind, radius, exponent};
         }), py::arg("kind") = "flat", py::arg("planet_radius") = 6371.,
@@ -104,8 +112,20 @@ inline void register_api(py::module_& parent) {
         .def_readonly("kind", &Geometry::kind)
         .def_readonly("planet_radius", &Geometry::planet_radius)
         .def_readonly("flattening_exponent", &Geometry::flattening_exponent);
-    py::class_<Options>(m, "Options")
-        .def(py::init(&options_from_kwargs))
+    py::class_<Options>(m, "Options", "Keyword-only numerical, mode tracking and accuracy options.")
+        .def("__repr__", [](const Options& x) {
+            return py::str("Options(method={!r}, tolerance={}, strict={})").format(
+                x.method, x.tolerance, x.strict);
+        })
+        .def(py::init(&options_from_kwargs), R"doc(Create options using keyword arguments.
+
+Refinement: max_steps=5, max_levels=5, num_sub_layers=10, tolerance=1e-10,
+root_tolerance=1e-12, derivative_tolerance=1e-6.
+Mode selection: method='standard', predictor='auto', start='long', c_guess=None
+and c_range=None (km/s), verify_mode=None, verify=None, on_violation=None.
+Derivatives: backend='dual', integration='auto'. With strict=True every
+requested quantity needs verified accuracy. The default is strict=False.
+)doc")
 #define DISPER26_OPTION(field) .def_readwrite(#field, &Options::field)
         DISPER26_OPTION(max_steps) DISPER26_OPTION(max_levels)
         DISPER26_OPTION(num_sub_layers) DISPER26_OPTION(tolerance)
@@ -117,7 +137,11 @@ inline void register_api(py::module_& parent) {
         DISPER26_OPTION(backend) DISPER26_OPTION(integration) DISPER26_OPTION(strict)
 #undef DISPER26_OPTION
         ;
-    py::class_<Model>(m, "Model")
+    py::class_<Model>(m, "Model", "Owned material and depth snapshot returned by a model factory.")
+        .def("__repr__", [](const Model& x) {
+            return py::str("Model(kind={!r}, name={!r}, materials={})").format(
+                x.data().kind, x.data().name, x.data().materials.size());
+        })
         .def_property_readonly("kind", [](const Model& x) { return x.data().kind; })
         .def_property_readonly("interpolation", [](const Model& x) { return x.data().interpolation; })
         .def_property_readonly("name", [](const Model& x) { return x.data().name; })
@@ -131,7 +155,11 @@ inline void register_api(py::module_& parent) {
         .def_property_readonly("flattening_policy", [](const Model& x) { return x.data().flattening_policy; })
         .def_property_readonly("q_period", [](const Model& x) { return x.data().q_period; })
         .def_property_readonly("q_reference_period", [](const Model& x) { return x.data().q_reference_period; });
-    py::class_<Diagnostics>(m, "Diagnostics")
+    py::class_<Diagnostics>(m, "Diagnostics", "Solver status, per-quantity convergence and mode verification.")
+        .def("__repr__", [](const Diagnostics& x) {
+            return py::str("Diagnostics(status={!r}, convergence={!r})").format(
+                x.status, x.convergence);
+        })
 #define DISPER26_FIELD(field) .def_readonly(#field, &Diagnostics::field)
         DISPER26_FIELD(status) DISPER26_FIELD(convergence)
         DISPER26_FIELD(missing_reason)
@@ -144,7 +172,11 @@ inline void register_api(py::module_& parent) {
         DISPER26_FIELD(predictor_ad_evaluations)
 #undef DISPER26_FIELD
         ;
-    py::class_<ModeSolution>(m, "ModeSolution")
+    py::class_<ModeSolution>(m, "ModeSolution", "Saved mode and computed observables for one period in seconds.")
+        .def("__repr__", [](const ModeSolution& x) {
+            return py::str("ModeSolution(wave={!r}, mode={}, period={}, phase_velocity={}, convergence={!r})").format(
+                x.wave(), x.mode(), x.period(), x.phase_velocity(), x.diagnostics().convergence);
+        })
         .def_property_readonly("phase_velocity", &ModeSolution::phase_velocity)
         .def_property_readonly("group_velocity", &ModeSolution::group_velocity)
         .def_property_readonly("hv_ratio", &ModeSolution::hv_ratio)
@@ -155,7 +187,11 @@ inline void register_api(py::module_& parent) {
         .def_property_readonly("options", &ModeSolution::options, py::return_value_policy::copy)
         .def_property_readonly("diagnostics", &ModeSolution::diagnostics, py::return_value_policy::copy);
     m.def("compute_mode_count", &compute_mode_count, py::arg("solution"), py::arg("level") = -1);
-    py::class_<DispersionCurve>(m, "DispersionCurve")
+    py::class_<DispersionCurve>(m, "DispersionCurve", "Mode solutions in requested period order.")
+        .def("__repr__", [](const DispersionCurve& x) {
+            return py::str("DispersionCurve(periods={})").format(
+                x.periods.size());
+        })
         .def_property_readonly("periods", [](const DispersionCurve& x) { return array_copy(x.periods); })
         .def_property_readonly("solutions", [](const DispersionCurve& x) { return py::tuple(py::cast(x.solutions)); })
         .def_property_readonly("phase_velocity", [](const DispersionCurve& x) {
@@ -175,11 +211,19 @@ inline void register_api(py::module_& parent) {
             for (const auto& s : x.solutions) values.push_back(s.hv_ratio().value_or(missing_value));
             return array_copy(values);
         });
-    py::class_<Parameter>(m, "Parameter")
+    py::class_<Parameter>(m, "Parameter", "One derivative coordinate and its physical unit.")
+        .def("__repr__", [](const Parameter& x) {
+            return py::str("Parameter(entity={!r}, index={}, name={!r}, unit={!r})").format(
+                x.entity, x.index, x.name, x.unit);
+        })
         .def_readonly("name", &Parameter::name).def_readonly("entity", &Parameter::entity)
         .def_readonly("unit", &Parameter::unit).def_readonly("index", &Parameter::index)
         .def_readonly("active", &Parameter::active);
-    py::class_<DerivativeResult>(m, "DerivativeResult")
+    py::class_<DerivativeResult>(m, "DerivativeResult", "Gradients and optional Hessian with a labelled parameter axis.")
+        .def("__repr__", [](const DerivativeResult& x) {
+            return py::str("DerivativeResult(basis={!r}, parameters={}, hessian_shape=({}, {}))").format(
+                x.basis, x.parameters.size(), x.rows, x.cols);
+        })
         .def_readonly("basis", &DerivativeResult::basis)
         .def_property_readonly("parameters", [](const DerivativeResult& x) { return py::tuple(py::cast(x.parameters)); })
         .def_property_readonly("gradients", &gradients_copy)
@@ -189,7 +233,11 @@ inline void register_api(py::module_& parent) {
         })
         .def_property_readonly("hessian", &hessian_copy)
         .def_readonly("diagnostics", &DerivativeResult::diagnostics);
-    py::class_<Eigenfunctions>(m, "Eigenfunctions")
+    py::class_<Eigenfunctions>(m, "Eigenfunctions", "Sampled eigenfunction components and depths in km.")
+        .def("__repr__", [](const Eigenfunctions& x) {
+            return py::str("Eigenfunctions(samples={}, components={})").format(
+                x.depth.size(), x.components.size());
+        })
         .def_property_readonly("depth", [](const Eigenfunctions& x) { return array_copy(x.depth); })
         .def_property_readonly("is_fluid", [](const Eigenfunctions& x) { return array_copy(x.is_fluid); })
         .def_property_readonly("components", [](const Eigenfunctions& x) {
@@ -198,23 +246,39 @@ inline void register_api(py::module_& parent) {
             return result;
         })
         .def_readonly("diagnostics", &Eigenfunctions::diagnostics);
-    py::class_<EnergyIntegrals>(m, "EnergyIntegrals")
+    py::class_<EnergyIntegrals>(m, "EnergyIntegrals", "Mode energy integrals and velocities in km/s.")
+        .def("__repr__", [](const EnergyIntegrals& x) {
+            return py::str("EnergyIntegrals(phase_velocity={}, group_velocity={})").format(
+                x.phase_velocity, x.group_velocity);
+        })
         .def_readonly("I1", &EnergyIntegrals::I1).def_readonly("I2", &EnergyIntegrals::I2)
         .def_readonly("I3", &EnergyIntegrals::I3)
         .def_readonly("phase_velocity", &EnergyIntegrals::phase_velocity)
         .def_readonly("group_velocity", &EnergyIntegrals::group_velocity)
         .def_readonly("diagnostics", &EnergyIntegrals::diagnostics);
-    py::class_<FrequencyCurvature>(m, "FrequencyCurvature")
+    py::class_<FrequencyCurvature>(m, "FrequencyCurvature", "Group velocity and angular-frequency derivatives.")
+        .def("__repr__", [](const FrequencyCurvature& x) {
+            return py::str("FrequencyCurvature(phase_velocity={}, group_velocity={})").format(
+                x.phase_velocity, x.group_velocity);
+        })
         .def_readonly("phase_velocity", &FrequencyCurvature::phase_velocity)
         .def_readonly("group_velocity", &FrequencyCurvature::group_velocity)
         .def_readonly("group_velocity_omega_derivative", &FrequencyCurvature::group_velocity_omega_derivative)
         .def_readonly("wavenumber_omega_second_derivative", &FrequencyCurvature::wavenumber_omega_second_derivative)
         .def_readonly("diagnostics", &FrequencyCurvature::diagnostics);
-    py::class_<Capability>(m, "Capability")
+    py::class_<Capability>(m, "Capability", "Supported operation, derivative basis and numerical method.")
+        .def("__repr__", [](const Capability& x) {
+            return py::str("Capability(operation={!r}, basis={!r}, method={!r}, supported={})").format(
+                x.operation, x.basis, x.method, x.supported);
+        })
         .def_readonly("operation", &Capability::operation)
         .def_readonly("basis", &Capability::basis).def_readonly("method", &Capability::method)
         .def_readonly("reason", &Capability::reason).def_readonly("supported", &Capability::supported);
-    py::class_<GravityCorrection>(m, "GravityCorrection")
+    py::class_<GravityCorrection>(m, "GravityCorrection", "First-order velocity corrections in km/s for the selected region.")
+        .def("__repr__", [](const GravityCorrection& x) {
+            return py::str("GravityCorrection(region={!r}, delta_c={}, delta_u={})").format(
+                x.region, x.delta_c, x.delta_u);
+        })
         .def_readonly("phase_velocity", &GravityCorrection::phase_velocity)
         .def_readonly("group_velocity", &GravityCorrection::group_velocity)
         .def_readonly("delta_c", &GravityCorrection::delta_c)
@@ -222,7 +286,8 @@ inline void register_api(py::module_& parent) {
         .def_readonly("omega_delta_c_omega_derivative", &GravityCorrection::omega_delta_c_omega_derivative)
         .def_readonly("region", &GravityCorrection::region)
         .def_readonly("diagnostics", &GravityCorrection::diagnostics);
-    m.def("create_isotropic_parameters", &create_isotropic_parameters, py::arg("vs"), py::arg("vp"), py::arg("rho"));
+    m.def("create_isotropic_parameters", &create_isotropic_parameters, py::arg("vs"), py::arg("vp"), py::arg("rho"),
+        "Create an isotropic material from Vs, Vp (km/s) and density (g/cm³).");
     m.def("create_model", [](const std::vector<double>& depths,const std::string& kind,
         const py::dict& fields,const std::optional<std::string>& interpolation,
         const Geometry& geometry,const std::string& name) {
@@ -239,17 +304,20 @@ inline void register_api(py::module_& parent) {
         return create_model(depths,kind,p,interpolation,geometry,name);
     },py::arg("depths"),py::arg("kind"),py::arg("fields"),py::arg("interpolation"),
         py::arg("geometry"),py::arg("name"));
-    m.def("create_fluid_parameters", &create_fluid_parameters, py::arg("vp"), py::arg("rho"));
+    m.def("create_fluid_parameters", &create_fluid_parameters, py::arg("vp"), py::arg("rho"),
+        "Create a fluid material from Vp (km/s) and density (g/cm³).");
     m.def("create_velocity_vti_parameters", &create_velocity_vti_parameters,
-        py::arg("rho"), py::arg("vph"), py::arg("vpv"), py::arg("vsh"), py::arg("vsv"), py::arg("eta"));
+        py::arg("rho"), py::arg("vph"), py::arg("vpv"), py::arg("vsh"), py::arg("vsv"), py::arg("eta"),
+        "Create a VTI material from density (g/cm³), Vph, Vpv, Vsh, Vsv (km/s) and dimensionless eta.");
     m.def("create_layer_cake_model", &create_layer_cake_model, py::arg("layers"), py::arg("thicknesses"),
         py::arg("halfspace"), py::arg("geometry") = Geometry{}, py::arg("name") = "");
     m.def("create_pancake_model", &create_pancake_model, py::arg("layers"), py::arg("thicknesses"),
         py::arg("halfspace"), py::arg("geometry") = Geometry{}, py::arg("name") = "", "Deprecated alias. Use create_layer_cake_model; preserves kind=pancake.");
     m.def("create_grid_model", &create_grid_model, py::arg("depths"), py::arg("materials"),
         py::arg("interpolation"), py::arg("geometry") = Geometry{}, py::arg("name") = "");
-    py::class_<DispersionContext>(m,"DispersionContext");
-    m.def("create_dispersion_context",&create_dispersion_context);
+    py::class_<DispersionContext>(m, "DispersionContext", "Reusable scratch space for dispersion calculations.")
+        .def("__repr__", [](const DispersionContext&) { return "DispersionContext()"; });
+    m.def("create_dispersion_context",&create_dispersion_context, "Allocate reusable scratch space for one worker.");
     // Keep the existing conversion path when no context is supplied.
     m.def("compute_dispersion", py::overload_cast<const Model&,double,const std::string&,
         int,const std::vector<std::string>&,const Options&>(&compute_dispersion),

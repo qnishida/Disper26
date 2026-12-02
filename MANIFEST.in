@@ -1,5 +1,5 @@
 include CMakeLists.txt
-recursive-include cmake *.cmake
+recursive-include cmake *.cmake *.in
 recursive-include src *.cpp *.hpp *.h CMakeLists.txt
 recursive-include tests *.cpp *.hpp *.f90 CMakeLists.txt
 recursive-include fortran *.f90 CMakeLists.txt
@@ -16,7 +16,7 @@ include docs_jp/lowlevel_api.md
 include docs_jp/naming_convention.md
 include docs_jp/public_api.md
 include docs_jp/sensitivity_implementation_map.md
-recursive-include examples *.py *.md *.c *.f90
+recursive-include examples *.py *.md *.c *.cpp *.f90 CMakeLists.txt
 recursive-include example_jp *.md
 recursive-include tests *.py *.json *.csv *.txt
 include tests/diagnostics/README.md

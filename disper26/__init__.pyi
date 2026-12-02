@@ -1,6 +1,16 @@
 from pathlib import Path
-from typing import Dict, Optional, Sequence, Tuple, Union
+from typing import Literal, NoReturn, Dict, Optional, Sequence, Tuple, Union
 import numpy as np
+
+__version__: str
+
+_Wave = Literal["Rayleigh", "Love", "rayleigh", "love"]
+_Basis = Literal["velocity_iso", "isotropic", "stiffness_iso", "velocity_vti",
+                 "log_velocity_vti", "stiffness_vti", "stiffness"]
+_Interpolation = Literal["stiffness", "velocity"]
+_Method = Literal["standard", "mode_order", "continuation", "continuation_recover",
+                  "ad", "variational", "variational_ad", "energy"]
+_Predictor = Literal["auto", "history", "group_velocity"]
 
 class Error(RuntimeError):
     code: str
@@ -30,7 +40,7 @@ class Material:
     def gravity_surface_scale(self) -> float: ...
 
 class Geometry:
-    def __init__(self, kind: str = ..., planet_radius: float = ...,
+    def __init__(self, kind: Literal["flat", "spherical_ba97", "spherical_experimental_density"] = ..., planet_radius: float = ...,
                  flattening_exponent: float = ...) -> None: ...
     @property
     def kind(self) -> str: ...
@@ -47,25 +57,26 @@ class Options:
     root_tolerance: float
     derivative_tolerance: float
     c_guess: Optional[float]
-    method: str
-    predictor: str
+    method: _Method
+    predictor: _Predictor
     verify_mode: Optional[bool]
-    start: str
+    start: Literal["long", "short"]
     c_range: Optional[Tuple[float, float]]
-    verify: Optional[str]
-    on_violation: Optional[str]
-    backend: str
-    integration: str
+    verify: Optional[Literal["none", "endpoints", "every"]]
+    on_violation: Optional[Literal["fallback", "error", "missing"]]
+    backend: Literal["dual", "vector", "vector_dyn"]
+    integration: Literal["auto", "analytical", "trapezoidal"]
     strict: bool
     def __init__(self, *, max_steps: int = ..., max_levels: int = ..., num_sub_layers: int = ...,
                  tolerance: float = ..., root_tolerance: float = ..., derivative_tolerance: float = ...,
-                 c_guess: Optional[float] = ..., method: str = ..., backend: str = ...,
-                 integration: str = ..., strict: bool = ..., predictor: str = ...,
-                 verify_mode: Optional[bool] = ..., start: str = ...,
-                 c_range: Optional[Tuple[float, float]] = ..., verify: Optional[str] = ...,
-                 on_violation: Optional[str] = ...) -> None: ...
+                 c_guess: Optional[float] = ..., method: _Method = ..., backend: Literal["dual", "vector", "vector_dyn"] = ...,
+                 integration: Literal["auto", "analytical", "trapezoidal"] = ..., strict: bool = ..., predictor: _Predictor = ...,
+                 verify_mode: Optional[bool] = ..., start: Literal["long", "short"] = ...,
+                 c_range: Optional[Tuple[float, float]] = ..., verify: Optional[Literal["none", "endpoints", "every"]] = ...,
+                 on_violation: Optional[Literal["fallback", "error", "missing"]] = ...) -> None: ...
 
 class Model:
+    def __init__(self, _factory_only: NoReturn, /) -> None: ...
     @property
     def kind(self) -> str: ...
     @property
@@ -94,6 +105,7 @@ class Model:
     def q_reference_period(self) -> Optional[float]: ...
 
 class Diagnostics:
+    def __init__(self, _factory_only: NoReturn, /) -> None: ...
     @property
     def missing_reason(self) -> str: ...
     @property
@@ -132,6 +144,7 @@ class Diagnostics:
     def predictor_ad_evaluations(self) -> int: ...
 
 class ModeSolution:
+    def __init__(self, _factory_only: NoReturn, /) -> None: ...
     @property
     def phase_velocity(self) -> float: ...
     @property
@@ -152,6 +165,7 @@ class ModeSolution:
     def diagnostics(self) -> Diagnostics: ...
 
 class DispersionCurve:
+    def __init__(self, _factory_only: NoReturn, /) -> None: ...
     @property
     def periods(self) -> np.ndarray: ...
     @property
@@ -164,6 +178,7 @@ class DispersionCurve:
     def hv_ratio(self) -> Optional[np.ndarray]: ...
 
 class Parameter:
+    def __init__(self, _factory_only: NoReturn, /) -> None: ...
     @property
     def name(self) -> str: ...
     @property
@@ -176,6 +191,7 @@ class Parameter:
     def active(self) -> bool: ...
 
 class DerivativeResult:
+    def __init__(self, _factory_only: NoReturn, /) -> None: ...
     @property
     def basis(self) -> str: ...
     @property
@@ -190,6 +206,7 @@ class DerivativeResult:
     def diagnostics(self) -> Diagnostics: ...
 
 class Eigenfunctions:
+    def __init__(self, _factory_only: NoReturn, /) -> None: ...
     @property
     def depth(self) -> np.ndarray: ...
     @property
@@ -200,6 +217,7 @@ class Eigenfunctions:
     def diagnostics(self) -> Diagnostics: ...
 
 class EnergyIntegrals:
+    def __init__(self, _factory_only: NoReturn, /) -> None: ...
     @property
     def I1(self) -> float: ...
     @property
@@ -214,6 +232,7 @@ class EnergyIntegrals:
     def diagnostics(self) -> Diagnostics: ...
 
 class FrequencyCurvature:
+    def __init__(self, _factory_only: NoReturn, /) -> None: ...
     @property
     def phase_velocity(self) -> float: ...
     @property
@@ -226,6 +245,7 @@ class FrequencyCurvature:
     def diagnostics(self) -> Diagnostics: ...
 
 class GravityCorrection:
+    def __init__(self, _factory_only: NoReturn, /) -> None: ...
     @property
     def phase_velocity(self) -> float: ...
     @property
@@ -242,6 +262,7 @@ class GravityCorrection:
     def diagnostics(self) -> Diagnostics: ...
 
 class Capability:
+    def __init__(self, _factory_only: NoReturn, /) -> None: ...
     @property
     def operation(self) -> str: ...
     @property
@@ -257,7 +278,7 @@ def create_isotropic_parameters(vs: float, vp: float, rho: float) -> Material: .
 def create_fluid_parameters(vp: float, rho: float) -> Material: ...
 def create_velocity_vti_parameters(rho: float, vph: float, vpv: float, vsh: float,
                                     vsv: float, eta: float) -> Material: ...
-def create_model(depths: Sequence[float], *, kind: str,
+def create_model(depths: Sequence[float], *, kind: Literal["layer_cake", "pancake", "grid"],
                  vs: Optional[Sequence[float]] = None, vp: Optional[Sequence[float]] = None,
                  rho: Optional[Sequence[float]] = None,
                  vph: Optional[Sequence[float]] = None, vpv: Optional[Sequence[float]] = None,
@@ -265,7 +286,7 @@ def create_model(depths: Sequence[float], *, kind: str,
                  eta: Optional[Sequence[float]] = None,
                  A: Optional[Sequence[float]] = None, C: Optional[Sequence[float]] = None,
                  F: Optional[Sequence[float]] = None, L: Optional[Sequence[float]] = None,
-                 N: Optional[Sequence[float]] = None, interpolation: Optional[str] = None,
+                 N: Optional[Sequence[float]] = None, interpolation: Optional[_Interpolation] = None,
                  geometry: Optional[Geometry] = None, name: str = "") -> Model: ...
 
 def create_layer_cake_model(layers: Sequence[Material], thicknesses: Sequence[float],
@@ -274,37 +295,36 @@ def create_layer_cake_model(layers: Sequence[Material], thicknesses: Sequence[fl
 def create_pancake_model(layers: Sequence[Material], thicknesses: Sequence[float],
                          halfspace: Material, *, geometry: Optional[Geometry] = ..., name: str = ...) -> Model: ...
 def create_grid_model(depths: Sequence[float], materials: Optional[Sequence[Material]] = ..., *,
-                      interpolation: str, vs: Optional[Sequence[float]] = ..., vp: Optional[Sequence[float]] = ...,
+                      interpolation: _Interpolation, vs: Optional[Sequence[float]] = ..., vp: Optional[Sequence[float]] = ...,
                       rho: Optional[Sequence[float]] = ..., geometry: Optional[Geometry] = ..., name: str = ...) -> Model: ...
 class DispersionContext:
-    """Owned scratch capacity; shared calls are serialized."""
-    ...
+    def __init__(self, _factory_only: NoReturn, /) -> None: ...
 def create_dispersion_context() -> DispersionContext: ...
 
-def compute_dispersion(model: Model, *, period: float, wave: str = ..., mode: int = ...,
+def compute_dispersion(model: Model, *, period: float, wave: _Wave = ..., mode: int = ...,
                         outputs: Sequence[str] = ..., options: Optional[Options] = ..., context: Optional[DispersionContext] = ...) -> ModeSolution: ...
-def compute_dispersion_curve(model: Model, *, periods: Sequence[float], wave: str = ..., mode: int = ...,
+def compute_dispersion_curve(model: Model, *, periods: Sequence[float], wave: _Wave = ..., mode: int = ...,
                               outputs: Sequence[str] = ..., options: Optional[Options] = ..., context: Optional[DispersionContext] = ...) -> DispersionCurve: ...
 def compute_mode_count(solution: ModeSolution, *, level: int = ...) -> int: ...
-def compute_kernels(solution: ModeSolution, *, basis: str, outputs: Sequence[str] = ...,
+def compute_kernels(solution: ModeSolution, *, basis: _Basis, outputs: Sequence[str] = ...,
                     options: Optional[Options] = ...) -> DerivativeResult: ...
-def compute_hessian(solution: ModeSolution, *, basis: str,
+def compute_hessian(solution: ModeSolution, *, basis: _Basis,
                     options: Optional[Options] = ...) -> DerivativeResult: ...
 def compute_hessian_reduced(solution: ModeSolution, projection: np.ndarray, *,
                             options: Optional[Options] = ...) -> DerivativeResult: ...
 def compute_interface_kernels(solution: ModeSolution, *, options: Optional[Options] = ...) -> DerivativeResult: ...
-def compute_interface_hessian_row(solution: ModeSolution, *, interface_index: int, basis: str,
+def compute_interface_hessian_row(solution: ModeSolution, *, interface_index: int, basis: _Basis,
                                   options: Optional[Options] = ...) -> DerivativeResult: ...
 def compute_eigenfunctions(solution: ModeSolution, *, num_sub_layers: int = ...) -> Eigenfunctions: ...
 def compute_energy_integrals(solution: ModeSolution, *, options: Optional[Options] = ...) -> EnergyIntegrals: ...
 def compute_frequency_curvature(solution: ModeSolution, *, options: Optional[Options] = ...) -> FrequencyCurvature: ...
-def compute_gravity_correction(solution: ModeSolution, *, gravity: float = ..., region: str = ...,
+def compute_gravity_correction(solution: ModeSolution, *, gravity: float = ..., region: Literal["fluid", "solid", "all"] = ...,
                                num_sub_layers: int = ..., domega_relative: float = ...) -> GravityCorrection: ...
 def earth_flattening_transformation(model: Model) -> Model: ...
 def apply_mineos_physical_dispersion(reference_model: Model, qkappa: Sequence[float], qmu: Sequence[float], *,
                                     reference_period: float, period: float) -> Model: ...
-def get_capabilities(model: Model, *, wave: str = ...) -> Sequence[Capability]: ...
-def load_prem_flat(*, interpolation: str = ..., max_depth_km: float = ..., max_spacing_km: Optional[float] = ...,
+def get_capabilities(model: Model, *, wave: _Wave = ...) -> Sequence[Capability]: ...
+def load_prem_flat(*, interpolation: _Interpolation = ..., max_depth_km: float = ..., max_spacing_km: Optional[float] = ...,
                    density_exponent: float = ..., csv_path: Optional[Union[str, Path]] = ..., name: str = ...) -> Model: ...
-def load_prem_spherical(*, interpolation: str = ..., max_depth_km: float = ..., max_spacing_km: Optional[float] = ...,
+def load_prem_spherical(*, interpolation: _Interpolation = ..., max_depth_km: float = ..., max_spacing_km: Optional[float] = ...,
                         density_exponent: float = ..., csv_path: Optional[Union[str, Path]] = ..., name: str = ...) -> Model: ...

@@ -411,12 +411,12 @@ $J=\partial y/\partial x$ とすると、$g_x=J^\top g_y$、$H_x=J^\top H_yJ+\su
 
 C11 と Fortran の二層モデル計算は[インストールガイド](../docs/install.md#install-and-use-the-native-libraries)のコマンドで実行できます。
 
-C++ は `#include "api.hpp"` を使う。`add_subdirectory` で取り込むと CMake ターゲット `disper26::api` をリンクできる。
+C++ は `#include <disper26/api.hpp>` を使う。`add_subdirectory` で取り込むと CMake ターゲット `disper26::api` をリンクできる。
 APIの公開ヘッダーにEigen・Python依存はない。従来の実装ライブラリ
 `disper26_lib` と同時にリンクする必要はない。
 
 ```cpp
-#include "api.hpp"
+#include <disper26/api.hpp>
 int main() {
     namespace d26 = disper26::api;
     d26::MaterialArrays parameters;

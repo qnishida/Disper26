@@ -4,7 +4,7 @@
 #include <iomanip>
 #include <Eigen/Dense>
 
-#include "../src/disper26.cpp"
+#include "../src/dispersion_interface.hpp"
 
 // Create fluid layer parameters
 template <typename T>
@@ -49,7 +49,7 @@ int main() {
     
     for (double c = 0.4; c <= 3.0; c += 0.1) {
         double mode = calculateContinuousModeCount(layers, thicknesses, halfSpace, omega, c, WaveType::Rayleigh);
-        int mode_int = calculateTotalModeCount(layers, thicknesses, halfSpace, omega, c, WaveType::Rayleigh);
+        int mode_int = calculateAdModeCount(layers, thicknesses, halfSpace, omega, c, WaveType::Rayleigh);
         
         // Also get secular function
         Eigen::Matrix<double, 5, 1> res = calculateDispersionFunction(layers, thicknesses, halfSpace, omega, c, WaveType::Rayleigh);

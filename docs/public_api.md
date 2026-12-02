@@ -464,12 +464,12 @@ reports the original velocities and `delta_c` and `delta_u` separately.
 
 Build and run the two-layer C11 and Fortran examples using the [installation guide](install.md#install-and-use-the-native-libraries).
 
-For C++, include `"api.hpp"`. Projects using `add_subdirectory` can link the in-tree CMake target `disper26::api`.
+For C++, include `<disper26/api.hpp>`. Projects using `add_subdirectory` can link the in-tree CMake target `disper26::api`.
 The public header has no Eigen or Python dependency. The target can be
 used independently of the legacy `disper26_lib`.
 
 ```cpp
-#include "api.hpp"
+#include <disper26/api.hpp>
 int main() {
     namespace d26 = disper26::api;
     d26::MaterialArrays parameters;

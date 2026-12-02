@@ -64,7 +64,7 @@ Production library and executable compiler flags are unchanged.
 
 ## Install and use the native libraries
 
-Configure with DISPER26_BUILD_FORTRAN=ON for the Fortran example. Install to a
+Configure with `-DDISPER26_BUILD_FORTRAN=ON` for the Fortran example. Install to a
 dedicated prefix. The public headers and compiler-specific Fortran modules
 are under `include/disper26`. Use a compatible Fortran compiler for the client.
 
@@ -72,6 +72,27 @@ are under `include/disper26`. Use a compatible Fortran compiler for the client.
 prefix="$PWD/native-install"
 cmake --install build-native --prefix "$prefix"
 ```
+
+For a CMake client, enable C++ in the client project, call
+`find_package(Disper26 CONFIG REQUIRED)` and link `disper26::api`. This
+target provides the headers, C++17 requirement and thread dependency. With
+Fortran enabled in the Disper26 build, `disper26::fortran` adds the Fortran
+modules and libraries. Build the [external examples](../examples/native/CMakeLists.txt)
+against the installed package:
+
+```bash
+cmake -S examples/native -B build-client -DCMAKE_PREFIX_PATH="$prefix"
+cmake --build build-client
+./build-client/dispersion-cpp
+```
+
+Alternatively, pass `-DDISPER26_SOURCE_DIR="$PWD"` when configuring the examples
+in a fresh directory to consume Disper26 via `add_subdirectory`. Both paths use
+`<disper26/api.hpp>` for C++ and `<disper26/api_c.h>` for C. Embedded builds
+opt in to tests and Python bindings with `DISPER26_BUILD_TESTS` and
+`DISPER26_BUILD_PYTHON`. The Fortran library can be built independently with
+`DISPER26_BUILD_FORTRAN=ON`. Benchmarks and diagnostic probes are available by
+explicit target name. `disper26_run` prints a build message.
 
 These GNU/Linux commands build the [C11 example](../examples/native/dispersion.c)
 and [Fortran example](../examples/native/dispersion.f90) from the repository root.

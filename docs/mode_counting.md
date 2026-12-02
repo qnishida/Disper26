@@ -776,9 +776,9 @@ propagation itself is restructured.  Both are needed after a change to the
 counter: the first would not notice a label that moved consistently with its
 own roots, and the second does not know where the roots are.
 
-Note that `tests/test_ocean_mode_count.cpp` does not compile: it calls
-`calculateTotalModeCount`, a C++ entry point that no longer exists (only the
-binding of that name does).  Ocean coverage comes from the Python fixtures.
+To print the integer and continuous counters for the example ocean model,
+build the optional `test_ocean_mode_count` target. The ocean Rayleigh regression
+in `test_bran_mode_count.py` checks the integer labels against the roots.
 
 ### Comparing a counter against root indices
 
