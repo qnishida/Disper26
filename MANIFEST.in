@@ -16,7 +16,7 @@ include docs_jp/lowlevel_api.md
 include docs_jp/naming_convention.md
 include docs_jp/public_api.md
 include docs_jp/sensitivity_implementation_map.md
-recursive-include examples *.py *.md
+recursive-include examples *.py *.md *.c *.f90
 recursive-include example_jp *.md
 recursive-include tests *.py *.json *.csv *.txt
 include tests/diagnostics/README.md

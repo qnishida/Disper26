@@ -4,7 +4,7 @@
 Measures the fast C++ curve API (`disper26.compute_dispersion_curve`) on the exact
 Section 7 2371-km flat PREM models (Rayleigh p=0, Love p=3; 10 frequencies
 0.0075-0.0300 Hz; fundamental mode and first overtone) at practical relative
-tolerance 1e-5 (plus 1e-9 reference), across verification modes and 1 vs 8
+tolerances 1e-5 and 1e-4 (1e-12 accuracy reference), across verification modes and 1 vs 8
 parallel workers, without modifying any frozen manuscript inputs.
 """
 from __future__ import annotations
@@ -316,6 +316,8 @@ def main():
         "frequencies_hz": list(PRIMARY_FREQUENCY_HZ),
         "batch_size": args.batch_size,
         "repeats": args.repeats,
+        "reference_timing_report": "plan_l_eft_p0_p3/plan_l_v2_benchmark_report.json",
+        "reference_timing_report_sha256": "29a360e82ef3a04ba18521d0618d7fa9efb801ca2959c7dd171112cdc79ec420",
         "reference_surrogate_build_8proc_seconds": build_8proc_s,
         "reference_surrogate_scalar_ms": {f"{w}{m}": v for (w, m), v in surrogate_scalar_ms.items()},
         "reference_surrogate_batch8_ms": {f"{w}{m}": v for (w, m), v in surrogate_batch8_ms.items()},

@@ -150,7 +150,7 @@ def compute_dispersion(model: Model, *, period: float, wave: str = "Rayleigh",
     Select phase_velocity, group_velocity and/or hv_ratio (signed y3/y1;
     negative retrograde for k>0, z upward, ux=i*y3*exp(i(kx-omega*t))). All computation is
     explicit; accessing a result property performs no further calculation.
-    Use Options(strict=True) to turn convergence warnings into errors.
+    Options(strict=True) requires verified accuracy for every requested output.
     Unchecked continuation uses c_guess to select a nearby root without mode
     counts. Its mode is a label; call compute_mode_count to inspect the root.
     """

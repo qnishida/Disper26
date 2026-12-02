@@ -5,7 +5,7 @@ vertically transversely isotropic (VTI) layered media. Its C++, C, Fortran
 and Python interfaces provide eigenfunctions, sensitivity kernels and
 phase-velocity Hessians.
 
-**Version 0.1.105** · [Release notes](docs/release_notes.md)
+**Version 0.1.106** · [Release notes](docs/release_notes.md)
 
 ## Quick start
 
@@ -27,6 +27,12 @@ in the practice examples ([Japanese edition](example_jp/README.md)).
 For model parameters, units and solver options, see the [API guide](docs/public_api.md)
 ([Japanese edition](docs_jp/public_api.md)) or the [low-level API reference](docs/lowlevel_api.md).
 
+## Theory and numerical methods
+
+- [Compound matrices](docs/compound_matrix.md), [eigenfunctions](docs/eigen_function.md), [energy integrals](docs/energy_integral.md) and [fluid layers](docs/fluid_layers.md)
+- [Mode counting](docs/mode_counting.md), [Romberg extrapolation](docs/Romberg.md) and [sensitivity methods](docs/sensitivity_implementation_map.md)
+- [Naming conventions](docs/naming_convention.md) and the [Japanese low-level reference](docs_jp/lowlevel_api.md)
+
 ## Verification
 
 From the repository root in your dedicated environment, run the practice examples as tests.
@@ -47,9 +53,7 @@ takes responsibility for the software.
 
 ## Citation
 
-If you use Disper26, cite the DOI of the software version you used. The
-[citation metadata](CITATION.cff) gives the version-specific DOI for this
-release. The [Disper26 DOI for all versions](https://doi.org/10.5281/zenodo.24566845)
+If you use Disper26, cite the DOI of the software version you used. The [citation metadata](CITATION.cff) identifies this source version. The [Disper26 DOI for all versions](https://doi.org/10.5281/zenodo.24566845)
 links to the software archive.
 
 Please also cite the accompanying paper when it is available. Software and

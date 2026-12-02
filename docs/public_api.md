@@ -17,22 +17,6 @@ The high-level Python API shares its C++ implementation with `disper26::api`
 in C++, `api_c.h` in C and `disper26_api` in Fortran. The legacy Fortran
 `disper26` interface also remains available.
 
-## Migration from the seabed gravity option
-
-The solver enforces continuity of normal displacement and Lagrangian normal
-traction at the seabed. The former `gravity_seabed_scale` option introduced
-an unverified additional traction jump. Remove the `seabed_scale` keyword
-or sixth positional argument from low-level Python `create_fluid_parameters`
-calls. Remove the `gravity_seabed_scale` keyword or tenth positional argument from
-`Material` and any assignment to the removed field. Calculations that used
-a zero scale retain their previous numerical behavior.
-
-Recompile C++, C and Fortran clients for the nine-component material type.
-In the C API, `model_info.materials` has nine rows in column-major order
-and `halfspace` has nine elements. Both use the order `rho, A, C, F, L, N,
-gravity, gravity_internal_scale, gravity_surface_scale`. The three remaining
-gravity fields retain their meanings.
-
 ## From a model to a solution and its derivatives
 
 ```python
@@ -178,8 +162,8 @@ only the recovered levels. These flags are independent of convergence, and
 Inspect `predictors`, `fallback_reasons`, `fallback_count` and
 `mode_count_evaluations` for the search history. `predictor_ad_evaluations`
 counts AD used for auto startup and explicit group-velocity prediction,
-including evaluations shared with a requested U. Before computing kernels,
-a Hessian or frequency curvature from an unverified solution, the API checks
+including evaluations shared with a requested U. Before computing kernels, Hessians, eigenfunctions, energy integrals, gravity corrections
+or frequency curvature from an unverified solution, the API checks
 each stored level root. A mismatch raises an error with code `mode_mismatch` in Python and C++. Successful checks
 are shared internally. Their status is reported on the derived result.
 
@@ -278,6 +262,8 @@ preserve the construction spelling in model metadata, solutions, flattening
 and Q corrections. Both names use the same solver.
 
 ## Results and diagnostics
+
+Python argument type errors and unknown keywords raise `TypeError`. Python wrapper checks on array shapes and values can raise `ValueError`. The shared model and solver API raises `disper26.Error` with a machine-readable `code`.
 
 | Item | Contract |
 |---|---|
@@ -461,7 +447,7 @@ and reference periods. A corrected model is valid only at its target period
 and rejects another correction. For a curve, correct the original model
 independently at each period.
 
-For the bundled PREM data, `load_prem_spherical` returns spherical nodes for
+In Python, for the bundled PREM data, `load_prem_spherical` returns spherical nodes for
 internal EFT and `load_prem_flat` returns nodes flattened once for a flat solve.
 Both extend the upper crust to the surface. Their keyword-only controls include
 `max_depth_km=500.0`, `max_spacing_km=10.0` and `density_exponent=-2.275`. The mantle-side node at the core boundary (2,891 km in bundled PREM)
@@ -475,6 +461,8 @@ Check convergence on the target model when changing these values. The result
 reports the original velocities and `delta_c` and `delta_u` separately.
 
 ## C++, C and Fortran
+
+Build and run the two-layer C11 and Fortran examples using the [installation guide](install.md#install-and-use-the-native-libraries).
 
 For C++, include `"api.hpp"`. Projects using `add_subdirectory` can link the in-tree CMake target `disper26::api`.
 The public header has no Eigen or Python dependency. The target can be
@@ -530,22 +518,11 @@ First follow the [development and native verification steps](../README.md#verifi
 
 ```bash
 python setup.py build_ext --inplace
-python -m unittest discover -s tests/python -p 'test_public_api*.py' -v
-python -m unittest discover -s tests/python -p test_model_arrays.py -v
+python -m pytest -q tests/python/test_public_api*.py tests/python/test_model_arrays.py
 (cd build-native && ctest -R 'public_api|fortran_' --output-on-failure)
 ```
 
-At introduction (2026-09-24), 26 public Python tests, seven native CTests,
-`test_wrapper_full.py`, `test_romberg_level_root_trace.py` and
-`test_variational_root_trace_consistency.py` passed. Checks included finite
-differences for velocity/log Hessians, EFT/Q and gravity comparisons with
-existing paths, PREM from a separately installed wheel, and the Python/C++
-examples above. The tracking integration (2026-09-25) passed 64 Python tests
-and three native tests covering C++ curves, the C API and concurrent calls.
-Those runs excluded large performance measurements. The tracking check also
-excluded a Fortran rebuild.
-
-## Reusing workspace capacity (2026-09-26)
+## Reusing workspace capacity
 
 Pass `context=disper26.create_dispersion_context()` to `compute_dispersion` or
 `compute_dispersion_curve`, retaining the context for subsequent calls.
@@ -571,3 +548,19 @@ The context retains capacity for each GRID level's layer arrays, interpolation
 arrays and Romberg tables. Destroy the context to release this memory after a
 large model. In C/C++, keep the context alive and in place while a call uses
 it. In Fortran, create contexts separately for independent workspaces.
+
+## Migration from the seabed gravity option
+
+The solver enforces continuity of normal displacement and Lagrangian normal
+traction at the seabed. The former `gravity_seabed_scale` option introduced
+an unverified additional traction jump. Remove the `seabed_scale` keyword
+or sixth positional argument from low-level Python `create_fluid_parameters`
+calls. Remove the `gravity_seabed_scale` keyword or tenth positional argument from
+`Material` and any assignment to the removed field. Calculations that used
+a zero scale retain their previous numerical behavior.
+
+Recompile C++, C and Fortran clients for the nine-component material type.
+In the C API, `model_info.materials` has nine rows in column-major order
+and `halfspace` has nine elements. Both use the order `rho, A, C, F, L, N,
+gravity, gravity_internal_scale, gravity_surface_scale`. The three remaining
+gravity fields retain their meanings.

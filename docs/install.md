@@ -28,12 +28,12 @@ selecting another Eigen installation. On Linux, normal CMake package discovery
 and `Eigen3_DIR` overrides remain available. All builds reject Eigen versions
 outside 3.4.x during configuration.
 
-## C++ library, executable, and tests
+## Native library and tests
 
 Run these commands from the project root:
 
 ```bash
-cmake -S . -B build-native -DCMAKE_BUILD_TYPE=Release
+cmake -S . -B build-native -DCMAKE_BUILD_TYPE=Release -DDISPER26_BUILD_PYTHON=OFF
 cmake --build build-native --parallel 2
 (cd build-native && ctest --output-on-failure)
 ```
@@ -61,6 +61,31 @@ CTest includes the following regression checks. They can also be run directly:
 
 Runtime assertions remain enabled for the C++ test targets in Release builds.
 Production library and executable compiler flags are unchanged.
+
+## Install and use the native libraries
+
+Configure with DISPER26_BUILD_FORTRAN=ON for the Fortran example. Install to a
+dedicated prefix. The public headers and compiler-specific Fortran modules
+are under `include/disper26`. Use a compatible Fortran compiler for the client.
+
+```bash
+prefix="$PWD/native-install"
+cmake --install build-native --prefix "$prefix"
+```
+
+These GNU/Linux commands build the [C11 example](../examples/native/dispersion.c)
+and [Fortran example](../examples/native/dispersion.f90) from the repository root.
+Both print `2.856 km/s`. Link static archives before their dependencies.
+The C and Fortran drivers need the GNU C++ runtime.
+
+```bash
+gcc -std=c11 -I"$prefix/include" examples/native/dispersion.c -L"$prefix/lib" \
+    -ldisper26_c -lstdc++ -pthread -lm -o dispersion-c
+gfortran -I"$prefix/include/disper26" examples/native/dispersion.f90 -L"$prefix/lib" \
+    -ldisper26_fortran -ldisper26_c -lstdc++ -pthread -lm -o dispersion-fortran
+./dispersion-c
+./dispersion-fortran
+```
 
 ## Python extension: Conda or uv
 

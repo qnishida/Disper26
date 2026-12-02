@@ -25,7 +25,7 @@ double get_kernel_val(const vector<SensitivityKernel>& kernels, string param, in
         if (type == "U") return it->d_GroupVelocity;
         if (type == "HV") return it->d_HVRatio;
     }
-    return 0.0; // Not found
+    throw std::runtime_error("Missing kernel " + param + " for " + type);
 }
 
 bool has_kernel(const vector<SensitivityKernel>& kernels, string param) {
@@ -33,6 +33,32 @@ bool has_kernel(const vector<SensitivityKernel>& kernels, string param) {
         return k.parameterName == param;
     });
     return (it != kernels.end());
+}
+
+template<class Function>
+double bisect_near_root(Function f, double guess, int iterations) {
+    double lo = guess - 0.05, hi = guess + 0.05;
+    double flo = f(lo);
+    const double fhi = f(hi);
+    if (!std::isfinite(flo) || !std::isfinite(fhi))
+        throw std::runtime_error("Nonfinite dispersion at bracket endpoint");
+    if (flo == 0.0) return lo;
+    if (fhi == 0.0) return hi;
+    if (std::signbit(flo) == std::signbit(fhi))
+        throw std::runtime_error("Perturbed dispersion root is not bracketed");
+    for (int i = 0; i < iterations; ++i) {
+        const double mid = 0.5 * (lo + hi);
+        const double fm = f(mid);
+        if (!std::isfinite(fm)) throw std::runtime_error("Nonfinite dispersion inside bracket");
+        if (fm == 0.0) return mid;
+        if (std::signbit(flo) == std::signbit(fm)) {
+            lo = mid;
+            flo = fm;
+        } else {
+            hi = mid;
+        }
+    }
+    return 0.5 * (lo + hi);
 }
 
 // --- Main Test ---
@@ -112,16 +138,7 @@ int main() {
                  double w = 2.0*M_PI*freq;
                  return calculateRayleighDispersion(layers, {h}, HS, w, c, NormalizationMode::VectorNorm)(4);
              };
-             // Scan small range
-             double c_l = c_guess - 0.05, c_r = c_guess + 0.05;
-             double f_l = func_h(c_l);
-             // Bisection
-             for(int k=0; k<50; ++k) {
-                 double mid = 0.5*(c_l+c_r);
-                 double f_m = func_h(mid);
-                 if(f_l*f_m <= 0) c_r=mid; else { c_l=mid; f_l=f_m; }
-             }
-             return 0.5*(c_l+c_r);
+             return bisect_near_root(func_h, c_guess, 50);
         };
         
         double c_p = f_c(H0+dh, root_c);
@@ -129,7 +146,7 @@ int main() {
         double dc_dH_FD = (c_p - c_m)/(2.0*dh);
         
         cout << "FD dc/dH: " << dc_dH_FD << endl;
-        if (abs(dc_dH - dc_dH_FD) > 1e-4) {
+        if (!std::isfinite(dc_dH) || !std::isfinite(dc_dH_FD) || abs(dc_dH - dc_dH_FD) > 1e-4) {
              cerr << "FAILURE: AD dc/dH mismatch." << endl;
              return 1;
         } else {
@@ -144,14 +161,7 @@ int main() {
                     double w = 2.0 * M_PI * f_hz;
                     return calculateDispersionFunction(layers, {h}, HS, w, c, wave_type)(4);
                 };
-                double cl = c_hint - 0.05, cr = c_hint + 0.05;
-                double fl = fn(cl);
-                for (int it = 0; it < 60; ++it) {
-                    double mid = 0.5 * (cl + cr);
-                    double fm = fn(mid);
-                    if (fl * fm <= 0.0) cr = mid; else { cl = mid; fl = fm; }
-                }
-                return 0.5 * (cl + cr);
+                return bisect_near_root(fn, c_hint, 60);
             };
             auto group_vel_for = [&](double h, double c_hint) {
                 double c0 = root_for(h, freq, c_hint);
@@ -175,7 +185,7 @@ int main() {
             double rel_err = std::abs(dU_ad - dU_fd) / std::max(1.0, std::abs(dU_fd));
             cout << label << " dU/dH AD=" << setprecision(12) << dU_ad
                  << " FD=" << dU_fd << " rel_err=" << rel_err << endl;
-            if (!std::isfinite(dU_ad) || rel_err > 1e-6) {
+            if (!std::isfinite(dU_ad) || !std::isfinite(dU_fd) || rel_err > 1e-6) {
                 cerr << "FAILURE: " << label << " AD dU/dH mismatch." << endl;
                 return false;
             }

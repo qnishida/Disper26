@@ -32,19 +32,38 @@ inline py::object hessian_copy(const DerivativeResult& value) {
             out(i, j) = value.hessian[i + value.rows * j];
     return std::move(result);
 }
+template<class T>
+void read_option(T& field, py::handle value, const std::string& key, const char* expected) {
+    try {
+        field = py::cast<T>(value);
+    } catch (const py::cast_error&) {
+        throw py::type_error("Options." + key + " expects " + expected);
+    }
+}
+
 inline Options options_from_kwargs(const py::kwargs& values) {
     Options o;
     for (auto entry : values) {
         const auto key = py::cast<std::string>(entry.first);
-#define DISPER26_OPTION(field) if (key == #field) { o.field = py::cast<decltype(o.field)>(entry.second); continue; }
-        DISPER26_OPTION(max_steps) DISPER26_OPTION(max_levels)
-        DISPER26_OPTION(num_sub_layers) DISPER26_OPTION(tolerance)
-        DISPER26_OPTION(root_tolerance) DISPER26_OPTION(derivative_tolerance)
-        DISPER26_OPTION(c_guess) DISPER26_OPTION(method)
-        DISPER26_OPTION(predictor) DISPER26_OPTION(verify_mode)
-        DISPER26_OPTION(start) DISPER26_OPTION(c_range)
-        DISPER26_OPTION(verify) DISPER26_OPTION(on_violation)
-        DISPER26_OPTION(backend) DISPER26_OPTION(integration) DISPER26_OPTION(strict)
+#define DISPER26_OPTION(field, expected) \
+        if (key == #field) { read_option(o.field, entry.second, key, expected); continue; }
+        DISPER26_OPTION(max_steps, "an integer")
+        DISPER26_OPTION(max_levels, "an integer")
+        DISPER26_OPTION(num_sub_layers, "an integer")
+        DISPER26_OPTION(tolerance, "a real number")
+        DISPER26_OPTION(root_tolerance, "a real number")
+        DISPER26_OPTION(derivative_tolerance, "a real number")
+        DISPER26_OPTION(c_guess, "a real number or None")
+        DISPER26_OPTION(method, "a string")
+        DISPER26_OPTION(predictor, "a string")
+        DISPER26_OPTION(verify_mode, "a bool or None")
+        DISPER26_OPTION(start, "a string")
+        DISPER26_OPTION(c_range, "a pair of real numbers or None")
+        DISPER26_OPTION(verify, "a string or None")
+        DISPER26_OPTION(on_violation, "a string or None")
+        DISPER26_OPTION(backend, "a string")
+        DISPER26_OPTION(integration, "a string")
+        DISPER26_OPTION(strict, "a bool")
 #undef DISPER26_OPTION
         throw py::type_error("Unknown Options keyword: " + key);
     }

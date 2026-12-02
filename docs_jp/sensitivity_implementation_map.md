@@ -83,7 +83,7 @@ derivative 用の余分な refinement level を生成しない。詳細・評価
 
 | binding | モデル | dc/dp | dU/dp | 外挿 |
 |---|---|---|---|---|
-| `compute_kernels_ad_grid` | GRID | **AD**（528 方向 `AutoDiffScalar<VectorXd>`、IFT `-dF/dp÷dF/dc`） | `u_kernel_mode`: `variational_frequency_ad`（既定、位相変分kernelを周波数1方向AD）/ `variational` / `full_ad` | 各レベルで計算 → Neville（`kernel_extrapolation` 既定 True） |
+| `compute_kernels_ad_grid` | GRID | **AD**（VTI ノードごとに6方向 `AutoDiffScalar<VectorXd>`、IFT `-dF/dp÷dF/dc`） | `u_kernel_mode`: `variational_frequency_ad`（既定、位相変分kernelを周波数1方向AD）/ `variational` / `full_ad` | 各レベルで計算 → Neville（`kernel_extrapolation` 既定 True） |
 | `compute_kernels_ad_grid_velocity_iso` / `_vti` | GRID（速度基底） | 同上 | 同上 | 同上 |
 | `compute_kernels_variational_layer_cake` | LAYER_CAKE | **変分（閉形式）** | `u_kernel_mode`: `variational_frequency_ad`（既定、位相変分kernelを周波数1方向AD）/ `variational`（dual, N-pass） | なし |
 | `compute_kernels_ad_layer_cake` | LAYER_CAKE | full-AD | nested AD | なし |

@@ -28,6 +28,17 @@ class PublicAPI(unittest.TestCase):
         cls.raw_halfspace = raw.create_isotropic_parameters(4.5, 8.0, 3.3)
         cls.solution = dp.compute_dispersion(cls.model, period=5.0)
 
+    def test_option_type_errors_and_strict_diagnostics(self):
+        for key, value in (("max_steps", 5.0), ("c_range", (2.5,))):
+            with self.assertRaisesRegex(TypeError, key):
+                dp.Options(**{key: value})
+        with self.assertRaisesRegex(dp.Error, "group_velocity.*error estimate") as exc:
+            dp.compute_dispersion(self.model, period=5., outputs=("group_velocity",),
+                                  options=dp.Options(strict=True))
+        self.assertEqual(exc.exception.code, "not_converged")
+        with self.assertRaisesRegex(dp.Error, "hessian.*error estimate"):
+            dp.compute_hessian(self.solution, basis="velocity_iso", options=dp.Options(strict=True))
+
     def test_read_only_properties_in_type_stub(self):
         stub = Path(dp.__file__).with_name("__init__.pyi")
         for cls in ast.parse(stub.read_text()).body:

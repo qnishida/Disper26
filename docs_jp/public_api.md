@@ -13,20 +13,6 @@ Python では、モデル作成から分散・感度・Hessian の計算まで�
 高水準 API は C++ の `disper26::api`、C の `api_c.h`、Fortran の `disper26_api` と同じ C++ 実装を使う。
 従来の Fortran `disper26` も互換 API として引き続き利用できる。
 
-## 海底重力オプションの削除
-
-海底で法線応力に未検証の跳びを加える `gravity_seabed_scale` は削除した。
-低水準 Python の `create_fluid_parameters` の `seabed_scale` 引数も削除したため、
-旧呼び出しでは該当キーワードまたは第6位置引数を除く。
-`Material` の `gravity_seabed_scale` キーワード・第10位置引数、物性への同名フィールド設定も除く。
-海底では鉛直変位 $w$ と法線応力のラグランジュ摂動 $T_{zz}$ がそれぞれ連続する。
-旧値がゼロの計算の数値動作は維持し、非ゼロ値の追加ジャンプは提供しない。
-
-C++・C・Fortran の物性型は9成分となるため、利用側も再コンパイルが必要。
-C API の `model_info` の `materials` は列優先の9行配列、`halfspace` は9要素で、
-順序は `rho, A, C, F, L, N, gravity, gravity_internal_scale, gravity_surface_scale`。
-`gravity`、`gravity_internal_scale`、`gravity_surface_scale` の仕様は変更しない。
-
 ## モデル → 解 → 必要な計算
 
 ```python
@@ -250,6 +236,8 @@ Q 補正後も保持され、C++・C・Fortran でも同じ規則を使う。計
 
 ## 結果と診断の契約
 
+Python 引数の型や未知のキーワードには `TypeError`、Python 側の配列形状や値の検証には `ValueError` が使われます。共有 API のモデル検証や計算エラーは `disper26.Error` の `code` で識別できます。
+
 | 項目 | 契約 |
 |---|---|
 | 出力量 | `outputs` で指定。位相速度は解の必須量。既定でU/HVは計算しない |
@@ -421,6 +409,8 @@ $J=\partial y/\partial x$ とすると、$g_x=J^\top g_y$、$H_x=J^\top H_yJ+\su
 
 ## C++・C・Fortran
 
+C11 と Fortran の二層モデル計算は[インストールガイド](../docs/install.md#install-and-use-the-native-libraries)のコマンドで実行できます。
+
 C++ は `#include "api.hpp"` を使う。`add_subdirectory` で取り込むと CMake ターゲット `disper26::api` をリンクできる。
 APIの公開ヘッダーにEigen・Python依存はない。従来の実装ライブラリ
 `disper26_lib` と同時にリンクする必要はない。
@@ -472,26 +462,14 @@ Full AD Hessianの作業次元はスレッドごとに保持し、異なるモ�
 
 ```bash
 python setup.py build_ext --inplace
-python -m unittest discover -s tests/python -p 'test_public_api*.py' -v
-python -m unittest discover -s tests/python -p test_model_arrays.py -v
+python -m pytest -q tests/python/test_public_api*.py tests/python/test_model_arrays.py
 (cd build-native && ctest -R 'public_api|fortran_' --output-on-failure)
 ```
 
 ネイティブ検証にはCMakeで `DISPER26_BUILD_TESTS=ON`、
 `DISPER26_BUILD_FORTRAN=ON` を指定し、対応するテストターゲットをビルドする。
 
-導入時の検証（2026-09-24）では公開Pythonテスト26件、ネイティブCTest7件、
-既存の `test_wrapper_full.py`、`test_romberg_level_root_trace.py`、
-`test_variational_root_trace_consistency.py` が成功した。速度座標・対数座標のHessianは
-有限差分で、EFT/Q・重力補正は既存経路で照合した。wheelを別ディレクトリに
-インストールしたPREM計算と、本書のPython/C++例も確認した。
-大規模な性能測定はこのAPI導入の検証には含めていない。
-
-2026-09-25の追跡統合時には、公開API・追跡・カーネル/Hessian・低水準曲線・根列再利用を
-含むPython 64件と、直近のC++曲線/C API/並列APIの3件が成功した。
-この追加検証にはFortran再ビルドと大規模PREM性能試験は含まない。
-
-## 容量再利用コンテキスト（2026-09-26）
+## 容量再利用コンテキスト
 
 `context = disper26.create_dispersion_context()` を作り、`compute_dispersion` または
 `compute_dispersion_curve` の `context=context` に渡すと作業配列の容量を再利用する。
@@ -516,3 +494,17 @@ second = d26.compute_dispersion_curve(model, periods=[12., 14.], context=context
 大きなモデルを計算した後も容量を保持するため、不要になればcontextを破棄する。
 C/C++でも実行中のcontextの破棄やmoveは行わない。Fortranの代入によるコピーは
 同じcontextを共有し、独立した作業領域には別々の生成呼び出しを使う。
+
+## 海底重力オプションの削除
+
+海底で法線応力に未検証の跳びを加える `gravity_seabed_scale` は削除した。
+低水準 Python の `create_fluid_parameters` の `seabed_scale` 引数も削除したため、
+旧呼び出しでは該当キーワードまたは第6位置引数を除く。
+`Material` の `gravity_seabed_scale` キーワード・第10位置引数、物性への同名フィールド設定も除く。
+海底では鉛直変位 $w$ と法線応力のラグランジュ摂動 $T_{zz}$ がそれぞれ連続する。
+旧値がゼロの計算の数値動作は維持し、非ゼロ値の追加ジャンプは提供しない。
+
+C++・C・Fortran の物性型は9成分となるため、利用側も再コンパイルが必要。
+C API の `model_info` の `materials` は列優先の9行配列、`halfspace` は9要素で、
+順序は `rho, A, C, F, L, N, gravity, gravity_internal_scale, gravity_surface_scale`。
+`gravity`、`gravity_internal_scale`、`gravity_surface_scale` の仕様は変更しない。

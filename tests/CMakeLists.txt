@@ -186,9 +186,10 @@ target_link_libraries(test_isotropic_helper disper26_lib Eigen3::Eigen)
 
 
 
-# Optional Thickness Kernels Regression Test
+# Thickness kernel regression
 add_executable(test_thickness_kernels test_thickness_kernels.cpp)
 target_link_libraries(test_thickness_kernels Eigen3::Eigen autodiff::autodiff)
+add_test(NAME thickness_kernels COMMAND test_thickness_kernels)
 
 # Per-layer phase counters (countModesLayerRayleigh / countModesLayerLove).
 # Was an orphan for months -- absent from this list, so nobody noticed it had

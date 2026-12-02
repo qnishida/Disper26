@@ -70,6 +70,24 @@ python paper/scripts/plot_depth_sensitivities.py --kernel-data paper/results/man
 The four figures are written as PDF and PNG under `paper/Fig/`. The runtime
 figure uses timings from the machine running the benchmark.
 
+## Section 7 practical-tolerance benchmark
+
+Run the current public extension against the bundled development models:
+
+```bash
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python paper/scripts/benchmark_surrogate_practical_direct.py --batch-size 8
+```
+
+Direct-solver and NumPy arithmetic times are measured on the executing machine.
+The surrogate comparison uses recorded `plan_l_eft_p0_p3` timings from
+`plan_l_v2_benchmark_report.json` (SHA-256
+`29a360e82ef3a04ba18521d0618d7fa9efb801ca2959c7dd171112cdc79ec420`).
+That run used Python 3.8.18 and NumPy 1.24.4, with minima over five timings
+for single-model and eight-model predictions. Building the two wave-specific
+reference expansions with eight processes took 92.749 s including mode diagnostics.
+Speed ratios and amortization counts therefore depend on both runs.
+Use eight models when comparing with the recorded batch timings.
+
 ## Fixed statistics and plots
 
 From the repository root, with NumPy, SciPy and Matplotlib available:
@@ -115,5 +133,5 @@ The original software uses GPL-2.0-or-later; see [LICENSE](../LICENSE) and
 [NOTICE](../NOTICE) for its scope and third-party attribution. PREM-derived
 model inputs are redistributed under CC BY 4.0 on the EarthScope policy basis
 documented there, with their source, credits, and changes identified separately
-from Disper26-generated numerical results. These are local release candidate
-assets, not an issued software/data release.
+from Disper26-generated numerical results. See the
+[software citation](../CITATION.cff).

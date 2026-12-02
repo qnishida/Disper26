@@ -97,8 +97,16 @@ inline void finish(Diagnostics& d, bool strict) {
         d.status = "warning";
         d.messages.push_back("Refinement limit reached before requested tolerance");
     }
-    if (strict && d.convergence != "converged")
-        throw Error("not_converged", "Requested accuracy was not established: " + d.convergence);
+    if (strict && d.convergence != "converged") {
+        std::string message = "Requested accuracy was not established";
+        for (const auto& entry : d.convergence_by_quantity) {
+            if (entry.second == "not_evaluated")
+                message += "; " + entry.first + " has no independent error estimate";
+            else if (entry.second == "not_converged")
+                message += "; " + entry.first + " did not converge within the refinement limit";
+        }
+        throw Error("not_converged", message + " (" + d.convergence + ")");
+    }
 }
 inline PhysicalParameters<double> unpack(const Material& m) {
     PhysicalParameters<double> p;

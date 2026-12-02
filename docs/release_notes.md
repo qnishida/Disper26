@@ -1,3 +1,10 @@
+# Disper26 0.1.106 (release candidate)
+
+- Fixed the Rayleigh and Love mode counts when a crossing exits at the free surface above a low-velocity zone.
+- Added regression checks for signed Rayleigh ellipticity and for group-velocity derivatives with respect to layer thickness.
+- Invalid Python option types now raise `TypeError` with the option name. Strict-mode errors identify quantities with unverified accuracy.
+- Added C11 and Fortran installation examples and documented the source of the Section 7 benchmark timings.
+
 # Disper26 0.1.105
 
 Initial public release of Disper26, a package for computing Rayleigh- and Love-wave dispersion in isotropic and vertically transversely isotropic (VTI) layered media.
