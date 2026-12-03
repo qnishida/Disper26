@@ -1,9 +1,11 @@
-# Disper26 0.1.106 (release candidate)
+# Disper26 0.1.106
 
 - Fixed the Rayleigh and Love mode counts when a crossing exits at the free surface above a low-velocity zone.
 - Added regression checks for signed Rayleigh ellipticity and for group-velocity derivatives with respect to layer thickness.
 - Invalid Python option types now raise `TypeError` with the option name. Strict-mode errors identify quantities with unverified accuracy.
 - Added C11 and Fortran installation examples and documented the source of the Section 7 benchmark timings.
+- CMake clients can now use `find_package(Disper26 CONFIG REQUIRED)` to link the C, C++ and Fortran interfaces.
+- The Python API now exposes the compiled extension's version and provides more descriptive object representations, interactive help and type hints.
 
 # Disper26 0.1.105
 
