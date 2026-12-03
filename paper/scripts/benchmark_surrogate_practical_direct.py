@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Benchmark Section 7 practical-tolerance (1e-5) direct dispersion calculations.
+"""Benchmark the Section 7 direct dispersion calculations at practical tolerances.
 
-Measures the fast C++ curve API (`disper26.compute_dispersion_curve`) on the exact
-Section 7 2371-km flat PREM models (Rayleigh p=0, Love p=3; 10 frequencies
-0.0075-0.0300 Hz; fundamental mode and first overtone) at practical relative
-tolerances 1e-5 and 1e-4 (1e-12 accuracy reference), across verification modes and 1 vs 8
-parallel workers, without modifying any frozen manuscript inputs.
+The PREM models extend to a spherical depth of 2371 km (2965.46 km after
+Earth flattening). The C++ curve API computes the fundamental mode and first
+overtone for Rayleigh (p=0) and Love (p=3) waves at 10 frequencies from
+0.0075 to 0.0300 Hz. The benchmark uses relative tolerances of 1e-5 and 1e-4
+with a 1e-12 reference and compares verification modes using one or eight workers.
 """
 from __future__ import annotations
 
@@ -142,7 +142,10 @@ def main():
         default=PUBLIC_ROOT / "paper/results/surrogate_practical_benchmark",
     )
     parser.add_argument("--repeats", type=int, default=5)
-    parser.add_argument("--batch-size", type=int, default=8)
+    parser.add_argument(
+        "--batch-size", type=int, choices=(8,), default=8,
+        help="Use eight models to match the recorded surrogate batch timings.",
+    )
     args = parser.parse_args()
 
     out_dir = args.output_dir.resolve()
@@ -312,7 +315,8 @@ def main():
 
     report = {
         "role": "Section 7.2 practical-tolerance direct C++ curve API benchmark",
-        "model": "2371-km flat PREM (Rayleigh p=0, Love p=3), 10 frequencies 0.0075-0.0300 Hz, modes 0 & 1",
+        "model": ("PREM to a spherical depth of 2371 km (2965.46 km after Earth flattening), "
+                  "Rayleigh p=0, Love p=3, 10 frequencies 0.0075-0.0300 Hz, modes 0 & 1"),
         "frequencies_hz": list(PRIMARY_FREQUENCY_HZ),
         "batch_size": args.batch_size,
         "repeats": args.repeats,

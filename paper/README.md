@@ -78,7 +78,9 @@ Run the current public extension against the bundled development models:
 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python paper/scripts/benchmark_surrogate_practical_direct.py --batch-size 8
 ```
 
-Direct-solver and NumPy arithmetic times are measured on the executing machine.
+The PREM models extend to a spherical depth of 2371 km, corresponding to
+2965.46 km after Earth flattening. Direct-solver and NumPy arithmetic times
+are measured on the executing machine.
 The surrogate comparison uses recorded `plan_l_eft_p0_p3` timings from
 `plan_l_v2_benchmark_report.json` (SHA-256
 `29a360e82ef3a04ba18521d0618d7fa9efb801ca2959c7dd171112cdc79ec420`).
@@ -86,7 +88,7 @@ That run used Python 3.8.18 and NumPy 1.24.4, with minima over five timings
 for single-model and eight-model predictions. Building the two wave-specific
 reference expansions with eight processes took 92.749 s including mode diagnostics.
 Speed ratios and amortization counts therefore depend on both runs.
-Use eight models when comparing with the recorded batch timings.
+The benchmark requires a batch of eight models to match the recorded timings.
 
 ## Fixed statistics and plots
 
