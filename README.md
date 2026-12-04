@@ -56,9 +56,11 @@ takes responsibility for the software.
 If you use Disper26, cite the DOI of the software version you used. The [citation metadata](CITATION.cff) identifies this source version. The [Disper26 DOI for all versions](https://doi.org/10.5281/zenodo.24566845)
 links to the software archive.
 
-Please also cite the accompanying paper when it is available. Software and
-paper citations identify different research contributions. Citation is
-requested as scholarly practice and is not an additional license condition.
+For the numerical methods used in Disper26, please also cite the accompanying preprint.
+
+Kiwamu Nishida (2026). *Surface-Wave Dispersion and Sensitivities in Vertically Transversely Isotropic Media Using Richardson Extrapolation and Automatic Differentiation*. [arXiv:2612.05744v1](https://arxiv.org/abs/2612.05744v1).
+
+Citation is requested as scholarly practice and is not an additional license condition.
 
 ## License and attribution
 
