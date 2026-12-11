@@ -177,12 +177,149 @@ Eigen::Matrix<T,5,5> computeRayleighReducedPropagatorEntire(
 
 // Returns false without modifying the caller's matrix when the real formula
 // is inapplicable. Probes can inspect this result without production counters.
+// Fuses computeRayleighEntireValues<double,double> and
+// assembleRayleighReducedPropagator<double,double> to combine independent
+// reciprocals (10 divisions -> 4 divisions, overlapping with sqrt and entire_cs)
+// while preserving the exact discriminant, coupling, and nonfinite guards.
 inline bool tryRayleighReducedPropagatorReal(
     const PhysicalParameters<double>& p, const WaveVariables<double>& wave,
     Eigen::Matrix<double,5,5>& matrix) {
-    RayleighEntireValues<double,double> v;
-    if (!computeRayleighEntireValues(p,wave,v)) return false;
-    const auto result = assembleRayleighReducedPropagator(p,v);
+    constexpr double kSafeMin = 1.0e-150;
+    constexpr double kSafeMax = 1.0e150;
+    auto is_safe_prod = [](double x) {
+        const double ax = std::abs(x);
+        return ax > kSafeMin && ax < kSafeMax;
+    };
+
+    const double C = p.c33, L = p.c44, F = p.c13;
+    const double k = wave.k, z = wave.z;
+    const double k2 = k * k;
+    const double rw2 = p.rho * (wave.omega * wave.omega);
+    const double x = rw2 - L * k2;
+    const double y = rw2 - p.c11 * k2;
+    const double coupling = (F + L) * k;
+    const double CL = C * L;
+    const double m1 = L * x + C * y + coupling * coupling;
+    const double m2 = x * y;
+    const double fourCLm2 = 4.0 * CL * m2;
+    const double disc = m1 * m1 - fourCLm2;
+    const double disc_scale = std::abs(m1 * m1) + std::abs(fourCLm2);
+    if (coupling == 0.0 ||
+        std::abs(disc) <= 64.0 * std::numeric_limits<double>::epsilon() * disc_scale)
+        return false;
+    if (!(disc > 0.0) || !std::isfinite(disc) || C == 0.0 || L == 0.0)
+        return false;
+
+    const double root = std::sqrt(disc);
+    double invC, invL, invCL;
+    if (is_safe_prod(CL)) {
+        invCL = 1.0 / CL;
+        invC = L * invCL;
+        invL = C * invCL;
+    } else {
+        invC = 1.0 / C;
+        invL = 1.0 / L;
+        invCL = invC * invL;
+    }
+    const double inv2CL = 0.5 * invCL;
+
+    const double plus = -m1 + root;
+    const double minus = -m1 - root;
+    double n1, n3;
+    if (std::abs(plus) < std::abs(minus)) {
+        n3 = minus * inv2CL;
+        n1 = (m2 * invCL) / n3;
+    } else {
+        n1 = plus * inv2CL;
+        n3 = (m2 * invCL) / n1;
+    }
+    const bool first_is_small = std::abs(n1) < std::abs(n3);
+    const bool small_is_sv = std::abs(x) < std::abs(y);
+    if (first_is_small == small_is_sv) std::swap(n1, n3);
+
+    const double eps3_den = -y - L * n3;
+    if (eps3_den == 0.0) return false;
+
+    double e, f;
+    const double ce_prod = coupling * eps3_den;
+    if (is_safe_prod(ce_prod)) {
+        const double inv_ce = 1.0 / ce_prod;
+        e = (C * n1 + x) * (eps3_den * inv_ce);
+        f = coupling * (coupling * inv_ce);
+    } else {
+        e = (C * n1 + x) / coupling;
+        f = coupling / eps3_den;
+    }
+
+    const double fk = F * k;
+    const double a = C * n1 - fk * e;
+    const double b = C - fk * f;
+    const double d3 = k + e;
+    const double d4 = k + n3 * f;
+    const double D5 = e - n3 * f;
+    const double D6 = e - n1 * f;
+    if (D5 == 0.0 || D6 == 0.0) return false;
+
+    double inv5, inv6, inv56;
+    const double D56 = D5 * D6;
+    if (is_safe_prod(D56)) {
+        inv56 = 1.0 / D56;
+        inv5 = D6 * inv56;
+        inv6 = D5 * inv56;
+    } else {
+        inv5 = 1.0 / D5;
+        inv6 = 1.0 / D6;
+        inv56 = inv5 * inv6;
+    }
+
+    const double z2 = z * z;
+    const auto cs1 = disper26_math::compute_entire_cs_real(n1 * z2);
+    const auto cs3 = disper26_math::compute_entire_cs_real(n3 * z2);
+    const double C1 = cs1.c, C3 = cs3.c;
+    const double H1 = z * cs1.s, H3 = z * cs3.s;
+    const double cm = cs1.cm1 + cs3.cm1 + cs1.cm1 * cs3.cm1;
+
+    const double k33_6 = inv6 * invC;
+    const double k44_5 = inv5 * invL;
+    const double k33_56 = inv56 * invC;
+    const double kall = inv56 * invCL;
+    const double hp = H1 * H3, nn = n1 * n3;
+    const double cp = C1 * C3;
+    const double c1h3 = C1 * H3, c3h1 = C3 * H1;
+
+    const double a2 = a * a, b2 = b * b, nnb2 = nn * b2;
+    const double b1234 = kall * (2.0 * a * b * cm - (a2 + nnb2) * hp);
+    const double b1224 = kall * (-(e * b + f * a) * cm + (e * a + nn * f * b) * hp);
+    const double b1223 = k33_6 * (a * c1h3 - n1 * b * c3h1);
+    const double b1214 = k44_5 * (-n3 * b * c1h3 + a * c3h1);
+    const double b1213 = k33_56 * (a * b * (d3 + d4) * cm - (nnb2 * d3 + a2 * d4) * hp);
+
+    Eigen::Matrix<double,5,5> result;
+    result(I12,I12) = 1.0 - 2.0 * b1234;
+    result(I13,I12) = 2.0 * b1224;
+    result(I14,I12) = 2.0 * b1223;
+    result(I23,I12) = 2.0 * b1214;
+    result(I24,I12) = 2.0 * b1213;
+    result(I12,I13) = b1213;
+    result(I13,I13) = cp + b1234;
+    result(I14,I13) = L * k33_6 * (-a * d4 * c1h3 + n1 * b * d3 * c3h1);
+    result(I23,I13) = inv5 * (n3 * b * d3 * c1h3 - a * d4 * c3h1);
+    result(I24,I13) = L * k33_56 * (-2.0 * a * b * d3 * d4 * cm + (a2 * d4 * d4 + nnb2 * d3 * d3) * hp);
+    result(I12,I14) = b1214;
+    result(I13,I14) = k44_5 * (-n3 * f * c1h3 + e * c3h1);
+    result(I14,I14) = cp;
+    result(I23,I14) = C * n3 * D6 * k44_5 * hp;
+    result(I24,I14) = result(I23,I13);
+    result(I12,I23) = b1223;
+    result(I13,I23) = k33_6 * (e * c1h3 - n1 * f * c3h1);
+    result(I14,I23) = L * n1 * D5 * k33_6 * hp;
+    result(I23,I23) = result(I14,I14);
+    result(I24,I23) = result(I14,I13);
+    result(I12,I24) = b1224;
+    result(I13,I24) = kall * (-2.0 * e * f * cm + (e * e + nn * f * f) * hp);
+    result(I14,I24) = result(I13,I23);
+    result(I23,I24) = result(I13,I14);
+    result(I24,I24) = result(I13,I13);
     if (!result.allFinite()) return false;
     matrix = result;
     return true;

@@ -106,17 +106,20 @@ inline double divide_real_like_complex(double a, double b) {
 
 // Explicitly selected by the real double Rayleigh and Love phase evaluators.
 // The complex/AD backend is intentionally not specialized or redirected.
+// On |q| <= 1/4, degree 8 bounds the omitted term below 6e-22 (6 orders below
+// binary64 machine epsilon), and Estrin pairing halves the serial FMA depth.
 inline EntireCS<double> compute_entire_cs_real(double q) {
     if (std::abs(q) <= 0.25) {
         const auto& cc = detail::kEntireCCoeffs;
         const auto& ss = detail::kEntireSCoeffs;
-        double c_tail = cc[12], s = ss[12];
-        for (int n = 11; n >= 1; --n) {
-            c_tail = c_tail*q + cc[n];
-            s = s*q + ss[n];
-        }
-        const double cm1 = q*c_tail;
-        return {1.0+cm1, s*q+1.0, cm1};
+        const double q2 = q * q;
+        const double c_odd  = ((cc[7] * q2 + cc[5]) * q2 + cc[3]) * q2 + cc[1];
+        const double c_even = ((cc[8] * q2 + cc[6]) * q2 + cc[4]) * q2 + cc[2];
+        const double s_odd  = ((ss[7] * q2 + ss[5]) * q2 + ss[3]) * q2 + ss[1];
+        const double s_even = ((ss[8] * q2 + ss[6]) * q2 + ss[4]) * q2 + ss[2];
+        const double cm1 = q * (c_odd + q * c_even);
+        const double s = 1.0 + q * (s_odd + q * s_even);
+        return {1.0 + cm1, s, cm1};
     }
     if (q > 0.0) {
         const double z = std::sqrt(q), c = std::cosh(z);

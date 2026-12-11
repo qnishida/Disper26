@@ -110,6 +110,30 @@ void verify() {
         require(std::abs(a.s-b.s.real())<=1e-12*(1+std::abs(b.s.real())),"S mismatch");
         require(std::abs(a.cm1-b.cm1.real())<=1e-12*(1+std::abs(b.cm1.real())),"Cm1 mismatch");
     }
+    // Tight binary64 accuracy check across the degree-8 Estrin polynomial domain |q| <= 0.25.
+    const double eps8 = 8.0 * std::numeric_limits<double>::epsilon();
+    for(int iq = -500; iq <= 500; ++iq) {
+        const double q = 0.25 * static_cast<double>(iq) / 500.0;
+        const auto a = disper26_math::compute_entire_cs_real(q);
+        const auto b = disper26_math::compute_entire_cs(std::complex<double>(q));
+        require(std::abs(a.c - b.c.real()) <= eps8 * std::max(1.0, std::abs(b.c.real())),
+                "small-q real C accuracy");
+        require(std::abs(a.s - b.s.real()) <= eps8 * std::max(1.0, std::abs(b.s.real())),
+                "small-q real S accuracy");
+        require(std::abs(a.cm1 - b.cm1.real()) <= eps8 * std::max(1e-300, std::abs(b.cm1.real())),
+                "small-q real Cm1 accuracy");
+    }
+    // Exercise extreme-scale modulus fallback (outside combined-reciprocal safe range
+    // |CL| in (1e-150, 1e150), while keeping m1^2 ~ scale^4 finite in binary64).
+    for (double scale : {1.0e-77, 1.0e74}) {
+        auto scaled = iso;
+        scaled.rho *= scale; scaled.c11 *= scale; scaled.c33 *= scale;
+        scaled.c13 *= scale; scaled.c44 *= scale; scaled.c66 *= scale;
+        WaveVariables<double> ws; ws.omega = 0.7; ws.k = 0.7 / 2.8; ws.z = 0.2;
+        context = "extreme scale";
+        compare(computeRayleighReducedPropagatorRealOrComplex(scaled, ws),
+                computeLayerMatrix(scaled, ws), 1e-10);
+    }
     w.k=.2;w.z=1e6;
     require(!tryRayleighReducedPropagatorReal(iso,w,matrix),"nonfinite fallback missing");
     std::cout<<"PASS real="<<real<<" fallback="<<fallback
