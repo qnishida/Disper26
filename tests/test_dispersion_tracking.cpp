@@ -197,4 +197,44 @@ int main() {
         }
     }
     std::cout << "Early Brent mode-order handoff certified within reduced mode counts\n";
+
+    // Verify Level-1 (n == 1) narrow symmetric bracket in find_dispersion_root_adaptive:
+    // both the inner (+/-0.05%) and outer (+/-0.2%) tiers must recover the exact
+    // root and residual using far fewer evaluations than the 25-point +/-5% scan,
+    // while a far initial_branch_anchor cleanly falls back to the scan.
+    {
+        const double ref_c = fundamental.phase_velocity();
+        const std::vector<double> level1_history{ref_c};
+        for (double rel_offset : {3.0e-4, -1.2e-3}) {
+            const double shifted = ref_c * (1.0 + rel_offset);
+            double res = 123.0;
+            const auto evals_before = disper26_stats::dispersion_evals_double;
+            const double got = find_dispersion_root_adaptive(
+                mesh.layers, mesh.thicknesses, mesh.halfspace,
+                2.0 * M_PI / 8.0, shifted, WaveType::Rayleigh, 1.0e-12,
+                level1_history, 0.0, api::missing_value, &res);
+            const auto evals_used = disper26_stats::dispersion_evals_double - evals_before;
+            if (std::abs(got - ref_c) > 1.0e-12 * std::abs(ref_c) ||
+                res != calculateDispersionPhaseValueDouble(
+                    mesh.layers, mesh.thicknesses, mesh.halfspace,
+                    2.0 * M_PI / 8.0, got, WaveType::Rayleigh)) {
+                throw std::runtime_error("Level-1 narrow bracket lost root or residual accuracy");
+            }
+            if (evals_used > 14) {
+                throw std::runtime_error(
+                    "Level-1 narrow bracket did not reduce evaluations (" +
+                    std::to_string(evals_used) + ")");
+            }
+        }
+        // Divergent initial_branch_anchor must fall back to the +/-5% scan.
+        const double far_guess = ref_c * 1.02;
+        const double got_fb = find_dispersion_root_adaptive(
+            mesh.layers, mesh.thicknesses, mesh.halfspace,
+            2.0 * M_PI / 8.0, far_guess, WaveType::Rayleigh, 1.0e-12,
+            level1_history, 0.0, ref_c);
+        if (std::abs(got_fb - ref_c) > 1.0e-12 * std::abs(ref_c)) {
+            throw std::runtime_error("Level-1 anchor-fallback scan lost root accuracy");
+        }
+    }
+    std::cout << "Level-1 narrow adaptive bracket verified\n";
 }

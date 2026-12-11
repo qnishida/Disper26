@@ -178,6 +178,7 @@ inline double find_dispersion_root_by_mode_order(
     while (hi - lo > count_bracket_tolerance) {
         if (count_lo == branch && count_hi == branch + 1 &&
             early_handoff_attempts < 3 &&
+            (hi - lo) > 4.0 * count_bracket_tolerance &&
             (hi - lo) <= next_early_handoff_width) {
             ++early_handoff_attempts;
             next_early_handoff_width = 0.25 * (hi - lo);
