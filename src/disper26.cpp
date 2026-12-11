@@ -1841,6 +1841,66 @@ Eigen::Matrix<T, 5, 1> calculateDispersionFunction(
     }
 }
 
+// Real-valued double Love phase residual evaluator (-T_surface).
+// Avoids std::complex<double> and polar complex square roots while preserving
+// the halfspace decay threshold, overflow rescaling guard, and eval counters.
+EIGEN_DONT_INLINE inline double calculateLovePhaseValueRealDouble(
+    const std::vector<PhysicalParameters<double>>& layers,
+    const std::vector<double>& thicknesses,
+    const PhysicalParameters<double>& halfSpace,
+    double omega,
+    double phaseVelocity
+) {
+    ++disper26_stats::dispersion_evals_total;
+    ++disper26_stats::dispersion_evals_double;
+
+    const double k = omega / phaseVelocity;
+    const double k2 = k * k;
+    const double w2 = omega * omega;
+
+    const double nu_sq_hs = ((halfSpace.c66 * k) * k - (halfSpace.rho * omega) * omega) / halfSpace.c44;
+    if (!(nu_sq_hs > 0.0)) {
+        return std::numeric_limits<double>::quiet_NaN();
+    }
+    const double nu_hs = std::sqrt(nu_sq_hs);
+    if (!(nu_hs > 1e-8)) {
+        return std::numeric_limits<double>::quiet_NaN();
+    }
+
+    double y0 = 1.0;
+    double y1 = halfSpace.c44 * nu_hs;
+
+    for (int i = static_cast<int>(layers.size()) - 1; i >= 0; --i) {
+        const auto& p = layers[i];
+        const double z = thicknesses[i];
+        const double inv_c44 = 1.0 / p.c44;
+        const double num = p.c66 * k2 - p.rho * w2;
+        const double q = (num * inv_c44) * (z * z);
+        const auto cs = disper26_math::compute_entire_cs_real(q);
+        const double sinh_over_nu = z * cs.s;
+
+        const double next_y0 = cs.c * y0 + (sinh_over_nu * inv_c44) * y1;
+        const double next_y1 = (num * sinh_over_nu) * y0 + cs.c * y1;
+
+        double max_val = 0.0;
+        const double abs0 = std::abs(next_y0);
+        const double abs1 = std::abs(next_y1);
+        if (abs0 > max_val) max_val = abs0;
+        if (abs1 > max_val) max_val = abs1;
+        constexpr double THRESHOLD = 1e10;
+        if (max_val > THRESHOLD) {
+            const double scale = 1.0 / max_val;
+            y0 = next_y0 * scale;
+            y1 = next_y1 * scale;
+        } else {
+            y0 = next_y0;
+            y1 = next_y1;
+        }
+    }
+
+    return -y1;
+}
+
 #if defined(DISPER26_EXPERIMENTAL_REAL_RAYLEIGH) && DISPER26_EXPERIMENTAL_REAL_RAYLEIGH
 // Keep the large experimental Rayleigh body out of the shared dispatcher's
 // inlining budget. Otherwise enabling it also slows the unchanged Love path.
@@ -1863,15 +1923,16 @@ inline double calculateDispersionPhaseValueDouble(
     double phaseVelocity,
     WaveType type
 ) {
-#if defined(DISPER26_EXPERIMENTAL_REAL_RAYLEIGH) && DISPER26_EXPERIMENTAL_REAL_RAYLEIGH
-    if (type == WaveType::Rayleigh)
-        return calculateRayleighPhaseValueRealDouble(
+    if (type == WaveType::Love) {
+        return calculateLovePhaseValueRealDouble(
             layers, thicknesses, halfSpaceParams, omega, phaseVelocity);
-    return calculateLoveDispersion(
-        layers, thicknesses, halfSpaceParams, omega, phaseVelocity)(I24);
+    }
+#if defined(DISPER26_EXPERIMENTAL_REAL_RAYLEIGH) && DISPER26_EXPERIMENTAL_REAL_RAYLEIGH
+    return calculateRayleighPhaseValueRealDouble(
+        layers, thicknesses, halfSpaceParams, omega, phaseVelocity);
 #else
-    return calculateDispersionFunction(
-        layers, thicknesses, halfSpaceParams, omega, phaseVelocity, type)(I24);
+    return calculateRayleighDispersion(
+        layers, thicknesses, halfSpaceParams, omega, phaseVelocity)(I24);
 #endif
 }
 

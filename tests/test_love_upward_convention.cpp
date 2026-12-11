@@ -248,9 +248,70 @@ void crossing_signs() {
     close(count.crossings[0].local_depth_km,.870272833671631,"oscillatory crossing location",1e-12);
     close(count.crossings[1].local_depth_km,1.013666590492687,"evanescent crossing location",1e-12);
 }
+
+void real_phase_value_equivalence() {
+    auto vti = [](double vsv, double vsh, double rho) {
+        auto p = createIsotropicParameters(vsv, 1.8 * vsv, rho);
+        p.c66 = rho * vsh * vsh;
+        return p;
+    };
+    const std::vector<Material> layers{
+        vti(2.6, 2.8, 2.4),
+        vti(3.4, 3.6, 2.8),
+        vti(4.1, 4.3, 3.2),
+    };
+    const std::vector<double> thick{1.5, 8.0, 45.0};
+    const auto hs = vti(4.5, 4.7, 3.4);
+    const double vsh_l1 = std::sqrt(layers[1].c66 / layers[1].rho);
+    const double vsh_hs = std::sqrt(hs.c66 / hs.rho);
+
+    // Cover oscillatory (q < -0.25), small-q (|q| <= 0.25 including exact Vsh),
+    // evanescent (q > 0.25 including 1e10 rescaling), and halfspace-only cases.
+    for (double omega : {0.05, 0.5, 4.0}) {
+        for (double c : {2.2, 2.9, std::nextafter(vsh_l1, 0.0), vsh_l1,
+                         std::nextafter(vsh_l1, 10.0), 4.0, 4.65}) {
+            const auto before_tot = disper26_stats::dispersion_evals_total;
+            const auto before_dbl = disper26_stats::dispersion_evals_double;
+            const double real_val = calculateDispersionPhaseValueDouble(
+                layers, thick, hs, omega, c, WaveType::Love);
+            require(disper26_stats::dispersion_evals_total == before_tot + 1 &&
+                    disper26_stats::dispersion_evals_double == before_dbl + 1,
+                    "real Love phase evaluator must increment stats counters");
+            const double ref_val = calculateLoveDispersion(
+                layers, thick, hs, omega, c)(I24);
+            close(real_val, ref_val, "real Love phase value matches complex reference", 1e-12);
+        }
+        // Halfspace-only stack
+        const double hs_real = calculateDispersionPhaseValueDouble({}, {}, hs, omega, 4.0, WaveType::Love);
+        const double hs_ref = calculateLoveDispersion({}, {}, hs, omega, 4.0)(I24);
+        close(hs_real, hs_ref, "real Love halfspace-only value", 1e-12);
+
+        // Boundary and radiative speeds must match the complex reference classification
+        {
+            const double real_bnd = calculateDispersionPhaseValueDouble(
+                layers, thick, hs, omega, vsh_hs, WaveType::Love);
+            const double ref_bnd = calculateLoveDispersion(
+                layers, thick, hs, omega, vsh_hs)(I24);
+            require(std::isnan(real_bnd) == std::isnan(ref_bnd),
+                    "real Love halfspace-Vsh boundary classification mismatch");
+            if (!std::isnan(real_bnd)) {
+                close(real_bnd, ref_bnd, "real Love halfspace-Vsh boundary value", 1e-12);
+            }
+        }
+        for (double c_rad : {vsh_hs * (1.0 + 1e-6), vsh_hs * 1.1}) {
+            const double real_rad = calculateDispersionPhaseValueDouble(
+                layers, thick, hs, omega, c_rad, WaveType::Love);
+            const double ref_rad = calculateLoveDispersion(
+                layers, thick, hs, omega, c_rad)(I24);
+            require(std::isnan(real_rad) && std::isnan(ref_rad),
+                    "real Love radiative speed must return NaN");
+        }
+    }
+}
 }
 int main() {
     initial_and_transfer(); fields_and_boundaries(); bottom_moments(); critical_derivatives();
     fallback_and_halfspace(); strongly_decaying_field(); crossing_signs();
+    real_phase_value_equivalence();
     std::cout << "Upward Love states, public stresses, moments and crossing signs passed\n";
 }

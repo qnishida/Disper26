@@ -1,8 +1,37 @@
 #pragma once
 
+#include <array>
+
 // Included after the scalar extraction and complex sqrt helpers. Calls stay
 // unqualified so custom complex AD types can supply their overloads by ADL.
 namespace disper26_math {
+
+namespace detail {
+constexpr std::array<double, 13> make_entire_c_coeffs() {
+    std::array<double, 13> cc{};
+    cc[0] = 1.0;
+    double fc = 1.0;
+    for (int n = 1; n <= 12; ++n) {
+        fc *= static_cast<double>((2 * n - 1) * (2 * n));
+        cc[n] = 1.0 / fc;
+    }
+    return cc;
+}
+
+constexpr std::array<double, 13> make_entire_s_coeffs() {
+    std::array<double, 13> ss{};
+    ss[0] = 1.0;
+    double fs = 1.0;
+    for (int n = 1; n <= 12; ++n) {
+        fs *= static_cast<double>((2 * n) * (2 * n + 1));
+        ss[n] = 1.0 / fs;
+    }
+    return ss;
+}
+
+inline constexpr std::array<double, 13> kEntireCCoeffs = make_entire_c_coeffs();
+inline constexpr std::array<double, 13> kEntireSCoeffs = make_entire_s_coeffs();
+} // namespace detail
 
 template<class Complex>
 struct EntireCS {
@@ -24,15 +53,8 @@ struct DefaultEntireBackend {
             // Degree 12 on |q|<=1/4 bounds the omitted value and first two
             // q-derivatives below 1e-29. Differentiate q directly, including
             // q=0: S'(0)=1/6, S''(0)=1/60, C'(0)=1/2, C''(0)=1/12.
-            double fc = 1.0, fs = 1.0;
-            double cc[13], ss[13];
-            cc[0] = ss[0] = 1.0;
-            for (int n = 1; n <= 12; ++n) {
-                fc *= double((2*n-1)*(2*n));
-                fs *= double((2*n)*(2*n+1));
-                cc[n] = 1.0/fc;
-                ss[n] = 1.0/fs;
-            }
+            const auto& cc = detail::kEntireCCoeffs;
+            const auto& ss = detail::kEntireSCoeffs;
             if constexpr (std::is_same_v<Complex,std::complex<double>>) {
                 if (q.imag() == 0.0) {
                     // The same polynomial on real q needs no complex
@@ -82,18 +104,12 @@ inline double divide_real_like_complex(double a, double b) {
     return (a*b)/(b*b);
 }
 
-// Explicitly selected by the experimental double Rayleigh layer evaluator.
+// Explicitly selected by the real double Rayleigh and Love phase evaluators.
 // The complex/AD backend is intentionally not specialized or redirected.
 inline EntireCS<double> compute_entire_cs_real(double q) {
     if (std::abs(q) <= 0.25) {
-        double fc = 1.0, fs = 1.0, cc[13], ss[13];
-        cc[0] = ss[0] = 1.0;
-        for (int n = 1; n <= 12; ++n) {
-            fc *= double((2*n-1)*(2*n));
-            fs *= double((2*n)*(2*n+1));
-            cc[n] = 1.0/fc;
-            ss[n] = 1.0/fs;
-        }
+        const auto& cc = detail::kEntireCCoeffs;
+        const auto& ss = detail::kEntireSCoeffs;
         double c_tail = cc[12], s = ss[12];
         for (int n = 11; n >= 1; --n) {
             c_tail = c_tail*q + cc[n];
