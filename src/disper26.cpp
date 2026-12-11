@@ -1754,21 +1754,45 @@ EnergyIntegralResult<T> computeLoveEnergyIntegrals(
 template <typename T>
 Eigen::Matrix<T, 2, 1> computeInitialVectorSH(
     const PhysicalParameters<T>& halfSpace,
-    const WaveVariables<T>& wave
+    const WaveVariables<T>& wave,
+    const T* phaseVelocity = nullptr
 ) {
     using CT = typename ComplexType<T>::type;
-    
+
     // nu^2 = (c66 k^2 - rho w^2) / c44
     // Condition for decay: Re(nu) > 0.
-    
+    if (!(get_val(halfSpace.rho) > 0.0) || !(get_val(halfSpace.c66) >= 0.0) ||
+        !(get_val(halfSpace.c44) > 0.0)) {
+        Eigen::Matrix<T, 2, 1> Y_nan;
+        Y_nan.setConstant(make_nan<T>());
+        return Y_nan;
+    }
+
     CT c44_c = toComplex(halfSpace.c44);
-    CT c66_c = toComplex(halfSpace.c66);
-    CT rho_c = toComplex(halfSpace.rho);
-    CT k_c   = toComplex(wave.k);
-    CT w_c   = toComplex(wave.omega);
-    
-    CT num = c66_c * k_c * k_c - rho_c * w_c * w_c;
-    CT nu_sq = num / c44_c;
+    CT nu_sq;
+    if (phaseVelocity != nullptr) {
+        if (get_val(*phaseVelocity) == 0.0) {
+            Eigen::Matrix<T, 2, 1> Y_nan;
+            Y_nan.setConstant(make_nan<T>());
+            return Y_nan;
+        }
+        // Factor V_SH - c so an exact shear cutoff c = V_SH yields nu_sq = 0
+        // consistently across the dispersion residual and mode counters.
+        const T nu_sq_real = loveHalfspaceNuSquared(halfSpace, wave.omega, *phaseVelocity);
+        if (!(get_val(nu_sq_real) > 0.0)) {
+            Eigen::Matrix<T, 2, 1> Y_nan;
+            Y_nan.setConstant(make_nan<T>());
+            return Y_nan;
+        }
+        nu_sq = toComplex(nu_sq_real);
+    } else {
+        CT c66_c = toComplex(halfSpace.c66);
+        CT rho_c = toComplex(halfSpace.rho);
+        CT k_c   = toComplex(wave.k);
+        CT w_c   = toComplex(wave.omega);
+        CT num = c66_c * k_c * k_c - rho_c * w_c * w_c;
+        nu_sq = num / c44_c;
+    }
     CT nu = safe_complex_sqrt(nu_sq); // Polar form sqrt for AD compatibility
     
     // Radiative Check
@@ -1819,7 +1843,7 @@ Eigen::Matrix<T, 5, 1> calculateLoveDispersion(
 
     // 1. Initial Vector (Half Space)
     // Y [2x1] = [Displacement, Stress]^T
-    Eigen::Matrix<T, 2, 1> Y = computeInitialVectorSH(halfSpace, wave);
+    Eigen::Matrix<T, 2, 1> Y = computeInitialVectorSH(halfSpace, wave, &phaseVelocity);
     
     // Check for radiative failure (NaN)
     if (std::isnan(get_magnitude(Y(0)))) {
@@ -2682,13 +2706,16 @@ int estimateRayleighBranSubsteps(
     const double A = get_val(layerParams.c11);
     const double F = get_val(layerParams.c13);
 
-    // The 5x5 reduced Dunkin propagator has eigenvalues {0, +/-(nu1 +/- nu3)},
-    // so the maximal compound vertical oscillation and decay rates inside the
-    // homogeneous VTI layer are |Im(nu1)| + |Im(nu3)| and |Re(nu1)| + |Re(nu3)|.
-    // Scaling substeps solely by the dimensionless products (q_sum * h) and
-    // (kappa_sum * h) avoids forcing dozens of steps on thin Romberg sublayers.
-    double q_sum = 0.0;
-    double kappa_sum = 0.0;
+    // Scale substeps dimensionlessly by the dominant vertical oscillation rate
+    // max(|Im(nu1)|, |Im(nu3)|) and, when both modes decay, the slower (SV-like)
+    // vertical decay rate min(|Re(nu1)|, |Re(nu3)|) supplemented by a coarse
+    // guard on the faster (P-like) decay rate near SV critical speeds.  When
+    // disc < 0 produces complex-conjugate wavenumbers nu = kappa +/- i*q, use
+    // the compound rates 2*q and 2*kappa.  This eliminates excess steps on thin
+    // Romberg sublayers without over-subdividing thick evanescent caps.
+    double q_eff = 0.0;
+    double kappa_slow = 0.0;
+    double kappa_fast = 0.0;
     bool have_vti_rates = false;
 
     if (rho > 1.0e-10 && C > 1.0e-10 && L > 1.0e-10) {
@@ -2718,53 +2745,70 @@ int estimateRayleighBranSubsteps(
                     const double denom = CL * n1;
                     n3 = (denom != 0.0 && std::isfinite(denom)) ? (m2 / denom) : (minus * inv2CL);
                 }
-                if (n1 > 0.0) kappa_sum += std::sqrt(n1);
-                else q_sum += std::sqrt(-n1);
-                if (n3 > 0.0) kappa_sum += std::sqrt(n3);
-                else q_sum += std::sqrt(-n3);
-                have_vti_rates = std::isfinite(q_sum) && std::isfinite(kappa_sum);
+                const double q1 = (n1 < 0.0) ? std::sqrt(-n1) : 0.0;
+                const double q3 = (n3 < 0.0) ? std::sqrt(-n3) : 0.0;
+                const double kap1 = (n1 > 0.0) ? std::sqrt(n1) : 0.0;
+                const double kap3 = (n3 > 0.0) ? std::sqrt(n3) : 0.0;
+                q_eff = std::max(q1, q3);
+                if (n1 > 0.0 && n3 > 0.0) {
+                    kappa_slow = std::min(kap1, kap3);
+                    kappa_fast = std::max(kap1, kap3);
+                } else {
+                    kappa_slow = 0.0;
+                    kappa_fast = std::max(kap1, kap3);
+                }
+                have_vti_rates = std::isfinite(q_eff) &&
+                                 std::isfinite(kappa_slow) &&
+                                 std::isfinite(kappa_fast);
             } else {
                 const double alpha = -m1 * inv2CL;
                 const double beta = std::sqrt(-disc) * inv2CL;
                 const double abs_n = std::hypot(alpha, beta);
                 const double kappa = std::sqrt(std::max(0.0, 0.5 * (abs_n + alpha)));
                 const double q = std::sqrt(std::max(0.0, 0.5 * (abs_n - alpha)));
-                q_sum = 2.0 * q;
-                kappa_sum = 2.0 * kappa;
-                have_vti_rates = std::isfinite(q_sum) && std::isfinite(kappa_sum);
+                q_eff = 2.0 * q;
+                kappa_slow = 2.0 * kappa;
+                kappa_fast = 0.0;
+                have_vti_rates = std::isfinite(q_eff) && std::isfinite(kappa_slow);
             }
         }
     }
 
     if (!have_vti_rates) {
-        q_sum = 0.0;
-        kappa_sum = 0.0;
+        q_eff = 0.0;
+        kappa_slow = 0.0;
+        kappa_fast = 0.0;
         const double beta_v_sq = (rho > 1.0e-10) ? L / rho : 0.0;
         const double alpha_v_sq = (rho > 1.0e-10) ? C / rho : 0.0;
         if (beta_v_sq > 1.0e-10) {
             const double r_beta_sq = (omega * omega) / beta_v_sq - k * k;
-            if (r_beta_sq > 0.0) q_sum += std::sqrt(r_beta_sq);
-            else kappa_sum += std::sqrt(std::max(0.0, -r_beta_sq));
+            if (r_beta_sq > 0.0) q_eff = std::sqrt(r_beta_sq);
+            else kappa_slow = std::sqrt(std::max(0.0, -r_beta_sq));
         }
         if (alpha_v_sq > 1.0e-10) {
             const double r_alpha_sq = (omega * omega) / alpha_v_sq - k * k;
-            if (r_alpha_sq > 0.0) q_sum += std::sqrt(r_alpha_sq);
-            else kappa_sum += std::sqrt(std::max(0.0, -r_alpha_sq));
+            if (r_alpha_sq > 0.0) q_eff = std::max(q_eff, std::sqrt(r_alpha_sq));
+            else kappa_fast = std::sqrt(std::max(0.0, -r_alpha_sq));
         }
     }
 
     constexpr double kMaxPhaseStep = 0.02;
-    constexpr double kMaxDecayStep = 0.1;
+    constexpr double kMaxSlowDecayStep = 0.1;
+    constexpr double kMaxFastDecayStep = 0.5;
     const double max_steps_d = static_cast<double>(std::numeric_limits<int>::max() - 1);
-    const double phase = q_sum * thickness;
-    const double decay = kappa_sum * thickness;
+    const double phase = q_eff * thickness;
+    const double decay_slow = kappa_slow * thickness;
+    const double decay_fast = kappa_fast * thickness;
     const int steps_by_phase = (phase > kMaxPhaseStep)
         ? static_cast<int>(std::min(phase / kMaxPhaseStep, max_steps_d)) + 1
         : 1;
-    const int steps_by_decay = (decay > kMaxDecayStep)
-        ? static_cast<int>(std::min(decay / kMaxDecayStep, max_steps_d)) + 1
+    const int steps_by_slow_decay = (decay_slow > kMaxSlowDecayStep)
+        ? static_cast<int>(std::min(decay_slow / kMaxSlowDecayStep, max_steps_d)) + 1
         : 1;
-    return std::max({1, steps_by_phase, steps_by_decay});
+    const int steps_by_fast_decay = (decay_fast > kMaxFastDecayStep)
+        ? static_cast<int>(std::min(decay_fast / kMaxFastDecayStep, max_steps_d)) + 1
+        : 1;
+    return std::max({1, steps_by_phase, steps_by_slow_decay, steps_by_fast_decay});
 }
 
 int estimateLiquidBranSubsteps(
@@ -2951,8 +2995,8 @@ BranModeCountResult calculateBranModeCountRayleighSolid(
     Eigen::Matrix<double, 2, 1> Z;
 
     // Track final free-surface secular value, derivative, and conjugate so an
-    // exiting crossing shifted just outside z=0 by substep roundoff (within the
-    // 1e-6 km free-surface depth tolerance) is retained on exact cap-over-LVZ roots.
+    // exiting crossing shifted just outside z=0 by roundoff (matching Love's
+    // 1e-8 km boundary tolerance) is still recognized on exact cap-over-LVZ roots.
     double surface_secular = 0.0;
     double surface_derivative = 0.0;
     double surface_conjugate = 0.0;
@@ -3116,6 +3160,7 @@ BranModeCountResult calculateBranModeCountRayleighSolid(
     }
 
     constexpr double kFreeSurfaceDepthTolKm = 1.0e-6;
+    constexpr double kExitingExteriorTolKm = 1.0e-8;
     bool surface_crossing = false;
     // The initial contribution already accounts for the halfspace Rayleigh
     // root, so use the same surface convention on both sides of that root.
@@ -3149,15 +3194,49 @@ BranModeCountResult calculateBranModeCountRayleighSolid(
         if (surface_crossing && result.crossings.back().contribution < 0) {
             result.calibrated_signed_count -= result.crossings.back().contribution;
         } else if (!surface_crossing && have_surface_state &&
-                   std::abs(surface_derivative) > 1.0e-30) {
+                   std::abs(surface_derivative) > 1.0e-30 &&
+                   surface_conjugate * surface_derivative < 0.0) {
             // An exiting crossing (conjugate * dy < 0 -> contribution +1)
             // sitting at z = 0 can be nudged past the free surface by substep
-            // roundoff on an exact cap-over-LVZ root; apply the same 1e-6 km
-            // free-surface depth tolerance used on the interior side above.
+            // roundoff or 1-ULP root quantization on a steep cap-over-LVZ root.
+            // Retain it within the 1e-8 km baseline window, or when the
+            // unsubdivided dispersion residual places the root within 1e-10
+            // relative below phaseVelocity (well below 1e-5 off-root probes).
             const double s_ext = -surface_secular / surface_derivative;
-            if (s_ext > 0.0 && s_ext < kFreeSurfaceDepthTolKm &&
-                surface_conjugate * surface_derivative < 0.0) {
-                result.calibrated_signed_count += 1;
+            if (s_ext > 0.0) {
+                bool retain_exiting = (s_ext < kExitingExteriorTolKm);
+                if (!retain_exiting && !layers.empty() &&
+                    s_ext < 0.05 * thicknesses[0]) {
+                    auto eval_secular_no_stats = [&](double c_eval) {
+                        const auto saved_tot = disper26_stats::dispersion_evals_total;
+                        const auto saved_dbl = disper26_stats::dispersion_evals_double;
+                        const double val = calculateDispersionPhaseValueDouble(
+                            layers, thicknesses, halfSpaceParams,
+                            omega, c_eval, WaveType::Rayleigh);
+                        disper26_stats::dispersion_evals_total = saved_tot;
+                        disper26_stats::dispersion_evals_double = saved_dbl;
+                        return val;
+                    };
+                    const double f_c = eval_secular_no_stats(phaseVelocity);
+                    if (std::isfinite(f_c) && std::abs(f_c) <= 0.1) {
+                        if (f_c == 0.0 ||
+                            std::signbit(f_c) != std::signbit(surface_secular)) {
+                            retain_exiting = true;
+                        } else {
+                            const double c_lo = phaseVelocity * (1.0 - 1.0e-10);
+                            if (c_lo > 0.0) {
+                                const double f_lo = eval_secular_no_stats(c_lo);
+                                retain_exiting =
+                                    std::isfinite(f_lo) &&
+                                    (f_lo == 0.0 ||
+                                     std::signbit(f_lo) != std::signbit(surface_secular));
+                            }
+                        }
+                    }
+                }
+                if (retain_exiting) {
+                    result.calibrated_signed_count += 1;
+                }
             }
         }
         result.n_integer = std::abs(result.calibrated_signed_count);
@@ -3193,7 +3272,7 @@ BranModeCountResult calculateBranModeCountLoveSolid(
     wave.omega = omega;
     wave.k = k;
     wave.z = 0.0;
-    Eigen::Matrix<double, 2, 1> Y = computeInitialVectorSH(halfSpaceParams, wave);
+    Eigen::Matrix<double, 2, 1> Y = computeInitialVectorSH(halfSpaceParams, wave, &phaseVelocity);
     for (int i = 0; i < 2; ++i) {
         if (!std::isfinite(Y(i))) {
             result.nan_or_radiative = true;
@@ -3709,7 +3788,7 @@ T calculateTotalPhaseAccumulationWithDebug(
         
     } else {
         // --- Love Wave ---
-        Eigen::Matrix<T, 2, 1> Y = computeInitialVectorSH(halfSpaceParams, wave);
+        Eigen::Matrix<T, 2, 1> Y = computeInitialVectorSH(halfSpaceParams, wave, &phaseVelocity);
 
         if (std::isnan(get_magnitude(Y(0)))) return -1;
 

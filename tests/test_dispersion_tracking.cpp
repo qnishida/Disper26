@@ -238,9 +238,8 @@ int main() {
     }
 
     // Regression for recounting saved Rayleigh roots on a fast surface cap
-    // over an LVZ: exiting free-surface crossings nudged past z = 0 by substep
-    // roundoff within the 1e-6 km surface tolerance must retain their +1
-    // contribution so compute_mode_count(solution) matches the solved mode.
+    // over an LVZ, solving steep trapped roots under a 3 km fast cap, and
+    // preserving off-root exterior counts on a 20 m thin surface cap.
     {
         const auto cap_lvz = api::create_layer_cake_model(
             {api::create_isotropic_parameters(5.0, 9.0, 3.5),
@@ -249,9 +248,11 @@ int main() {
             {5.0, 15.0, 20.0},
             high);
         const auto cap_mesh = api::detail::mesh(cap_lvz, 0);
-        const double omega_cap = 2.0 * M_PI / 0.8;
-        for (int target_mode : {16, 17}) {
-            const auto sol = api::compute_dispersion(cap_lvz, 0.8, "Rayleigh", target_mode);
+        for (auto [period_cap, target_mode] :
+             std::vector<std::pair<double, int>>{{0.8, 16}, {0.8, 17}, {1.0, 7}}) {
+            const double omega_cap = 2.0 * M_PI / period_cap;
+            const auto sol = api::compute_dispersion(
+                cap_lvz, period_cap, "Rayleigh", target_mode);
             if (!sol.diagnostics().mode_verified ||
                 api::compute_mode_count(sol) != target_mode) {
                 throw std::runtime_error(
@@ -268,6 +269,51 @@ int main() {
                 throw std::runtime_error(
                     "Cap-over-LVZ Rayleigh surrounding counts do not bracket mode");
             }
+        }
+
+        // Steep trapped mode 6 under a 3 km fast cap at T = 0.7 s must keep
+        // its fixed-velocity residual within the 0.1 acceptance threshold.
+        const auto cap3_lvz = api::create_layer_cake_model(
+            {api::create_isotropic_parameters(5.0, 9.0, 3.5),
+             api::create_isotropic_parameters(2.0, 3.8, 2.3),
+             api::create_isotropic_parameters(3.5, 6.2, 2.7)},
+            {3.0, 15.0, 20.0},
+            high);
+        const auto cap3_mesh = api::detail::mesh(cap3_lvz, 0);
+        const double f_cap3 = calculateDispersionPhaseValueDouble(
+            cap3_mesh.layers, cap3_mesh.thicknesses, cap3_mesh.halfspace,
+            2.0 * M_PI / 0.7, 2.12099756553777, WaveType::Rayleigh);
+        const auto sol_cap3 = api::compute_dispersion(cap3_lvz, 0.7, "Rayleigh", 6);
+        if (!std::isfinite(f_cap3) || std::abs(f_cap3) >= 0.1 ||
+            !sol_cap3.diagnostics().mode_verified ||
+            std::abs(sol_cap3.phase_velocity() - 2.12099756553777) >
+                1.0e-12 * 2.12099756553777 ||
+            api::compute_mode_count(sol_cap3) != 6) {
+            throw std::runtime_error(
+                "3 km fast-cap Rayleigh mode 6 lost residual acceptance or accuracy");
+        }
+
+        // Thin 20 m / 60 m layer stack at T = 0.02 s: exterior zero 4.4e-7 km
+        // outside the surface at c_root + 1e-5 must not be miscounted as an
+        // exact-root roundoff excursion.
+        const auto thin_cap = api::create_layer_cake_model(
+            {api::create_isotropic_parameters(4.0, 6.8, 2.9),
+             api::create_isotropic_parameters(2.0, 3.6, 2.3)},
+            {0.02, 0.06},
+            api::create_isotropic_parameters(4.5, 7.8, 3.2));
+        const auto thin_mesh = api::detail::mesh(thin_cap, 0);
+        const double omega_thin = 2.0 * M_PI / 0.02;
+        const auto sol_thin = api::compute_dispersion(thin_cap, 0.02, "Rayleigh", 1);
+        const double c_thin = sol_thin.phase_velocity();
+        if (!sol_thin.diagnostics().mode_verified ||
+            std::abs(c_thin - 2.684710317123274) > 1.0e-12 * 2.684710317123274 ||
+            api::compute_mode_count(sol_thin) != 1 ||
+            calculateAdModeCount(thin_mesh.layers, thin_mesh.thicknesses,
+                thin_mesh.halfspace, omega_thin, c_thin - 1.0e-5, WaveType::Rayleigh) != 1 ||
+            calculateAdModeCount(thin_mesh.layers, thin_mesh.thicknesses,
+                thin_mesh.halfspace, omega_thin, c_thin + 1.0e-5, WaveType::Rayleigh) != 2) {
+            throw std::runtime_error(
+                "Thin-layer 20 m fast-cap Rayleigh mode 1 solve or off-root count failed");
         }
     }
     std::cout << "Dense-overtone Level-1 tracking and cap-over-LVZ saved-root recount verified\n";

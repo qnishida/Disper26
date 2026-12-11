@@ -183,13 +183,13 @@ def test_bran_mode_count_cap_over_lvz_exiting_surface_crossing():
 
 
 def test_recount_saved_rayleigh_cap_over_lvz_solution():
-    """Recounting a saved public ModeSolution on a 5 km fast cap over an LVZ
-    must preserve the solved mode index as well as the surrounding +/-1e-5
-    counts when substep roundoff nudges the exiting surface zero slightly past
-    z = 0 within the 1e-6 km free-surface tolerance."""
+    """Recounting saved public ModeSolutions under fast surface caps (both
+    kilometer-scale and meter-scale thin layers) must preserve solved mode
+    labels, surrounding +/-1e-5 counts, and steep trapped-root acceptance."""
     import disper26 as api
+    import numpy as np
 
-    model = api.create_model(
+    model5 = api.create_model(
         [0.0, 5.0, 20.0, 40.0],
         kind="layer_cake",
         vs=[5.0, 2.0, 3.5, 4.5],
@@ -201,29 +201,74 @@ def test_recount_saved_rayleigh_cap_over_lvz_solution():
         dp.create_isotropic_parameters(2.0, 3.8, 2.3),
         dp.create_isotropic_parameters(3.5, 6.2, 2.7),
     ]
-    thicknesses = [5.0, 15.0, 20.0]
+    thicknesses5 = [5.0, 15.0, 20.0]
     halfspace = dp.create_isotropic_parameters(4.5, 8.0, 3.3)
-    omega = 2.0 * math.pi / 0.8
 
-    for target_mode in (16, 17):
-        sol = api.compute_dispersion(model, period=0.8, wave="Rayleigh", mode=target_mode)
+    for period, target_mode in ((0.8, 16), (0.8, 17), (1.0, 7)):
+        omega = 2.0 * math.pi / period
+        sol = api.compute_dispersion(model5, period=period, wave="Rayleigh", mode=target_mode)
         assert sol.diagnostics.mode_verified
         assert api.compute_mode_count(sol) == target_mode
         c0 = sol.phase_velocity
-        assert dp.compute_mode_count(layers, thicknesses, halfspace, omega, c0 - 1.0e-5, "Rayleigh") == target_mode
-        assert dp.compute_mode_count(layers, thicknesses, halfspace, omega, c0 + 1.0e-5, "Rayleigh") == target_mode + 1
+        assert dp.compute_mode_count(layers, thicknesses5, halfspace, omega, c0 - 1.0e-5, "Rayleigh") == target_mode
+        assert dp.compute_mode_count(layers, thicknesses5, halfspace, omega, c0 + 1.0e-5, "Rayleigh") == target_mode + 1
+
+    # Steep trapped Rayleigh mode 6 under a 3 km fast cap at T = 0.7 s.
+    model3 = api.create_model(
+        [0.0, 3.0, 18.0, 38.0],
+        kind="layer_cake",
+        vs=[5.0, 2.0, 3.5, 4.5],
+        vp=[9.0, 3.8, 6.2, 8.0],
+        rho=[3.5, 2.3, 2.7, 3.3],
+    )
+    f_fixed = dp.compute_dispersion_value(
+        layers, [3.0, 15.0, 20.0], halfspace, 2.0 * math.pi / 0.7, 2.12099756553777, "Rayleigh"
+    )
+    assert math.isfinite(f_fixed) and abs(f_fixed) < 0.1
+    sol6 = api.compute_dispersion(model3, period=0.7, wave="Rayleigh", mode=6)
+    assert sol6.diagnostics.mode_verified
+    np.testing.assert_allclose(sol6.phase_velocity, 2.12099756553777, rtol=1.0e-12, atol=0.0)
+    assert api.compute_mode_count(sol6) == 6
+
+    # Thin 20 m / 60 m layer stack at T = 0.02 s: exterior zero ~4.4e-7 km past
+    # the surface at c_root + 1e-5 must preserve off-root count 2 and solve mode 1.
+    thin_model = api.create_model(
+        [0.0, 0.02, 0.08],
+        kind="layer_cake",
+        vs=[4.0, 2.0, 4.5],
+        vp=[6.8, 3.6, 7.8],
+        rho=[2.9, 2.3, 3.2],
+    )
+    thin_layers = [
+        dp.create_isotropic_parameters(4.0, 6.8, 2.9),
+        dp.create_isotropic_parameters(2.0, 3.6, 2.3),
+    ]
+    thin_hs = dp.create_isotropic_parameters(4.5, 7.8, 3.2)
+    omega_thin = 2.0 * math.pi / 0.02
+    sol_thin = api.compute_dispersion(thin_model, period=0.02, wave="Rayleigh", mode=1)
+    assert sol_thin.diagnostics.mode_verified
+    np.testing.assert_allclose(sol_thin.phase_velocity, 2.684710317123274, rtol=1.0e-12, atol=0.0)
+    assert api.compute_mode_count(sol_thin) == 1
+    assert dp.compute_mode_count(thin_layers, [0.02, 0.06], thin_hs, omega_thin, sol_thin.phase_velocity - 1.0e-5, "Rayleigh") == 1
+    assert dp.compute_mode_count(thin_layers, [0.02, 0.06], thin_hs, omega_thin, sol_thin.phase_velocity + 1.0e-5, "Rayleigh") == 2
 
 
 def test_love_halfspace_cutoff_returns_nan():
-    """At c = V_SH on a homogeneous halfspace, the Love secular value must be
-    NaN (not a finite FMA-rounding artifact) and match debug_mode_count."""
-    halfspace = dp.create_isotropic_parameters(1.0, 1.8, 2.5)
+    """At c = V_SH on a homogeneous halfspace, both the Love secular value and
+    the mode counter must agree on radiative / NaN classification."""
     omega = 2.0 * math.pi
-    val = dp.compute_dispersion_value([], [], halfspace, omega, 1.0, "Love")
-    debug = dp.debug_mode_count([], [], halfspace, omega, 1.0, "Love")
-    assert math.isnan(val), f"Expected NaN at c=Vsh cutoff, got {val}"
-    assert debug["nan_or_radiative"] is True
-    assert debug["status"] == "nan_or_radiative"
+    for vs, vp, rho in ((1.0, 1.8, 2.5), (2.5, 4.5, 2.5)):
+        halfspace = dp.create_isotropic_parameters(vs, vp, rho)
+        val = dp.compute_dispersion_value([], [], halfspace, omega, vs, "Love")
+        debug = dp.debug_mode_count([], [], halfspace, omega, vs, "Love")
+        assert math.isnan(val), f"Expected NaN at c=Vsh={vs} cutoff, got {val}"
+        assert debug["nan_or_radiative"] is True
+        assert debug["status"] == "nan_or_radiative"
+        try:
+            dp.compute_mode_count([], [], halfspace, omega, vs, "Love")
+            raise AssertionError(f"Expected radiative RuntimeError at c=Vsh={vs}")
+        except RuntimeError as exc:
+            assert "radiative" in str(exc) or "invalid" in str(exc)
 
 
 if __name__ == "__main__":
