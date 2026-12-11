@@ -171,4 +171,30 @@ int main() {
         if(corrupted.at(segment[1]).phase_velocity()==repaired.at(segment[1]).phase_velocity())
             throw std::runtime_error("Injected wrong intermediate root was not replaced");
     }
+
+    // Verify early Brent + narrow certificate handoff inside
+    // find_dispersion_root_by_mode_order from a deliberately coarse guess:
+    // the returned root must agree to < 1e-12 relative while using far fewer
+    // mode-count evaluations than full bisection to count_bracket_tolerance
+    // (5% offset needs ~11 expansion counts + 2 certificate counts = ~13,
+    // compared to ~22 with full mode-count bisection).
+    for (WaveType wave : {WaveType::Rayleigh, WaveType::Love}) {
+        const std::string wave_name = (wave == WaveType::Rayleigh) ? "Rayleigh" : "Love";
+        for (int branch : {0, 1}) {
+            const double ref_c = api::compute_dispersion(model, 8.0, wave_name, branch).phase_velocity();
+            int count_evals = 0;
+            const double coarse_guess = std::min(4.4, ref_c * 1.05);
+            const double got_c = find_dispersion_root_by_mode_order(
+                mesh, 2.0 * M_PI / 8.0, wave, branch, 1.0e-9, coarse_guess, {}, &count_evals);
+            if (!std::isfinite(got_c) || std::abs(got_c - ref_c) > 1.0e-12 * std::abs(ref_c)) {
+                throw std::runtime_error("Early Brent handoff in mode-order search lost root accuracy");
+            }
+            if (count_evals < 3 || count_evals > 15) {
+                throw std::runtime_error(
+                    "Early Brent handoff did not certify with expected reduced mode counts (" +
+                    std::to_string(count_evals) + ")");
+            }
+        }
+    }
+    std::cout << "Early Brent mode-order handoff certified within reduced mode counts\n";
 }

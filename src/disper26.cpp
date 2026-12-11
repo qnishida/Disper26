@@ -2666,29 +2666,99 @@ int estimateRayleighBranSubsteps(
     double k,
     double thickness
 ) {
-    double rho = get_val(layerParams.rho);
-    double c44 = get_val(layerParams.c44);
-    double beta_v_sq = (rho > 1e-10) ? c44 / rho : 0.0;
-    double r_beta_sq = 0.0;
-    if (beta_v_sq > 1e-10) {
-        r_beta_sq = (omega * omega) / beta_v_sq - k * k;
+    if (!(thickness > 0.0) || !std::isfinite(thickness)) {
+        return 1;
     }
 
-    int num_steps = 10;
-    if (r_beta_sq > 0.0) {
-        double nu = std::sqrt(r_beta_sq);
-        double phase = std::abs(nu * thickness);
-        int steps_by_phase = (phase > 0.02) ? static_cast<int>(phase / 0.02) + 1 : 1;
-        int steps_by_nu = (nu < 1.0) ? static_cast<int>(10.0 / (nu + 0.1)) : 1;
-        num_steps = std::max({num_steps, steps_by_phase, steps_by_nu});
-    } else {
-        double decay_rate = std::sqrt(std::max(0.0, -r_beta_sq));
-        double decay_length = decay_rate * thickness;
-        int steps_by_decay = (decay_length > 0.1) ? static_cast<int>(decay_length / 0.1) + 1 : 1;
-        int steps_by_kappa = (decay_rate < 1.0) ? static_cast<int>(10.0 / (decay_rate + 0.1)) : 1;
-        num_steps = std::max({num_steps, steps_by_decay, steps_by_kappa});
+    const double rho = get_val(layerParams.rho);
+    const double C = get_val(layerParams.c33);
+    const double L = get_val(layerParams.c44);
+    const double A = get_val(layerParams.c11);
+    const double F = get_val(layerParams.c13);
+
+    // The 5x5 reduced Dunkin propagator has eigenvalues {0, +/-(nu1 +/- nu3)},
+    // so the maximal compound vertical oscillation and decay rates inside the
+    // homogeneous VTI layer are |Im(nu1)| + |Im(nu3)| and |Re(nu1)| + |Re(nu3)|.
+    // Scaling substeps solely by the dimensionless products (q_sum * h) and
+    // (kappa_sum * h) avoids forcing dozens of steps on thin Romberg sublayers.
+    double q_sum = 0.0;
+    double kappa_sum = 0.0;
+    bool have_vti_rates = false;
+
+    if (rho > 1.0e-10 && C > 1.0e-10 && L > 1.0e-10) {
+        const double k2 = k * k;
+        const double rw2 = rho * (omega * omega);
+        const double x = rw2 - L * k2;
+        const double y = rw2 - A * k2;
+        const double coupling = (F + L) * k;
+        const double CL = C * L;
+        const double m1 = L * x + C * y + coupling * coupling;
+        const double m2 = x * y;
+        const double disc = m1 * m1 - 4.0 * CL * m2;
+        if (std::isfinite(disc) && std::isfinite(CL) && CL > 0.0) {
+            const double inv2CL = 0.5 / CL;
+            if (disc >= 0.0) {
+                const double root = std::sqrt(disc);
+                const double plus = -m1 + root;
+                const double minus = -m1 - root;
+                double n1 = 0.0;
+                double n3 = 0.0;
+                if (std::abs(plus) < std::abs(minus)) {
+                    n3 = minus * inv2CL;
+                    const double denom = CL * n3;
+                    n1 = (denom != 0.0 && std::isfinite(denom)) ? (m2 / denom) : (plus * inv2CL);
+                } else {
+                    n1 = plus * inv2CL;
+                    const double denom = CL * n1;
+                    n3 = (denom != 0.0 && std::isfinite(denom)) ? (m2 / denom) : (minus * inv2CL);
+                }
+                if (n1 > 0.0) kappa_sum += std::sqrt(n1);
+                else q_sum += std::sqrt(-n1);
+                if (n3 > 0.0) kappa_sum += std::sqrt(n3);
+                else q_sum += std::sqrt(-n3);
+                have_vti_rates = std::isfinite(q_sum) && std::isfinite(kappa_sum);
+            } else {
+                const double alpha = -m1 * inv2CL;
+                const double beta = std::sqrt(-disc) * inv2CL;
+                const double abs_n = std::hypot(alpha, beta);
+                const double kappa = std::sqrt(std::max(0.0, 0.5 * (abs_n + alpha)));
+                const double q = std::sqrt(std::max(0.0, 0.5 * (abs_n - alpha)));
+                q_sum = 2.0 * q;
+                kappa_sum = 2.0 * kappa;
+                have_vti_rates = std::isfinite(q_sum) && std::isfinite(kappa_sum);
+            }
+        }
     }
-    return std::max(1, num_steps);
+
+    if (!have_vti_rates) {
+        q_sum = 0.0;
+        kappa_sum = 0.0;
+        const double beta_v_sq = (rho > 1.0e-10) ? L / rho : 0.0;
+        const double alpha_v_sq = (rho > 1.0e-10) ? C / rho : 0.0;
+        if (beta_v_sq > 1.0e-10) {
+            const double r_beta_sq = (omega * omega) / beta_v_sq - k * k;
+            if (r_beta_sq > 0.0) q_sum += std::sqrt(r_beta_sq);
+            else kappa_sum += std::sqrt(std::max(0.0, -r_beta_sq));
+        }
+        if (alpha_v_sq > 1.0e-10) {
+            const double r_alpha_sq = (omega * omega) / alpha_v_sq - k * k;
+            if (r_alpha_sq > 0.0) q_sum += std::sqrt(r_alpha_sq);
+            else kappa_sum += std::sqrt(std::max(0.0, -r_alpha_sq));
+        }
+    }
+
+    constexpr double kMaxPhaseStep = 0.02;
+    constexpr double kMaxDecayStep = 0.1;
+    const double max_steps_d = static_cast<double>(std::numeric_limits<int>::max() - 1);
+    const double phase = q_sum * thickness;
+    const double decay = kappa_sum * thickness;
+    const int steps_by_phase = (phase > kMaxPhaseStep)
+        ? static_cast<int>(std::min(phase / kMaxPhaseStep, max_steps_d)) + 1
+        : 1;
+    const int steps_by_decay = (decay > kMaxDecayStep)
+        ? static_cast<int>(std::min(decay / kMaxDecayStep, max_steps_d)) + 1
+        : 1;
+    return std::max({1, steps_by_phase, steps_by_decay});
 }
 
 int estimateLiquidBranSubsteps(
@@ -2697,29 +2767,49 @@ int estimateLiquidBranSubsteps(
     double k,
     double thickness
 ) {
-    double rho = get_val(layerParams.rho);
-    double c33 = get_val(layerParams.c33);
-    double alpha_sq = (rho > 1.0e-10) ? c33 / rho : 0.0;
-    double r_acoustic_sq = 0.0;
-    if (alpha_sq > 1.0e-10) {
-        r_acoustic_sq = (omega * omega) / alpha_sq - k * k;
+    if (!(thickness > 0.0) || !std::isfinite(thickness)) {
+        return 1;
     }
 
-    int num_steps = 10;
-    if (r_acoustic_sq > 0.0) {
-        double nu = std::sqrt(r_acoustic_sq);
-        double phase = std::abs(nu * thickness);
-        int steps_by_phase = (phase > 0.02) ? static_cast<int>(phase / 0.02) + 1 : 1;
-        int steps_by_nu = (nu < 1.0) ? static_cast<int>(10.0 / (nu + 0.1)) : 1;
-        num_steps = std::max({num_steps, steps_by_phase, steps_by_nu});
-    } else {
-        double decay_rate = std::sqrt(std::max(0.0, -r_acoustic_sq));
-        double decay_length = decay_rate * thickness;
-        int steps_by_decay = (decay_length > 0.1) ? static_cast<int>(decay_length / 0.1) + 1 : 1;
-        int steps_by_kappa = (decay_rate < 1.0) ? static_cast<int>(10.0 / (decay_rate + 0.1)) : 1;
-        num_steps = std::max({num_steps, steps_by_decay, steps_by_kappa});
+    const double rho = get_val(layerParams.rho);
+    const double c33 = get_val(layerParams.c33);
+    const double alpha_sq = (rho > 1.0e-10) ? c33 / rho : 0.0;
+    double nu_sq = 0.0;
+    if (alpha_sq > 1.0e-10) {
+        nu_sq = k * k - (omega * omega) / alpha_sq;
     }
-    return std::max(1, num_steps);
+
+    double delta_sq = nu_sq;
+    const double effective_gravity =
+        get_val(layerParams.gravity) * get_val(layerParams.gravity_internal_scale);
+    if (std::abs(effective_gravity) > 0.0 && rho > 1.0e-10 && omega != 0.0) {
+        const double omega_sq = omega * omega;
+        const double k_sq = k * k;
+        const double rho_omega_sq = rho * omega_sq;
+        const double kg = (k_sq * effective_gravity) / omega_sq;
+        const double b = -nu_sq / rho_omega_sq;
+        const double c = -rho_omega_sq + (k_sq * rho * effective_gravity * effective_gravity) / omega_sq;
+        const double cowling_delta_sq = kg * kg + b * c;
+        if (std::isfinite(cowling_delta_sq)) {
+            delta_sq = cowling_delta_sq;
+        }
+    }
+
+    constexpr double kMaxPhaseStep = 0.02;
+    constexpr double kMaxDecayStep = 0.1;
+    const double max_steps_d = static_cast<double>(std::numeric_limits<int>::max() - 1);
+    if (delta_sq < 0.0) {
+        const double phase = std::sqrt(-delta_sq) * thickness;
+        const int steps_by_phase = (phase > kMaxPhaseStep)
+            ? static_cast<int>(std::min(phase / kMaxPhaseStep, max_steps_d)) + 1
+            : 1;
+        return std::max(1, steps_by_phase);
+    }
+    const double decay = std::sqrt(std::max(0.0, delta_sq)) * thickness;
+    const int steps_by_decay = (decay > kMaxDecayStep)
+        ? static_cast<int>(std::min(decay / kMaxDecayStep, max_steps_d)) + 1
+        : 1;
+    return std::max(1, steps_by_decay);
 }
 
 int estimateLoveBranSubsteps(

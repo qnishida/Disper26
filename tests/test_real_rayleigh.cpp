@@ -338,6 +338,51 @@ void verify() {
                 "rescaled Rayleigh mode count failed");
     }
 
+    // Verify dimensionless scaling of estimateRayleighBranSubsteps and
+    // estimateLiquidBranSubsteps across thin sublayers, thick oscillatory/evanescent
+    // layers, strong VTI (disc < 0), and Cowling-gravity fluids.
+    {
+        const double base_omega = 2.0 * M_PI / 50.0;
+        const double base_k = base_omega / 4.0;
+        // Thin Romberg sublayer at T = 50 s must take 1 substep (not ~86).
+        require(estimateRayleighBranSubsteps(iso, base_omega, base_k, 0.4) == 1,
+                "thin long-period solid sublayer used excessive substeps");
+        require(estimateRayleighBranSubsteps(iso, base_omega, base_k, 0.0) == 1,
+                "zero-thickness solid sublayer failed");
+
+        // Exact dimensionless scaling invariance: (omega*s, k*s, h/s) keeps num_steps fixed.
+        for (const auto& mat : {iso, strong}) {
+            const double w0 = 0.7;
+            const double k0 = w0 / 2.2;
+            const double h0 = 5.0;
+            const int ref_steps = estimateRayleighBranSubsteps(mat, w0, k0, h0);
+            require(ref_steps > 1, "expected multi-step thick layer");
+            for (double s : {0.01, 10.0, 100.0}) {
+                const int got_steps = estimateRayleighBranSubsteps(mat, w0 * s, k0 * s, h0 / s);
+                require(got_steps == ref_steps, "solid substep count not dimensionless");
+            }
+        }
+        // Strong VTI with disc < 0 (c = 0.5) must produce finite dimensionless steps.
+        const int strong_cplx_steps = estimateRayleighBranSubsteps(strong, 0.7, 0.7 / 0.5, 2.0);
+        require(strong_cplx_steps >= 20, "strong VTI disc<0 substep resolution too coarse");
+        require(estimateRayleighBranSubsteps(strong, 7.0, 7.0 / 0.5, 0.2) == strong_cplx_steps,
+                "strong VTI disc<0 substep count not dimensionless");
+
+        // Fluid substep estimator: zero gravity and Cowling gravity.
+        PhysicalParameters<double> fl = fluid;
+        fl.gravity = 0.0;
+        fl.gravity_internal_scale = 0.0;
+        require(estimateLiquidBranSubsteps(fl, base_omega, base_k, 0.2) == 1,
+                "thin long-period fluid sublayer used excessive substeps");
+        const int fl_ref = estimateLiquidBranSubsteps(fl, 1.0, 1.0 / 2.5, 4.0);
+        require(fl_ref > 1 && estimateLiquidBranSubsteps(fl, 10.0, 10.0 / 2.5, 0.4) == fl_ref,
+                "fluid substep count not dimensionless");
+        fl.gravity = 9.8;
+        fl.gravity_internal_scale = 1.0e-3;
+        require(estimateLiquidBranSubsteps(fl, 1.0, 1.0 / 2.5, 4.0) >= 1,
+                "Cowling fluid substep estimate failed");
+    }
+
     std::cout<<"PASS real="<<real<<" fallback="<<fallback
              <<" positive="<<positive<<" negative="<<negative<<" mixed="<<mixed
              <<" critical_probes="<<critical_probes

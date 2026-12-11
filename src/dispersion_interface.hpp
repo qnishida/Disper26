@@ -152,6 +152,12 @@ inline double find_dispersion_root_by_mode_order(
         throw std::runtime_error(message.str());
     }
 
+    auto dispersion = [&](double phase_velocity) {
+        return calculateDispersionPhaseValueDouble(
+            grid.layers, grid.thicknesses, grid.halfspace,
+            omega, phase_velocity, type);
+    };
+
     const double relative_tolerance = std::max(
         std::min(tolerance, 1.0e-8),
         64.0 * std::numeric_limits<double>::epsilon());
@@ -159,7 +165,80 @@ inline double find_dispersion_root_by_mode_order(
         1.0e-5, std::sqrt(relative_tolerance));
     const double count_bracket_tolerance =
         count_bracket_relative_tolerance * c_max;
+    const double early_polish_tolerance = std::min(tolerance, 1.0e-12);
+    int early_handoff_attempts = 0;
+    double next_early_handoff_width = std::numeric_limits<double>::infinity();
+
+    // Once [lo, hi] isolates a single mode jump (branch -> branch + 1), attempt
+    // an early Brent solve and verify the candidate with a narrow certificate
+    // bracket [lo_cert, hi_cert] of width <= count_bracket_tolerance.  If the
+    // secular endpoints do not bracket a valid root or the certificate fails
+    // (e.g., due to a pole or multiple zeros), tighten [lo, hi] with any
+    // obtained counts and seamlessly continue the mode-count bisection loop.
     while (hi - lo > count_bracket_tolerance) {
+        if (count_lo == branch && count_hi == branch + 1 &&
+            early_handoff_attempts < 3 &&
+            (hi - lo) <= next_early_handoff_width) {
+            ++early_handoff_attempts;
+            next_early_handoff_width = 0.25 * (hi - lo);
+            const double f_lo_early = dispersion(lo);
+            const double f_hi_early = dispersion(hi);
+            double early_residual = std::numeric_limits<double>::infinity();
+            if (std::isfinite(f_lo_early) && std::isfinite(f_hi_early) &&
+                (f_lo_early == 0.0 || f_hi_early == 0.0 ||
+                 std::signbit(f_lo_early) != std::signbit(f_hi_early))) {
+                if (const auto cand = polish_count_bracket_root(
+                        dispersion, lo, hi, f_lo_early, f_hi_early,
+                        early_polish_tolerance, early_residual)) {
+                    const double half_cert = 0.5 * count_bracket_tolerance;
+                    const double lo_cert = std::max(lo, *cand - half_cert);
+                    const double hi_cert = std::min(hi, *cand + half_cert);
+                    if (lo_cert < *cand && *cand < hi_cert) {
+                        const double f_lo_cert =
+                            (lo_cert == lo) ? f_lo_early : dispersion(lo_cert);
+                        const double f_hi_cert =
+                            (hi_cert == hi) ? f_hi_early : dispersion(hi_cert);
+                        if (std::isfinite(f_lo_cert) && std::isfinite(f_hi_cert) &&
+                            (f_lo_cert == 0.0 || f_hi_cert == 0.0 ||
+                             std::signbit(f_lo_cert) != std::signbit(f_hi_cert))) {
+                            const int c_lo =
+                                (lo_cert == lo) ? count_lo : count(lo_cert);
+                            if (c_lo == branch) {
+                                const int c_hi =
+                                    (hi_cert == hi) ? count_hi : count(hi_cert);
+                                if (c_hi == branch + 1) {
+                                    return *cand;
+                                }
+                                if (c_hi <= branch && hi_cert > lo) {
+                                    lo = hi_cert;
+                                    count_lo = c_hi;
+                                    continue;
+                                }
+                                if (hi_cert < hi) {
+                                    hi = hi_cert;
+                                    count_hi = c_hi;
+                                }
+                                if (lo_cert > lo) {
+                                    lo = lo_cert;
+                                    count_lo = c_lo;
+                                }
+                                continue;
+                            }
+                            if (c_lo < branch && lo_cert > lo) {
+                                lo = lo_cert;
+                                count_lo = c_lo;
+                                continue;
+                            }
+                            if (c_lo > branch && lo_cert < hi) {
+                                hi = lo_cert;
+                                count_hi = c_lo;
+                                continue;
+                            }
+                        }
+                    }
+                }
+            }
+        }
         const double mid = 0.5 * (lo + hi);
         const int count_mid = count(mid);
         if (count_mid <= branch) {
@@ -181,11 +260,6 @@ inline double find_dispersion_root_by_mode_order(
         throw std::runtime_error(message.str());
     }
 
-    auto dispersion = [&](double phase_velocity) {
-        return calculateDispersionPhaseValueDouble(
-            grid.layers, grid.thicknesses, grid.halfspace,
-            omega, phase_velocity, type);
-    };
     const double f_lo = dispersion(lo);
     const double f_hi = dispersion(hi);
     double best_brent_residual = std::numeric_limits<double>::infinity();
