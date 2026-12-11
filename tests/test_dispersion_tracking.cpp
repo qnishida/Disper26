@@ -198,43 +198,77 @@ int main() {
     }
     std::cout << "Early Brent mode-order handoff certified within reduced mode counts\n";
 
-    // Verify Level-1 (n == 1) narrow symmetric bracket in find_dispersion_root_adaptive:
-    // both the inner (+/-0.05%) and outer (+/-0.2%) tiers must recover the exact
-    // root and residual using far fewer evaluations than the 25-point +/-5% scan,
-    // while a far initial_branch_anchor cleanly falls back to the scan.
+    // Regression for dense-overtone Level-1 refinement: a 60 km homogeneous
+    // Love layer over a faster halfspace at T = 0.5 s places modes 12, 13, and
+    // 14 ~0.0038 km/s apart.  Splitting the homogeneous layer at Level 1..4
+    // must keep every raw level root and the final Romberg estimate on mode 13
+    // (2.525043914349323 km/s) within relative 1e-12 rather than jumping to
+    // mode 14 via two-root sign cancellation.
     {
-        const double ref_c = fundamental.phase_velocity();
-        const std::vector<double> level1_history{ref_c};
-        for (double rel_offset : {3.0e-4, -1.2e-3}) {
-            const double shifted = ref_c * (1.0 + rel_offset);
-            double res = 123.0;
-            const auto evals_before = disper26_stats::dispersion_evals_double;
-            const double got = find_dispersion_root_adaptive(
-                mesh.layers, mesh.thicknesses, mesh.halfspace,
-                2.0 * M_PI / 8.0, shifted, WaveType::Rayleigh, 1.0e-12,
-                level1_history, 0.0, api::missing_value, &res);
-            const auto evals_used = disper26_stats::dispersion_evals_double - evals_before;
-            if (std::abs(got - ref_c) > 1.0e-12 * std::abs(ref_c) ||
-                res != calculateDispersionPhaseValueDouble(
-                    mesh.layers, mesh.thicknesses, mesh.halfspace,
-                    2.0 * M_PI / 8.0, got, WaveType::Rayleigh)) {
-                throw std::runtime_error("Level-1 narrow bracket lost root or residual accuracy");
+        constexpr double kMode13Analytical = 2.525043914349323;
+        const auto homog_layer = api::create_isotropic_parameters(2.5, 4.5, 2.5);
+        const auto homog_grid = api::create_grid_model(
+            {0.0, 60.0, 60.0},
+            {homog_layer, homog_layer, high},
+            "stiffness");
+        for (double cg : {2.52635, 2.5264439}) {
+            const auto rom = compute_dispersion_romberg_result_from_refiner(
+                [&](int level) { return api::detail::mesh(homog_grid, level); },
+                0.5, "Love", cg, 5, 1.0e-12, true, true);
+            const auto& level_roots = rom.root_trace.phase_velocity_roots;
+            if (level_roots.size() < 5) {
+                throw std::runtime_error("Homogeneous Love Romberg trace generated fewer than 5 levels");
             }
-            if (evals_used > 14) {
+            for (size_t lvl = 0; lvl <= 4; ++lvl) {
+                if (!std::isfinite(level_roots[lvl]) ||
+                    std::abs(level_roots[lvl] - kMode13Analytical) >
+                        1.0e-12 * kMode13Analytical) {
+                    throw std::runtime_error(
+                        "Homogeneous Love Level-" + std::to_string(lvl) +
+                        " root switched away from mode 13");
+                }
+            }
+            if (!std::isfinite(rom.phase_velocity) ||
+                std::abs(rom.phase_velocity - kMode13Analytical) >
+                    1.0e-12 * kMode13Analytical) {
                 throw std::runtime_error(
-                    "Level-1 narrow bracket did not reduce evaluations (" +
-                    std::to_string(evals_used) + ")");
+                    "Homogeneous Love final Romberg estimate diverged from mode 13");
             }
-        }
-        // Divergent initial_branch_anchor must fall back to the +/-5% scan.
-        const double far_guess = ref_c * 1.02;
-        const double got_fb = find_dispersion_root_adaptive(
-            mesh.layers, mesh.thicknesses, mesh.halfspace,
-            2.0 * M_PI / 8.0, far_guess, WaveType::Rayleigh, 1.0e-12,
-            level1_history, 0.0, ref_c);
-        if (std::abs(got_fb - ref_c) > 1.0e-12 * std::abs(ref_c)) {
-            throw std::runtime_error("Level-1 anchor-fallback scan lost root accuracy");
         }
     }
-    std::cout << "Level-1 narrow adaptive bracket verified\n";
+
+    // Regression for recounting saved Rayleigh roots on a fast surface cap
+    // over an LVZ: exiting free-surface crossings nudged past z = 0 by substep
+    // roundoff within the 1e-6 km surface tolerance must retain their +1
+    // contribution so compute_mode_count(solution) matches the solved mode.
+    {
+        const auto cap_lvz = api::create_layer_cake_model(
+            {api::create_isotropic_parameters(5.0, 9.0, 3.5),
+             api::create_isotropic_parameters(2.0, 3.8, 2.3),
+             api::create_isotropic_parameters(3.5, 6.2, 2.7)},
+            {5.0, 15.0, 20.0},
+            high);
+        const auto cap_mesh = api::detail::mesh(cap_lvz, 0);
+        const double omega_cap = 2.0 * M_PI / 0.8;
+        for (int target_mode : {16, 17}) {
+            const auto sol = api::compute_dispersion(cap_lvz, 0.8, "Rayleigh", target_mode);
+            if (!sol.diagnostics().mode_verified ||
+                api::compute_mode_count(sol) != target_mode) {
+                throw std::runtime_error(
+                    "Saved cap-over-LVZ Rayleigh root failed exact-root mode recount");
+            }
+            const double c0 = sol.phase_velocity();
+            const int below = calculateAdModeCount(
+                cap_mesh.layers, cap_mesh.thicknesses, cap_mesh.halfspace,
+                omega_cap, c0 - 1.0e-5, WaveType::Rayleigh);
+            const int above = calculateAdModeCount(
+                cap_mesh.layers, cap_mesh.thicknesses, cap_mesh.halfspace,
+                omega_cap, c0 + 1.0e-5, WaveType::Rayleigh);
+            if (below != target_mode || above != target_mode + 1) {
+                throw std::runtime_error(
+                    "Cap-over-LVZ Rayleigh surrounding counts do not bracket mode");
+            }
+        }
+    }
+    std::cout << "Dense-overtone Level-1 tracking and cap-over-LVZ saved-root recount verified\n";
 }

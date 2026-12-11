@@ -182,10 +182,56 @@ def test_bran_mode_count_cap_over_lvz_exiting_surface_crossing():
             assert n_above == expected_mode + 1
 
 
+def test_recount_saved_rayleigh_cap_over_lvz_solution():
+    """Recounting a saved public ModeSolution on a 5 km fast cap over an LVZ
+    must preserve the solved mode index as well as the surrounding +/-1e-5
+    counts when substep roundoff nudges the exiting surface zero slightly past
+    z = 0 within the 1e-6 km free-surface tolerance."""
+    import disper26 as api
+
+    model = api.create_model(
+        [0.0, 5.0, 20.0, 40.0],
+        kind="layer_cake",
+        vs=[5.0, 2.0, 3.5, 4.5],
+        vp=[9.0, 3.8, 6.2, 8.0],
+        rho=[3.5, 2.3, 2.7, 3.3],
+    )
+    layers = [
+        dp.create_isotropic_parameters(5.0, 9.0, 3.5),
+        dp.create_isotropic_parameters(2.0, 3.8, 2.3),
+        dp.create_isotropic_parameters(3.5, 6.2, 2.7),
+    ]
+    thicknesses = [5.0, 15.0, 20.0]
+    halfspace = dp.create_isotropic_parameters(4.5, 8.0, 3.3)
+    omega = 2.0 * math.pi / 0.8
+
+    for target_mode in (16, 17):
+        sol = api.compute_dispersion(model, period=0.8, wave="Rayleigh", mode=target_mode)
+        assert sol.diagnostics.mode_verified
+        assert api.compute_mode_count(sol) == target_mode
+        c0 = sol.phase_velocity
+        assert dp.compute_mode_count(layers, thicknesses, halfspace, omega, c0 - 1.0e-5, "Rayleigh") == target_mode
+        assert dp.compute_mode_count(layers, thicknesses, halfspace, omega, c0 + 1.0e-5, "Rayleigh") == target_mode + 1
+
+
+def test_love_halfspace_cutoff_returns_nan():
+    """At c = V_SH on a homogeneous halfspace, the Love secular value must be
+    NaN (not a finite FMA-rounding artifact) and match debug_mode_count."""
+    halfspace = dp.create_isotropic_parameters(1.0, 1.8, 2.5)
+    omega = 2.0 * math.pi
+    val = dp.compute_dispersion_value([], [], halfspace, omega, 1.0, "Love")
+    debug = dp.debug_mode_count([], [], halfspace, omega, 1.0, "Love")
+    assert math.isnan(val), f"Expected NaN at c=Vsh cutoff, got {val}"
+    assert debug["nan_or_radiative"] is True
+    assert debug["status"] == "nan_or_radiative"
+
+
 if __name__ == "__main__":
     test_bran_mode_count_debug_runs_on_solid_rayleigh_roots()
     test_bran_mode_count_debug_runs_on_solid_love_roots()
     test_bran_mode_count_debug_runs_on_ocean_rayleigh_roots()
     test_bran_mode_count_reports_unsupported_fluid_love_cases()
     test_bran_mode_count_cap_over_lvz_exiting_surface_crossing()
+    test_recount_saved_rayleigh_cap_over_lvz_solution()
+    test_love_halfspace_cutoff_returns_nan()
     print("OK")

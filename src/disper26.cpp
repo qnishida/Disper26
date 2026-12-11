@@ -1922,11 +1922,17 @@ EIGEN_DONT_INLINE inline double calculateLovePhaseValueRealDouble(
     ++disper26_stats::dispersion_evals_total;
     ++disper26_stats::dispersion_evals_double;
 
+    if (!(halfSpace.rho > 0.0) || !(halfSpace.c66 >= 0.0) || !(halfSpace.c44 > 0.0) ||
+        phaseVelocity == 0.0) {
+        return std::numeric_limits<double>::quiet_NaN();
+    }
     const double k = omega / phaseVelocity;
     const double k2 = k * k;
     const double w2 = omega * omega;
 
-    const double nu_sq_hs = ((halfSpace.c66 * k) * k - (halfSpace.rho * omega) * omega) / halfSpace.c44;
+    // Factor V_SH - c via loveHalfspaceNuSquared so c = V_SH is an exact zero
+    // even under FMA contraction.
+    const double nu_sq_hs = loveHalfspaceNuSquared(halfSpace, omega, phaseVelocity);
     if (!(nu_sq_hs > 0.0)) {
         return std::numeric_limits<double>::quiet_NaN();
     }
@@ -2945,8 +2951,8 @@ BranModeCountResult calculateBranModeCountRayleighSolid(
     Eigen::Matrix<double, 2, 1> Z;
 
     // Track final free-surface secular value, derivative, and conjugate so an
-    // exiting crossing shifted just outside z=0 by roundoff (matching Love's
-    // 1e-8 km boundary tolerance) is still recognized on exact cap-over-LVZ roots.
+    // exiting crossing shifted just outside z=0 by substep roundoff (within the
+    // 1e-6 km free-surface depth tolerance) is retained on exact cap-over-LVZ roots.
     double surface_secular = 0.0;
     double surface_derivative = 0.0;
     double surface_conjugate = 0.0;
@@ -3109,6 +3115,7 @@ BranModeCountResult calculateBranModeCountRayleighSolid(
         depth_offset += thicknesses[i];
     }
 
+    constexpr double kFreeSurfaceDepthTolKm = 1.0e-6;
     bool surface_crossing = false;
     // The initial contribution already accounts for the halfspace Rayleigh
     // root, so use the same surface convention on both sides of that root.
@@ -3118,7 +3125,7 @@ BranModeCountResult calculateBranModeCountRayleighSolid(
     if (!result.crossings.empty() && !layers.empty()) {
         const auto& last = result.crossings.back();
         // depth_offset now equals the total stack height, i.e. the free surface.
-        if (last.layer_index == 0 && std::abs(last.local_depth_km - depth_offset) < 1.0e-6) {
+        if (last.layer_index == 0 && std::abs(last.local_depth_km - depth_offset) < kFreeSurfaceDepthTolKm) {
             surface_crossing = true;
         }
     }
@@ -3144,11 +3151,11 @@ BranModeCountResult calculateBranModeCountRayleighSolid(
         } else if (!surface_crossing && have_surface_state &&
                    std::abs(surface_derivative) > 1.0e-30) {
             // An exiting crossing (conjugate * dy < 0 -> contribution +1)
-            // sitting at z = 0 can be nudged by ~1e-13 km past the free surface
-            // by substep roundoff on an exact root; retain it within Love's
-            // 1e-8 km boundary window.
+            // sitting at z = 0 can be nudged past the free surface by substep
+            // roundoff on an exact cap-over-LVZ root; apply the same 1e-6 km
+            // free-surface depth tolerance used on the interior side above.
             const double s_ext = -surface_secular / surface_derivative;
-            if (s_ext > 0.0 && s_ext < 1.0e-8 &&
+            if (s_ext > 0.0 && s_ext < kFreeSurfaceDepthTolKm &&
                 surface_conjugate * surface_derivative < 0.0) {
                 result.calibrated_signed_count += 1;
             }

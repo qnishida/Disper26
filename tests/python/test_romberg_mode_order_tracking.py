@@ -224,8 +224,35 @@ def test_close_love_overtone_adapts_confirmation_without_switching_branch():
     assert not wrong["accepted"]
 
 
+def test_homogeneous_love_dense_overtones_retain_level1_branch():
+    """Splitting a homogeneous 60 km Love layer at T=0.5 s leaves its physical
+    spectrum unchanged; adaptive Level-1 refinement must stay on mode 13 rather
+    than jumping to mode 14 when modes 12 and 13 sit ~0.0036 km/s apart."""
+    mode13_analytical = 2.525043914349323
+    layer = dp.create_isotropic_parameters(2.5, 4.5, 2.5)
+    halfspace = dp.create_isotropic_parameters(4.5, 8.0, 3.3)
+
+    for c_guess in (2.52635, 2.5264439):
+        res = dp.compute_dispersion_romberg_levels(
+            [0.0, 60.0, 60.0],
+            [layer, layer, halfspace],
+            [False, True, False],
+            0.5,
+            wave_type="Love",
+            c_guess=c_guess,
+            max_steps=5,
+            tolerance=1.0e-12,
+            phase_only=True,
+        )
+        roots = res["phase_velocity_roots"]
+        assert len(roots) >= 5
+        np.testing.assert_allclose(roots[:5], mode13_analytical, rtol=1.0e-12, atol=0.0)
+        np.testing.assert_allclose(res["phase_velocity"], mode13_analytical, rtol=1.0e-12, atol=0.0)
+
+
 if __name__ == "__main__":
     test_love_first_overtone_retains_mode_order()
     test_raw_romberg_branch_keyword_selects_mode_order()
     test_close_love_overtone_adapts_confirmation_without_switching_branch()
+    test_homogeneous_love_dense_overtones_retain_level1_branch()
     print("test_romberg_mode_order_tracking: PASS")

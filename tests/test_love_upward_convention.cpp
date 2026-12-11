@@ -286,17 +286,13 @@ void real_phase_value_equivalence() {
         const double hs_ref = calculateLoveDispersion({}, {}, hs, omega, 4.0)(I24);
         close(hs_real, hs_ref, "real Love halfspace-only value", 1e-12);
 
-        // Boundary and radiative speeds must match the complex reference classification
+        // Exact halfspace cutoff c = V_SH (where loveHalfspaceNuSquared is
+        // identically zero) and radiative speeds c > V_SH must return NaN.
         {
             const double real_bnd = calculateDispersionPhaseValueDouble(
                 layers, thick, hs, omega, vsh_hs, WaveType::Love);
-            const double ref_bnd = calculateLoveDispersion(
-                layers, thick, hs, omega, vsh_hs)(I24);
-            require(std::isnan(real_bnd) == std::isnan(ref_bnd),
-                    "real Love halfspace-Vsh boundary classification mismatch");
-            if (!std::isnan(real_bnd)) {
-                close(real_bnd, ref_bnd, "real Love halfspace-Vsh boundary value", 1e-12);
-            }
+            require(std::isnan(real_bnd),
+                    "real Love halfspace-Vsh boundary must return NaN");
         }
         for (double c_rad : {vsh_hs * (1.0 + 1e-6), vsh_hs * 1.1}) {
             const double real_rad = calculateDispersionPhaseValueDouble(
@@ -306,6 +302,20 @@ void real_phase_value_equivalence() {
             require(std::isnan(real_rad) && std::isnan(ref_rad),
                     "real Love radiative speed must return NaN");
         }
+    }
+
+    // Exact halfspace cutoff c = V_SH on an isolated isotropic halfspace must
+    // return NaN (never pass the decay guard via FMA difference-of-products
+    // rounding) and match the mode counter's nan_or_radiative classification.
+    {
+        const auto cutoff_hs = createIsotropicParameters(1.0, 1.8, 2.5);
+        const double cutoff_omega = 2.0 * M_PI;
+        const double cutoff_val = calculateDispersionPhaseValueDouble(
+            {}, {}, cutoff_hs, cutoff_omega, 1.0, WaveType::Love);
+        const auto cutoff_cnt = calculateBranModeCountLoveSolid(
+            {}, {}, cutoff_hs, cutoff_omega, 1.0);
+        require(std::isnan(cutoff_val) && cutoff_cnt.nan_or_radiative,
+                "Love halfspace cutoff c = Vsh must return NaN and nan_or_radiative");
     }
 }
 }
