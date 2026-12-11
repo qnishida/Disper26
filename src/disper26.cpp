@@ -2,6 +2,7 @@
 #define DISPER26_CPP
 
 #include <iostream>
+#include <array>
 #include <vector>
 #include <complex>
 #include <cmath>
@@ -543,6 +544,40 @@ Eigen::Matrix<T, 5, 5> computeRayleighReducedPropagatorRegular(
     return B;
 }
 
+// Closed-form z-derivative generator A = B'(0) of the 5-component reduced
+// Dunkin propagator B(z) = exp(A z) for a homogeneous VTI solid layer.
+// Derived from the 4x4 state generator G in computeRayleighStatePropagatorRegular
+// and the second-compound reduction with Y_34 = -Y_12.  Only 12 of the 25
+// entries are nonzero, and the formula is regular across critical speeds,
+// uncoupled layers, and coalescing roots.
+inline Eigen::Matrix<double, 5, 5> computeRayleighReducedGeneratorSolid(
+    const PhysicalParameters<double>& p,
+    double omega,
+    double k
+) {
+    const double inv_c33 = 1.0 / p.c33;
+    const double g01 = inv_c33;
+    const double g02 = (p.c13 * k) * inv_c33;
+    const double g10 = -p.rho * omega * omega;
+    const double g23 = 1.0 / p.c44;
+    const double g32 = (p.c11 - (p.c13 * p.c13) * inv_c33) * (k * k) + g10;
+
+    Eigen::Matrix<double, 5, 5> A = Eigen::Matrix<double, 5, 5>::Zero();
+    A(I12, I14) = k;
+    A(I12, I23) = -g02;
+    A(I13, I14) = g23;
+    A(I13, I23) = g01;
+    A(I14, I12) = -2.0 * g02;
+    A(I14, I13) = g32;
+    A(I14, I24) = g01;
+    A(I23, I12) = 2.0 * k;
+    A(I23, I13) = g10;
+    A(I23, I24) = g23;
+    A(I24, I14) = g10;
+    A(I24, I23) = g32;
+    return A;
+}
+
 #include "dispersion_rayleigh.hpp"
 
 template <typename T>
@@ -635,6 +670,39 @@ Eigen::Matrix<T, 2, 2> computeLayerMatrixLiquid(
     B(1, 1) = cs.c.real();
     
     return B;
+}
+
+// Closed-form z-derivative generator A = B'(0) of the 2x2 acoustic fluid
+// propagator B(z) = exp(A z) for [w, Tzz]^T, matching computeLayerMatrixLiquid
+// in both zero-gravity and Cowling constant-gravity regimes.
+inline Eigen::Matrix<double, 2, 2> computeRayleighLiquidGenerator(
+    const PhysicalParameters<double>& p,
+    double omega,
+    double k
+) {
+    const double omega_sq = omega * omega;
+    const double k_sq = k * k;
+    const double rho_omega_sq = p.rho * omega_sq;
+    const double c = omega / k;
+    const double alpha_sq = p.c33 / p.rho;
+    const double nu_sq = k_sq * (1.0 - (c * c) / alpha_sq);
+    const double b = -nu_sq / rho_omega_sq;
+
+    Eigen::Matrix<double, 2, 2> A;
+    const double effective_gravity = p.gravity * p.gravity_internal_scale;
+    if (std::abs(effective_gravity) > 0.0) {
+        const double kg = (k_sq * effective_gravity) / omega_sq;
+        A(0, 0) = kg;
+        A(0, 1) = b;
+        A(1, 0) = -rho_omega_sq + (k_sq * p.rho * effective_gravity * effective_gravity) / omega_sq;
+        A(1, 1) = -kg;
+    } else {
+        A(0, 0) = 0.0;
+        A(0, 1) = b;
+        A(1, 0) = -rho_omega_sq;
+        A(1, 1) = 0.0;
+    }
+    return A;
 }
 
 // --- Half-Space Initial Vector Calculation ---
@@ -2367,45 +2435,69 @@ inline double eval_cubic_derivative(double a1, double a2, double a3, double t) {
     return a1 + t * (2.0 * a2 + t * 3.0 * a3);
 }
 
-void add_unique_unit_interval_point(std::vector<double>& points, double t) {
+inline void add_unique_unit_interval_point(
+    std::array<double, 4>& points,
+    size_t& point_count,
+    double t
+) {
     constexpr double eps = 1.0e-12;
     if (t < -eps || t > 1.0 + eps) return;
     t = std::min(1.0, std::max(0.0, t));
-    for (double existing : points) {
-        if (std::abs(existing - t) < 1.0e-10) return;
+    for (size_t i = 0; i < point_count; ++i) {
+        if (std::abs(points[i] - t) < 1.0e-10) return;
     }
-    points.push_back(t);
+    points[point_count++] = t;
 }
 
-int countBranHermiteCrossings(
+// Exact cubic Bezier convex-hull early exit on [0, 1]:
+// The Hermite cubic lies inside the convex hull of its four Bernstein control
+// points {y1, y1 + h*dy1/3, y2 - h*dy2/3, y2}.  When all four strictly exceed
+// both the Horner rounding bound and the 1e-150 product-underflow floor with
+// the same sign, v_left * v_right is strictly positive on every subinterval.
+// NaN/Inf inputs make margin nonfinite and return false (safe fallback).
+inline bool hermiteCubicGuaranteedSameSign(
     double y1,
     double y2,
     double dy1,
     double dy2,
-    double c1,
-    double c2,
-    double dc1,
-    double dc2,
+    double h
+) {
+    if ((y1 > 0.0 && y2 > 0.0) || (y1 < 0.0 && y2 < 0.0)) {
+        const double h_dy1 = h * dy1;
+        const double h_dy2 = h * dy2;
+        const double p1 = y1 + h_dy1 * (1.0 / 3.0);
+        const double p2 = y2 - h_dy2 * (1.0 / 3.0);
+        const double scale =
+            std::abs(y1) + std::abs(y2) + std::abs(h_dy1) + std::abs(h_dy2);
+        const double margin = std::max(
+            1.0e-150, 64.0 * std::numeric_limits<double>::epsilon() * scale);
+        return (y1 > margin && y2 > margin && p1 > margin && p2 > margin) ||
+               (y1 < -margin && y2 < -margin && p1 < -margin && p2 < -margin);
+    }
+    return false;
+}
+
+template <typename ConjugateProvider>
+EIGEN_DONT_INLINE int countBranHermiteCrossingsSlow(
+    double y1,
+    double y2,
+    double dy1,
+    double dy2,
+    ConjugateProvider& provide_conjugate,
     double step_len,
     int layer_index,
     double local_depth_start,
     double* last_crossing_depth,
     std::vector<BranCrossingInfo>* crossings
 ) {
-    if (step_len <= 0.0) return 0;
-
     const double h = step_len;
     const double a0 = y1;
     const double a1 = h * dy1;
     const double a2 = -h * (2.0 * dy1 + dy2) + 3.0 * (y2 - y1);
     const double a3 = h * (dy1 + dy2) - 2.0 * (y2 - y1);
 
-    const double b0 = c1;
-    const double b1 = h * dc1;
-    const double b2 = -h * (2.0 * dc1 + dc2) + 3.0 * (c2 - c1);
-    const double b3 = h * (dc1 + dc2) - 2.0 * (c2 - c1);
-
-    std::vector<double> points{0.0, 1.0};
+    std::array<double, 4> points{0.0, 1.0, 0.0, 0.0};
+    size_t point_count = 2;
     const double qa = 3.0 * a3;
     const double qb = 2.0 * a2;
     const double qc = a1;
@@ -2413,19 +2505,27 @@ int countBranHermiteCrossings(
         const double disc = qb * qb - 4.0 * qa * qc;
         if (disc >= 0.0) {
             const double sqrt_disc = std::sqrt(disc);
-            add_unique_unit_interval_point(points, (-qb + sqrt_disc) / (2.0 * qa));
-            add_unique_unit_interval_point(points, (-qb - sqrt_disc) / (2.0 * qa));
+            add_unique_unit_interval_point(points, point_count, (-qb + sqrt_disc) / (2.0 * qa));
+            add_unique_unit_interval_point(points, point_count, (-qb - sqrt_disc) / (2.0 * qa));
         }
     } else if (std::abs(qb) > 1.0e-30) {
-        add_unique_unit_interval_point(points, -qc / qb);
+        add_unique_unit_interval_point(points, point_count, -qc / qb);
     }
-    std::sort(points.begin(), points.end());
+    if (point_count > 2) {
+        std::sort(points.begin(), points.begin() + static_cast<std::ptrdiff_t>(point_count));
+    }
 
     int signed_count = 0;
     constexpr double value_eps = 1.0e-14;
     constexpr double depth_eps = 1.0e-8;
 
-    for (size_t i = 1; i < points.size(); ++i) {
+    bool have_conjugate = false;
+    double b0 = 0.0;
+    double b1 = 0.0;
+    double b2 = 0.0;
+    double b3 = 0.0;
+
+    for (size_t i = 1; i < point_count; ++i) {
         const double left = points[i - 1];
         const double right = points[i];
         const double v_left = eval_cubic(a0, a1, a2, a3, left);
@@ -2473,6 +2573,19 @@ int countBranHermiteCrossings(
             continue;
         }
 
+        if (!have_conjugate) {
+            double c1 = 0.0;
+            double c2 = 0.0;
+            double dc1 = 0.0;
+            double dc2 = 0.0;
+            provide_conjugate(c1, c2, dc1, dc2);
+            b0 = c1;
+            b1 = h * dc1;
+            b2 = -h * (2.0 * dc1 + dc2) + 3.0 * (c2 - c1);
+            b3 = h * (dc1 + dc2) - 2.0 * (c2 - c1);
+            have_conjugate = true;
+        }
+
         const double yprime_t = eval_cubic_derivative(a1, a2, a3, root);
         const double conjugate = eval_cubic(b0, b1, b2, b3, root);
         const double test_value = conjugate * yprime_t;
@@ -2497,6 +2610,54 @@ int countBranHermiteCrossings(
     }
 
     return signed_count;
+}
+
+template <typename ConjugateProvider>
+inline int countBranHermiteCrossingsLazy(
+    double y1,
+    double y2,
+    double dy1,
+    double dy2,
+    ConjugateProvider&& provide_conjugate,
+    double step_len,
+    int layer_index,
+    double local_depth_start,
+    double* last_crossing_depth,
+    std::vector<BranCrossingInfo>* crossings
+) {
+    if (step_len <= 0.0 ||
+        hermiteCubicGuaranteedSameSign(y1, y2, dy1, dy2, step_len)) {
+        return 0;
+    }
+    return countBranHermiteCrossingsSlow(
+        y1, y2, dy1, dy2, provide_conjugate, step_len,
+        layer_index, local_depth_start, last_crossing_depth, crossings);
+}
+
+int countBranHermiteCrossings(
+    double y1,
+    double y2,
+    double dy1,
+    double dy2,
+    double c1,
+    double c2,
+    double dc1,
+    double dc2,
+    double step_len,
+    int layer_index,
+    double local_depth_start,
+    double* last_crossing_depth,
+    std::vector<BranCrossingInfo>* crossings
+) {
+    return countBranHermiteCrossingsLazy(
+        y1, y2, dy1, dy2,
+        [&](double& out_c1, double& out_c2, double& out_dc1, double& out_dc2) {
+            out_c1 = c1;
+            out_c2 = c2;
+            out_dc1 = dc1;
+            out_dc2 = dc2;
+        },
+        step_len, layer_index, local_depth_start, last_crossing_depth, crossings);
 }
 
 int estimateRayleighBranSubsteps(
@@ -2624,122 +2785,32 @@ BranModeCountResult calculateBranModeCountRayleighSolid(
         }
     }
 
-    using AD1 = Eigen::AutoDiffScalar<Eigen::Matrix<double, 1, 1>>;
-    auto make_ad = [](double value, double deriv = 0.0) {
-        AD1 out;
-        out.value() = value;
-        out.derivatives()(0) = deriv;
-        return out;
-    };
-    auto make_ad_params = [&](const PhysicalParameters<double>& p) {
-        PhysicalParameters<AD1> out;
-        out.rho = make_ad(p.rho);
-        out.c11 = make_ad(p.c11);
-        out.c13 = make_ad(p.c13);
-        out.c33 = make_ad(p.c33);
-        out.c44 = make_ad(p.c44);
-        out.c66 = make_ad(p.c66);
-        out.gravity = make_ad(p.gravity);
-        out.gravity_internal_scale = make_ad(p.gravity_internal_scale);
-        out.gravity_surface_scale = make_ad(p.gravity_surface_scale);
-        return out;
-    };
     // The layer propagator is the matrix exponential of a z-independent
-    // generator, B(z) = exp(A z), so B'(z) = A B(z) and the endpoint derivative
-    // needed by the Hermite crossing test is just A applied to the propagated
-    // state.  The generator is read off once per layer as the z derivative of
-    // B at z = 0, which is where automatic differentiation is still used; every
-    // substep endpoint then only needs the plain double propagator and one
-    // matrix-vector product.  Taking A from the same computeLayerMatrix call
-    // keeps whichever propagator branch the layer selects self-consistent.
-    auto make_generator = [&](const PhysicalParameters<double>& layer) {
-        PhysicalParameters<AD1> p_ad = make_ad_params(layer);
-        WaveVariables<AD1> wave_ad;
-        wave_ad.omega = make_ad(omega);
-        wave_ad.k = make_ad(k);
-        wave_ad.z = make_ad(0.0, 1.0);
-        Eigen::Matrix<AD1, 5, 5> B_ad = computeLayerMatrix(p_ad, wave_ad);
-        Eigen::Matrix<double, 5, 5> A;
-        for (int r = 0; r < 5; ++r)
-            for (int c = 0; c < 5; ++c)
-                A(r, c) = B_ad(r, c).derivatives()(0);
-        return A;
-    };
-    // Neither B(z) nor A B(z) depends on the state it is applied to, and every
-    // substep inside one layer uses the same two depths (0 and dz), so both are
-    // loop-invariant.  Build them once per layer; what is left in the substep
-    // is a matrix-vector product.
+    // generator, B(z) = exp(A z), so B(0) = I and B'(z) = A B(z).  Closed-form
+    // real generators compute A directly from the layer parameters without AD,
+    // and only B(dz) needs to be evaluated once per layer.
     //
-    // Contract with the state last, the way the AD path does: forming the
-    // derivative matrix A B(z) first and applying it to Y0 afterwards keeps
-    // the near-zero secular component a result of the final cancellation
-    // rather than an input that the generator would amplify.  Hoisting keeps
-    // that order, so the endpoints come out bit for bit as they did when the
-    // matrices were rebuilt every substep -- which the free-surface sign at a
-    // supra-Rayleigh root depends on (docs/mode_counting.md).
-    struct EndpointOperators {
-        Eigen::Matrix<double, 5, 5> value;
-        Eigen::Matrix<double, 5, 5> derivative;
-    };
-    auto build_endpoint = [&](const PhysicalParameters<double>& layer,
-                              const Eigen::Matrix<double, 5, 5>& generator, double z) {
+    // Contract with the state last, matching the AD path: forming the needed
+    // rows of D_dz = A B(dz) first and dotting with Y afterwards keeps the
+    // near-zero secular component a result of the final cancellation rather
+    // than an input that the generator would amplify (docs/mode_counting.md).
+    auto build_solid_step_propagator = [&](const PhysicalParameters<double>& layer, double dz) {
         WaveVariables<double> wave_z;
         wave_z.omega = omega;
         wave_z.k = k;
-        wave_z.z = z;
-
-        EndpointOperators ops;
+        wave_z.z = dz;
 #if defined(DISPER26_EXPERIMENTAL_REAL_RAYLEIGH) && DISPER26_EXPERIMENTAL_REAL_RAYLEIGH
-        ops.value = computeRayleighReducedPropagatorRealOrComplex(layer, wave_z);
+        return computeRayleighReducedPropagatorRealOrComplex(layer, wave_z);
 #else
-        ops.value = computeLayerMatrix(layer, wave_z);
+        return computeLayerMatrix(layer, wave_z);
 #endif
-        ops.derivative = generator * ops.value;
-        return ops;
     };
-    auto apply_endpoint = [](const EndpointOperators& ops,
-                             const Eigen::Matrix<double, 5, 1>& Y0) {
-        std::pair<Eigen::Matrix<double, 5, 1>, Eigen::Matrix<double, 5, 1>> out;
-        out.first = ops.value * Y0;
-        out.second = ops.derivative * Y0;
-        return out;
-    };
-    // Same generator argument as the solid propagator, for the [w, Tzz] state.
-    auto make_liquid_generator = [&](const PhysicalParameters<double>& layer) {
-        PhysicalParameters<AD1> p_ad = make_ad_params(layer);
-        WaveVariables<AD1> wave_ad;
-        wave_ad.omega = make_ad(omega);
-        wave_ad.k = make_ad(k);
-        wave_ad.z = make_ad(0.0, 1.0);
-        Eigen::Matrix<AD1, 2, 2> B_ad = computeLayerMatrixLiquid(p_ad, wave_ad);
-        Eigen::Matrix<double, 2, 2> A;
-        for (int r = 0; r < 2; ++r)
-            for (int c = 0; c < 2; ++c)
-                A(r, c) = B_ad(r, c).derivatives()(0);
-        return A;
-    };
-    struct LiquidEndpointOperators {
-        Eigen::Matrix<double, 2, 2> value;
-        Eigen::Matrix<double, 2, 2> derivative;
-    };
-    auto build_liquid_endpoint = [&](const PhysicalParameters<double>& layer,
-                                     const Eigen::Matrix<double, 2, 2>& generator, double z) {
+    auto build_liquid_step_propagator = [&](const PhysicalParameters<double>& layer, double dz) {
         WaveVariables<double> wave_z;
         wave_z.omega = omega;
         wave_z.k = k;
-        wave_z.z = z;
-
-        LiquidEndpointOperators ops;
-        ops.value = computeLayerMatrixLiquid(layer, wave_z);
-        ops.derivative = generator * ops.value;
-        return ops;
-    };
-    auto apply_liquid_endpoint = [](const LiquidEndpointOperators& ops,
-                                    const Eigen::Matrix<double, 2, 1>& Z0) {
-        std::pair<Eigen::Matrix<double, 2, 1>, Eigen::Matrix<double, 2, 1>> out;
-        out.first = ops.value * Z0;
-        out.second = ops.derivative * Z0;
-        return out;
+        wave_z.z = dz;
+        return computeLayerMatrixLiquid(layer, wave_z);
     };
 
     // The decaying halfspace compound vector is an eigenvector of its
@@ -2801,55 +2872,86 @@ BranModeCountResult calculateBranModeCountRayleighSolid(
         if (!in_liquid_mode && !current_layer_is_liquid) {
             int num_steps = estimateRayleighBranSubsteps(layers[i], omega, k, thicknesses[i]);
             double dz = thicknesses[i] / static_cast<double>(num_steps);
-            const Eigen::Matrix<double, 5, 5> gen_layer = make_generator(layers[i]);
-            const EndpointOperators layer_bottom_ops = build_endpoint(layers[i], gen_layer, 0.0);
-            const EndpointOperators layer_top_ops = build_endpoint(layers[i], gen_layer, dz);
-            // Only the first substep of a layer needs a z = 0 evaluation;
-            // the rest reuse the previous top.
-            Eigen::Matrix<double, 5, 1> bottom_val = Eigen::Matrix<double, 5, 1>::Zero();
-            Eigen::Matrix<double, 5, 1> bottom_der = Eigen::Matrix<double, 5, 1>::Zero();
-            bool have_bottom = false;
-            for (int step = 0; step < num_steps; ++step) {
-                if (!have_bottom) {
-                    auto bottom = apply_endpoint(layer_bottom_ops, Y);
-                    bottom_val = bottom.first;
-                    bottom_der = bottom.second;
-                    if (i == static_cast<int>(layers.size()) - 1) {
-                        exclude_exterior_initial_crossing(bottom_val(I24), bottom_der(I24));
-                    }
-                    have_bottom = true;
+            const Eigen::Matrix<double, 5, 5> gen_layer =
+                computeRayleighReducedGeneratorSolid(layers[i], omega, k);
+            const Eigen::Matrix<double, 5, 5> B_dz =
+                build_solid_step_propagator(layers[i], dz);
+            const Eigen::Matrix<double, 5, 1> d24 =
+                (gen_layer(I24, I14) * B_dz.row(I14) +
+                 gen_layer(I24, I23) * B_dz.row(I23)).transpose();
+            bool have_conj_rows = false;
+            Eigen::Matrix<double, 5, 1> d14;
+            Eigen::Matrix<double, 5, 1> d23;
+            auto ensure_conj_rows = [&]() {
+                if (!have_conj_rows) {
+                    d14 = (gen_layer(I14, I12) * B_dz.row(I12) +
+                           gen_layer(I14, I13) * B_dz.row(I13) +
+                           gen_layer(I14, I24) * B_dz.row(I24)).transpose();
+                    d23 = (gen_layer(I23, I12) * B_dz.row(I12) +
+                           gen_layer(I23, I13) * B_dz.row(I13) +
+                           gen_layer(I23, I24) * B_dz.row(I24)).transpose();
+                    have_conj_rows = true;
                 }
-                auto top = apply_endpoint(layer_top_ops, Y);
+            };
 
-                double y1 = bottom_val(I24);
-                double y2 = top.first(I24);
-                double dy1 = bottom_der(I24);
-                double dy2 = top.second(I24);
-                double c1 = -(bottom_val(I23) + bottom_val(I14));
-                double c2 = -(top.first(I23) + top.first(I14));
-                double dc1 = -(bottom_der(I23) + bottom_der(I14));
-                double dc2 = -(top.second(I23) + top.second(I14));
+            // At z = 0, B(0) = I_5 and B'(0) = gen_layer, so step 0 starts
+            // directly from Y without a z = 0 propagator build.  Subsequent
+            // substeps reuse the previous top state and secular derivative,
+            // computing conjugate values/derivatives lazily only on crossings.
+            Eigen::Matrix<double, 5, 1> prev_Y;
+            double prev_scale = 1.0;
+            double dy1 = gen_layer(I24, I14) * Y(I14) + gen_layer(I24, I23) * Y(I23);
+            if (i == static_cast<int>(layers.size()) - 1) {
+                exclude_exterior_initial_crossing(Y(I24), dy1);
+            }
+            for (int step = 0; step < num_steps; ++step) {
+                const Eigen::Matrix<double, 5, 1> top_val = B_dz * Y;
+                const double y1 = Y(I24);
+                const double y2 = top_val(I24);
+                const double dy2 = d24.dot(Y);
 
-                result.signed_count += countBranHermiteCrossings(
-                    y1, y2, dy1, dy2, c1, c2, dc1, dc2, dz, i,
-                    depth_offset + step * dz, &last_crossing_depth, &result.crossings);
+                result.signed_count += countBranHermiteCrossingsLazy(
+                    y1, y2, dy1, dy2,
+                    [&](double& c1, double& c2, double& dc1, double& dc2) {
+                        ensure_conj_rows();
+                        c1 = -(Y(I23) + Y(I14));
+                        c2 = -(top_val(I23) + top_val(I14));
+                        if (step == 0) {
+                            const double gen_y23 =
+                                gen_layer(I23, I12) * Y(I12) +
+                                gen_layer(I23, I13) * Y(I13) +
+                                gen_layer(I23, I24) * Y(I24);
+                            const double gen_y14 =
+                                gen_layer(I14, I12) * Y(I12) +
+                                gen_layer(I14, I13) * Y(I13) +
+                                gen_layer(I14, I24) * Y(I24);
+                            dc1 = -(gen_y23 + gen_y14);
+                        } else {
+                            dc1 = -((d23.dot(prev_Y) * prev_scale) +
+                                    (d14.dot(prev_Y) * prev_scale));
+                        }
+                        dc2 = -(d23.dot(Y) + d14.dot(Y));
+                    },
+                    dz, i, depth_offset + step * dz,
+                    &last_crossing_depth, &result.crossings);
 
-                Y = top.first;
-                bottom_val = top.first;
-                bottom_der = top.second;
                 if (i == 0 && step == num_steps - 1) {
                     surface_secular = y2;
                     surface_derivative = dy2;
-                    surface_conjugate = c2;
+                    surface_conjugate = -(top_val(I23) + top_val(I14));
                     have_surface_state = true;
                 }
+
+                prev_Y = Y;
+                Y = top_val;
+                dy1 = dy2;
+                prev_scale = 1.0;
                 double max_val = 0.0;
                 for (int m = 0; m < 5; ++m) max_val = std::max(max_val, std::abs(Y(m)));
                 if (max_val > 1.0e10) {
-                    const double scale = 1.0 / max_val;
-                    Y *= scale;
-                    bottom_val *= scale;
-                    bottom_der *= scale;
+                    prev_scale = 1.0 / max_val;
+                    Y *= prev_scale;
+                    dy1 *= prev_scale;
                 }
             }
         } else if (!in_liquid_mode && current_layer_is_liquid) {
@@ -2864,49 +2966,53 @@ BranModeCountResult calculateBranModeCountRayleighSolid(
         if (in_liquid_mode && current_layer_is_liquid) {
             int num_steps = estimateLiquidBranSubsteps(layers[i], omega, k, thicknesses[i]);
             double dz = thicknesses[i] / static_cast<double>(num_steps);
-            const Eigen::Matrix<double, 2, 2> gen_liquid = make_liquid_generator(layers[i]);
-            const LiquidEndpointOperators liquid_bottom_ops = build_liquid_endpoint(layers[i], gen_liquid, 0.0);
-            const LiquidEndpointOperators liquid_top_ops = build_liquid_endpoint(layers[i], gen_liquid, dz);
-            // Same substep-endpoint reuse as the solid loops.
-            Eigen::Matrix<double, 2, 1> bottom_val = Eigen::Matrix<double, 2, 1>::Zero();
-            Eigen::Matrix<double, 2, 1> bottom_der = Eigen::Matrix<double, 2, 1>::Zero();
-            bool have_bottom = false;
+            const Eigen::Matrix<double, 2, 2> gen_liquid =
+                computeRayleighLiquidGenerator(layers[i], omega, k);
+            const Eigen::Matrix<double, 2, 2> B_liq =
+                build_liquid_step_propagator(layers[i], dz);
+            const Eigen::Matrix<double, 2, 2> D_liq = gen_liquid * B_liq;
+            const Eigen::Matrix<double, 2, 1> d0 = D_liq.row(0).transpose();
+            const Eigen::Matrix<double, 2, 1> d1 = D_liq.row(1).transpose();
+
+            // Same z = 0 simplification and lazy conjugate evaluation as the solid loop.
+            Eigen::Matrix<double, 2, 1> prev_Z;
+            double prev_scale = 1.0;
+            double dy1 = gen_liquid(1, 0) * Z(0) + gen_liquid(1, 1) * Z(1);
+            if (i == static_cast<int>(layers.size()) - 1) {
+                exclude_exterior_initial_crossing(Z(1), dy1);
+            }
             for (int step = 0; step < num_steps; ++step) {
-                if (!have_bottom) {
-                    auto bottom = apply_liquid_endpoint(liquid_bottom_ops, Z);
-                    bottom_val = bottom.first;
-                    bottom_der = bottom.second;
-                    if (i == static_cast<int>(layers.size()) - 1) {
-                        exclude_exterior_initial_crossing(bottom_val(1), bottom_der(1));
-                    }
-                    have_bottom = true;
-                }
-                auto top = apply_liquid_endpoint(liquid_top_ops, Z);
+                const Eigen::Matrix<double, 2, 1> top_val = B_liq * Z;
+                const double y1 = Z(1);
+                const double y2 = top_val(1);
+                const double dy2 = d1.dot(Z);
 
-                double y1 = bottom_val(1);
-                double y2 = top.first(1);
-                double dy1 = bottom_der(1);
-                double dy2 = top.second(1);
-                double c1 = bottom_val(0);
-                double c2 = top.first(0);
-                double dc1 = bottom_der(0);
-                double dc2 = top.second(0);
-
-                int step_crossings = countBranHermiteCrossings(
-                    y1, y2, dy1, dy2, c1, c2, dc1, dc2, dz, i,
-                    depth_offset + step * dz, &last_crossing_depth, &result.crossings);
+                int step_crossings = countBranHermiteCrossingsLazy(
+                    y1, y2, dy1, dy2,
+                    [&](double& c1, double& c2, double& dc1, double& dc2) {
+                        c1 = Z(0);
+                        c2 = top_val(0);
+                        if (step == 0) {
+                            dc1 = gen_liquid(0, 0) * Z(0) + gen_liquid(0, 1) * Z(1);
+                        } else {
+                            dc1 = d0.dot(prev_Z) * prev_scale;
+                        }
+                        dc2 = d0.dot(Z);
+                    },
+                    dz, i, depth_offset + step * dz,
+                    &last_crossing_depth, &result.crossings);
                 result.signed_count += step_crossings;
                 signed_liquid += step_crossings;
 
-                Z = top.first;
-                bottom_val = top.first;
-                bottom_der = top.second;
-                double max_val = std::max(std::abs(Z(0)), std::abs(Z(1)));
+                prev_Z = Z;
+                Z = top_val;
+                dy1 = dy2;
+                prev_scale = 1.0;
+                const double max_val = std::max(std::abs(Z(0)), std::abs(Z(1)));
                 if (max_val > 1.0e10) {
-                    const double scale = 1.0 / max_val;
-                    Z *= scale;
-                    bottom_val *= scale;
-                    bottom_der *= scale;
+                    prev_scale = 1.0 / max_val;
+                    Z *= prev_scale;
+                    dy1 *= prev_scale;
                 }
             }
         }
