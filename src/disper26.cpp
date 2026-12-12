@@ -1776,15 +1776,25 @@ Eigen::Matrix<T, 2, 1> computeInitialVectorSH(
             Y_nan.setConstant(make_nan<T>());
             return Y_nan;
         }
-        // Factor V_SH - c so an exact shear cutoff c = V_SH yields nu_sq = 0
-        // consistently across the dispersion residual and mode counters.
-        const T nu_sq_real = loveHalfspaceNuSquared(halfSpace, wave.omega, *phaseVelocity);
-        if (!(get_val(nu_sq_real) > 0.0)) {
+        // Factor V_SH - c as an exact cutoff/radiative guard so c >= V_SH
+        // (including exact c = V_SH) returns NaN consistently across the
+        // dispersion residual and mode counters, while preserving the legacy
+        // complex-division rounding of nu_sq at interior trapped speeds c < V_SH.
+        const T nu_sq_cutoff = loveHalfspaceNuSquared(halfSpace, wave.omega, *phaseVelocity);
+        if (!(get_val(nu_sq_cutoff) > 0.0)) {
             Eigen::Matrix<T, 2, 1> Y_nan;
             Y_nan.setConstant(make_nan<T>());
             return Y_nan;
         }
-        nu_sq = toComplex(nu_sq_real);
+        CT c66_c = toComplex(halfSpace.c66);
+        CT rho_c = toComplex(halfSpace.rho);
+        CT k_c   = toComplex(wave.k);
+        CT w_c   = toComplex(wave.omega);
+        CT num   = c66_c * k_c * k_c - rho_c * w_c * w_c;
+        nu_sq = num / c44_c;
+        if (!(get_val(nu_sq.real()) > 0.0)) {
+            nu_sq = toComplex(nu_sq_cutoff);
+        }
     } else {
         CT c66_c = toComplex(halfSpace.c66);
         CT rho_c = toComplex(halfSpace.rho);
@@ -1936,6 +1946,13 @@ Eigen::Matrix<T, 5, 1> calculateDispersionFunction(
 // Real-valued double Love phase residual evaluator (-T_surface).
 // Avoids std::complex<double> and polar complex square roots while preserving
 // the halfspace decay threshold, overflow rescaling guard, and eval counters.
+// Disable FMA contraction so (c66 * k) * k - (rho * omega) * omega matches the
+// non-contracted real-axis subtraction of computeLayerMatrixSH and make_sh_core
+// even when Python bindings are compiled with -march=native.
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC push_options
+#pragma GCC optimize("fp-contract=off")
+#endif
 EIGEN_DONT_INLINE inline double calculateLovePhaseValueRealDouble(
     const std::vector<PhysicalParameters<double>>& layers,
     const std::vector<double>& thicknesses,
@@ -1943,6 +1960,9 @@ EIGEN_DONT_INLINE inline double calculateLovePhaseValueRealDouble(
     double omega,
     double phaseVelocity
 ) {
+#if defined(__clang__)
+#pragma STDC FP_CONTRACT OFF
+#endif
     ++disper26_stats::dispersion_evals_total;
     ++disper26_stats::dispersion_evals_double;
 
@@ -1951,14 +1971,19 @@ EIGEN_DONT_INLINE inline double calculateLovePhaseValueRealDouble(
         return std::numeric_limits<double>::quiet_NaN();
     }
     const double k = omega / phaseVelocity;
-    const double k2 = k * k;
-    const double w2 = omega * omega;
 
-    // Factor V_SH - c via loveHalfspaceNuSquared so c = V_SH is an exact zero
-    // even under FMA contraction.
-    const double nu_sq_hs = loveHalfspaceNuSquared(halfSpace, omega, phaseVelocity);
-    if (!(nu_sq_hs > 0.0)) {
+    // Factor V_SH - c via loveHalfspaceNuSquared as an exact cutoff guard so
+    // c >= V_SH returns NaN even under FMA contraction, while matching the
+    // real-axis rounding of computeInitialVectorSH and computeLayerMatrixSH
+    // at trapped speeds c < V_SH.
+    const double nu_sq_cutoff = loveHalfspaceNuSquared(halfSpace, omega, phaseVelocity);
+    if (!(nu_sq_cutoff > 0.0)) {
         return std::numeric_limits<double>::quiet_NaN();
+    }
+    const double num_hs = (halfSpace.c66 * k) * k - (halfSpace.rho * omega) * omega;
+    double nu_sq_hs = disper26_math::divide_real_like_complex(num_hs, halfSpace.c44);
+    if (!(nu_sq_hs > 0.0)) {
+        nu_sq_hs = nu_sq_cutoff;
     }
     const double nu_hs = std::sqrt(nu_sq_hs);
     if (!(nu_hs > 1e-8)) {
@@ -1971,14 +1996,16 @@ EIGEN_DONT_INLINE inline double calculateLovePhaseValueRealDouble(
     for (int i = static_cast<int>(layers.size()) - 1; i >= 0; --i) {
         const auto& p = layers[i];
         const double z = thicknesses[i];
-        const double inv_c44 = 1.0 / p.c44;
-        const double num = p.c66 * k2 - p.rho * w2;
-        const double q = (num * inv_c44) * (z * z);
+        const double num = (p.c66 * k) * k - (p.rho * omega) * omega;
+        const double nu_sq = disper26_math::divide_real_like_complex(num, p.c44);
+        const double q = (nu_sq * z) * z;
         const auto cs = disper26_math::compute_entire_cs_real(q);
         const double sinh_over_nu = z * cs.s;
+        const double a01 = disper26_math::divide_real_like_complex(sinh_over_nu, p.c44);
+        const double a10 = num * sinh_over_nu;
 
-        const double next_y0 = cs.c * y0 + (sinh_over_nu * inv_c44) * y1;
-        const double next_y1 = (num * sinh_over_nu) * y0 + cs.c * y1;
+        const double next_y0 = cs.c * y0 + a01 * y1;
+        const double next_y1 = a10 * y0 + cs.c * y1;
 
         double max_val = 0.0;
         const double abs0 = std::abs(next_y0);
@@ -1998,6 +2025,9 @@ EIGEN_DONT_INLINE inline double calculateLovePhaseValueRealDouble(
 
     return -y1;
 }
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC pop_options
+#endif
 
 #if defined(DISPER26_EXPERIMENTAL_REAL_RAYLEIGH) && DISPER26_EXPERIMENTAL_REAL_RAYLEIGH
 // Keep the large experimental Rayleigh body out of the shared dispatcher's

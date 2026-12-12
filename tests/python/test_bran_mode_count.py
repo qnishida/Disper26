@@ -301,6 +301,82 @@ def test_love_halfspace_cutoff_returns_nan():
             assert "radiative" in str(exc) or "invalid" in str(exc)
 
 
+def test_fast_cap_love_steep_roots_tight_range_and_recount():
+    """Steep fast-cap-over-LVZ Love modes must satisfy the 0.1 residual limit,
+    honor tight root_tolerance=1e-14 inside narrow c_range brackets, and recount
+    consistently while keeping independent off-root counts."""
+    import numpy as np
+    import disper26 as api
+
+    layers = [
+        dp.create_isotropic_parameters(5.0, 9.0, 3.5),
+        dp.create_isotropic_parameters(2.0, 3.8, 2.3),
+        dp.create_isotropic_parameters(3.5, 6.2, 2.7),
+    ]
+    halfspace = dp.create_isotropic_parameters(4.5, 8.0, 3.3)
+
+    def make_cap_model(h_km):
+        return api.create_model(
+            [0.0, h_km, h_km + 15.0, h_km + 35.0],
+            kind="layer_cake",
+            vs=[5.0, 2.0, 3.5, 4.5],
+            vp=[9.0, 3.8, 6.2, 8.0],
+            rho=[3.5, 2.3, 2.7, 3.3],
+        )
+
+    steep_cases = (
+        (4.0, 0.45, 4, 2.0226834964309375),
+        (4.0, 0.50, 1, 2.004416424103033),
+        (4.5, 0.45, 9, 2.095619039999313),
+        (5.5, 0.55, 6, 2.0685203108210155),
+        (6.0, 0.50, 15, 2.358655723617073),
+        (6.0, 0.55, 10, 2.183150800905541),
+        (6.0, 0.60, 7, 2.109519871397879),
+    )
+    for h_km, period, mode, c_ref in steep_cases:
+        omega = 2.0 * math.pi / period
+        thick = [h_km, 15.0, 20.0]
+        f_val = dp.compute_dispersion_value(layers, thick, halfspace, omega, c_ref, "Love")
+        assert math.isfinite(f_val) and abs(f_val) < 0.1
+        sol = api.compute_dispersion(make_cap_model(h_km), period=period, wave="Love", mode=mode)
+        assert sol.diagnostics.mode_verified
+        np.testing.assert_allclose(sol.phase_velocity, c_ref, rtol=1.0e-12, atol=0.0)
+        assert dp.compute_mode_count(layers, thick, halfspace, omega, sol.phase_velocity - 1.0e-5, "Love") == mode
+        assert dp.compute_mode_count(layers, thick, halfspace, omega, sol.phase_velocity + 1.0e-5, "Love") == mode + 1
+
+    # Tight root_tolerance=1e-14 with and without a narrow supplied c_range.
+    model3 = make_cap_model(3.0)
+    opts_range = api.Options(
+        root_tolerance=1.0e-14,
+        c_range=(2.6221179249931885, 2.6221179249932205),
+    )
+    dp.reset_dispersion_eval_counts()
+    sol_range = api.compute_dispersion(model3, period=0.7, wave="Love", mode=13, options=opts_range)
+    evals_range = dp.get_dispersion_eval_counts()
+    assert sol_range.diagnostics.mode_verified
+    assert evals_range["double"] > 2
+    assert abs(sol_range.phase_velocity - 2.6221179249932064) < 1.0e-14
+    assert api.compute_mode_count(sol_range) == 13
+
+    sol_tight = api.compute_dispersion(
+        model3, period=0.7, wave="Love", mode=13, options=api.Options(root_tolerance=1.0e-14)
+    )
+    assert sol_tight.diagnostics.mode_verified
+    assert abs(sol_tight.phase_velocity - 2.6221179249932064) < 1.0e-14
+    assert api.compute_mode_count(sol_tight) == 13
+
+    # Saved-root recount and independent off-root controls on fast-cap Love modes.
+    for h_km, period, mode in ((2.0, 0.5, 8), (4.5, 0.8, 13), (6.0, 0.9, 12)):
+        omega = 2.0 * math.pi / period
+        thick = [h_km, 15.0, 20.0]
+        sol_m = api.compute_dispersion(make_cap_model(h_km), period=period, wave="Love", mode=mode)
+        assert sol_m.diagnostics.mode_verified
+        assert api.compute_mode_count(sol_m) == mode
+        assert dp.compute_mode_count(layers, thick, halfspace, omega, sol_m.phase_velocity - 1.0e-5, "Love") == mode
+        assert dp.compute_mode_count(layers, thick, halfspace, omega, sol_m.phase_velocity + 1.0e-5, "Love") == mode + 1
+    assert dp.compute_mode_count(layers, [2.0, 15.0, 20.0], halfspace, 2.0 * math.pi / 0.5, 2.095514374741189, "Love") == 9
+
+
 if __name__ == "__main__":
     test_bran_mode_count_debug_runs_on_solid_rayleigh_roots()
     test_bran_mode_count_debug_runs_on_solid_love_roots()
@@ -308,5 +384,7 @@ if __name__ == "__main__":
     test_bran_mode_count_reports_unsupported_fluid_love_cases()
     test_bran_mode_count_cap_over_lvz_exiting_surface_crossing()
     test_recount_saved_rayleigh_cap_over_lvz_solution()
+    test_love_halfspace_cutoff_returns_nan()
+    test_fast_cap_love_steep_roots_tight_range_and_recount()
     test_love_halfspace_cutoff_returns_nan()
     print("OK")

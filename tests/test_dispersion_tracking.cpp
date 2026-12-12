@@ -360,6 +360,88 @@ int main() {
             throw std::runtime_error(
                 "Thin-layer 20 m fast-cap Rayleigh mode 1 solve or off-root count failed");
         }
+
+        // Steep fast-cap-over-LVZ Love roots, tight root_tolerance=1e-14 Love
+        // c_range polishing, and saved-root Love recounts with +/-1e-5 controls.
+        auto make_fast_cap = [&](double cap_km) {
+            return api::create_layer_cake_model(
+                {api::create_isotropic_parameters(5.0, 9.0, 3.5),
+                 api::create_isotropic_parameters(2.0, 3.8, 2.3),
+                 api::create_isotropic_parameters(3.5, 6.2, 2.7)},
+                {cap_km, 15.0, 20.0},
+                high);
+        };
+        for (auto [cap_km, period, target_mode, c_ref] :
+             std::vector<std::tuple<double, double, int, double>>{
+                 {4.0, 0.45, 4, 2.0226834964309375},
+                 {4.0, 0.50, 1, 2.004416424103033},
+                 {4.5, 0.45, 9, 2.095619039999313},
+                 {5.5, 0.55, 6, 2.0685203108210155},
+                 {6.0, 0.50, 15, 2.358655723617073},
+                 {6.0, 0.55, 10, 2.183150800905541},
+                 {6.0, 0.60, 7, 2.109519871397879}}) {
+            const auto m_cap = make_fast_cap(cap_km);
+            const auto mesh_cap = api::detail::mesh(m_cap, 0);
+            const double w_cap = 2.0 * M_PI / period;
+            const auto sol_love = api::compute_dispersion(m_cap, period, "Love", target_mode);
+            const double c_love = sol_love.phase_velocity();
+            if (!sol_love.diagnostics().mode_verified ||
+                std::abs(c_love - c_ref) > 1.0e-12 * c_ref ||
+                calculateAdModeCount(mesh_cap.layers, mesh_cap.thicknesses,
+                    mesh_cap.halfspace, w_cap, c_love - 1.0e-5, WaveType::Love) != target_mode ||
+                calculateAdModeCount(mesh_cap.layers, mesh_cap.thicknesses,
+                    mesh_cap.halfspace, w_cap, c_love + 1.0e-5, WaveType::Love) != target_mode + 1) {
+                throw std::runtime_error(
+                    "Steep fast-cap Love mode-order solve lost verification or accuracy");
+            }
+        }
+
+        // First Love Brent call must honor root_tolerance = 1e-14 inside a
+        // narrow supplied c_range of width 3.20e-14 rather than stopping at the
+        // upper endpoint without interior evaluations.
+        api::Options love_tight_range;
+        love_tight_range.root_tolerance = 1.0e-14;
+        love_tight_range.c_range = std::make_pair(2.6221179249931885, 2.6221179249932205);
+        disper26_stats::reset_dispersion_evals();
+        const auto sol_love_range = api::compute_dispersion(
+             cap3_lvz, 0.7, "Love", 13, {"phase_velocity"}, love_tight_range);
+        if (!sol_love_range.diagnostics().mode_verified ||
+            disper26_stats::dispersion_evals_double <= 2 ||
+            std::abs(sol_love_range.phase_velocity() - 2.6221179249932064) > 1.0e-14 ||
+            api::compute_mode_count(sol_love_range) != 13) {
+            throw std::runtime_error(
+                "Love tight root_tolerance=1e-14 c_range solve skipped interior refinement");
+        }
+        api::Options love_tight_auto;
+        love_tight_auto.root_tolerance = 1.0e-14;
+        const auto sol_love_auto = api::compute_dispersion(
+            cap3_lvz, 0.7, "Love", 13, {"phase_velocity"}, love_tight_auto);
+        if (!sol_love_auto.diagnostics().mode_verified ||
+            std::abs(sol_love_auto.phase_velocity() - 2.6221179249932064) > 1.0e-14 ||
+            api::compute_mode_count(sol_love_auto) != 13) {
+            throw std::runtime_error(
+                "Love tight root_tolerance=1e-14 mode-order solve failed saved-root recount");
+        }
+
+        // Saved Love root recount under default options must match the verified
+        // mode while preserving independent upper-ULP and +/-1e-5 counts.
+        const auto cap2_lvz = make_fast_cap(2.0);
+        const auto cap2_mesh = api::detail::mesh(cap2_lvz, 0);
+        const auto sol_love_m8 = api::compute_dispersion(cap2_lvz, 0.5, "Love", 8);
+        if (!sol_love_m8.diagnostics().mode_verified ||
+            api::compute_mode_count(sol_love_m8) != 8 ||
+            calculateAdModeCount(cap2_mesh.layers, cap2_mesh.thicknesses,
+                cap2_mesh.halfspace, 2.0 * M_PI / 0.5,
+                sol_love_m8.phase_velocity() - 1.0e-5, WaveType::Love) != 8 ||
+            calculateAdModeCount(cap2_mesh.layers, cap2_mesh.thicknesses,
+                cap2_mesh.halfspace, 2.0 * M_PI / 0.5,
+                sol_love_m8.phase_velocity() + 1.0e-5, WaveType::Love) != 9 ||
+            calculateAdModeCount(cap2_mesh.layers, cap2_mesh.thicknesses,
+                cap2_mesh.halfspace, 2.0 * M_PI / 0.5,
+                2.095514374741189, WaveType::Love) != 9) {
+            throw std::runtime_error(
+                "Saved fast-cap Love mode 8 recount or independent off-root count failed");
+        }
     }
     std::cout << "Dense-overtone Level-1 tracking and cap-over-LVZ saved-root recount verified\n";
 }

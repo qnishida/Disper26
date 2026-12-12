@@ -47,20 +47,119 @@ inline std::optional<double> polish_count_bracket_root(
     if (!std::isfinite(f_lo) || !std::isfinite(f_hi) ||
         !(f_lo == 0.0 || f_hi == 0.0 || std::signbit(f_lo) != std::signbit(f_hi)))
         return std::nullopt;
-    const double tolerance_floor = (polish_to_ulp ? 4.0 : 64.0)
-        * std::numeric_limits<double>::epsilon()
+    const double two_ulp = 2.0 * std::numeric_limits<double>::epsilon()
         * std::max({1.0, std::abs(lo), std::abs(hi)});
+    const double four_ulp = 2.0 * two_ulp;
+    const double tolerance_floor = polish_to_ulp ? four_ulp : two_ulp;
     double brent_tolerance = polish_to_ulp
         ? tolerance_floor
-        : std::max(tolerance_floor, std::min(tolerance, 1.0e-8));
-    for (int attempt = 0; attempt < 8; ++attempt) {
-        const auto refined = brents_method_with_values(
+        : std::max(four_ulp, std::min(tolerance, 1.0e-8));
+    for (int attempt = 0; attempt < 10; ++attempt) {
+        auto refined = brents_method_with_values(
             dispersion, lo, hi, f_lo, f_hi, brent_tolerance, 100);
-        const double residual = std::abs(refined.function_value);
+        double residual = std::abs(refined.function_value);
         if (std::isfinite(refined.root) && refined.root >= lo && refined.root <= hi &&
             std::isfinite(residual)) {
             best_residual = std::min(best_residual, residual);
-            if (residual <= kAdaptiveResidualLimit) return refined.root;
+            if (!polish_to_ulp && residual > kAdaptiveResidualLimit &&
+                brent_tolerance <= four_ulp && f_lo != 0.0 &&
+                refined.function_value != 0.0) {
+                // On a steep evanescent cap where overflow rescaling clamps
+                // |f| to 1 outside a few-ULP window, inspect the adjacent ULPs
+                // across the sign change at the machine-precision floor.
+                const double dir =
+                    (std::signbit(refined.function_value) == std::signbit(f_lo))
+                        ? hi : lo;
+                double probe = refined.root;
+                for (int u = 0; u < 6; ++u) {
+                    const double nxt = std::nextafter(probe, dir);
+                    if (nxt == probe || nxt < lo || nxt > hi) break;
+                    probe = nxt;
+                    const double f_probe = dispersion(probe);
+                    if (!std::isfinite(f_probe)) break;
+                    const double r_probe = std::abs(f_probe);
+                    best_residual = std::min(best_residual, r_probe);
+                    if (r_probe < residual) {
+                        refined.root = probe;
+                        refined.function_value = f_probe;
+                        residual = r_probe;
+                    }
+                    if (r_probe <= kAdaptiveResidualLimit &&
+                        (f_probe == 0.0 || std::signbit(f_probe) == std::signbit(f_lo))) {
+                        break;
+                    }
+                }
+            }
+            if (residual <= kAdaptiveResidualLimit) {
+                const double root = refined.root;
+                if (!polish_to_ulp &&
+                    refined.function_value != 0.0 && f_lo != 0.0 &&
+                    std::signbit(refined.function_value) != std::signbit(f_lo)) {
+                    // For Love roots (!polish_to_ulp), landing even 0.5-1 ULP on
+                    // the upper-velocity (branch + 1) side of the secular zero
+                    // pushes an exiting crossing in a thick evanescent cap past
+                    // the free surface during an independent saved-root recount.
+                    // Step or tighten within [lo, root] to the lower-velocity
+                    // 1-ULP sign-change endpoint whenever it also satisfies the
+                    // secular residual limit.
+                    const double prev1 = std::nextafter(root, lo);
+                    if (prev1 >= lo && prev1 < root) {
+                        const double f_prev1 = dispersion(prev1);
+                        if (std::isfinite(f_prev1)) {
+                            if (f_prev1 == 0.0 ||
+                                std::signbit(f_prev1) == std::signbit(f_lo)) {
+                                if (std::abs(f_prev1) <= kAdaptiveResidualLimit) {
+                                    best_residual = std::min(best_residual, std::abs(f_prev1));
+                                    return prev1;
+                                }
+                                return root;
+                            }
+                            double sub_lo = std::max(lo, root - 2.0 * brent_tolerance);
+                            double f_sub_lo = (sub_lo == lo) ? f_lo : dispersion(sub_lo);
+                            double sub_hi = prev1;
+                            double f_sub_hi = f_prev1;
+                            if (!std::isfinite(f_sub_lo) ||
+                                (f_sub_lo != 0.0 &&
+                                 std::signbit(f_sub_lo) != std::signbit(f_lo))) {
+                                if (std::isfinite(f_sub_lo)) {
+                                    sub_hi = sub_lo;
+                                    f_sub_hi = f_sub_lo;
+                                }
+                                sub_lo = lo;
+                                f_sub_lo = f_lo;
+                            }
+                            const auto tight = brents_method_with_values(
+                                dispersion, sub_lo, sub_hi, f_sub_lo, f_sub_hi, two_ulp, 100);
+                            if (std::isfinite(tight.root) &&
+                                tight.root >= sub_lo && tight.root <= sub_hi &&
+                                std::isfinite(tight.function_value)) {
+                                double cand_lo = tight.root;
+                                double f_cand_lo = tight.function_value;
+                                for (int u = 0; u < 6 && f_cand_lo != 0.0 &&
+                                     std::signbit(f_cand_lo) != std::signbit(f_lo); ++u) {
+                                    const double nxt = std::nextafter(cand_lo, sub_lo);
+                                    if (!(nxt >= sub_lo && nxt < cand_lo)) break;
+                                    const double f_nxt = dispersion(nxt);
+                                    if (!std::isfinite(f_nxt)) break;
+                                    cand_lo = nxt;
+                                    f_cand_lo = f_nxt;
+                                }
+                                if ((f_cand_lo == 0.0 ||
+                                     std::signbit(f_cand_lo) == std::signbit(f_lo)) &&
+                                    std::abs(f_cand_lo) <= kAdaptiveResidualLimit) {
+                                    best_residual = std::min(best_residual, std::abs(f_cand_lo));
+                                    return cand_lo;
+                                }
+                                if (std::abs(tight.function_value) <= kAdaptiveResidualLimit) {
+                                    best_residual = std::min(best_residual, std::abs(tight.function_value));
+                                    return tight.root;
+                                }
+                            }
+                        }
+                    }
+                }
+                return root;
+            }
         }
         if (brent_tolerance <= tolerance_floor) break;
         const double next = std::max(tolerance_floor, 0.1 * brent_tolerance);

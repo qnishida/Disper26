@@ -324,6 +324,36 @@ void real_phase_value_equivalence() {
         require(std::isnan(cutoff_val) && std::isnan(cutoff_ref) && cutoff_cnt.nan_or_radiative,
                 "Love halfspace cutoff c = Vsh must return NaN and nan_or_radiative");
     }
+
+    // Steep evanescent fast-cap-over-LVZ Love roots where cosh(kappa * h) ~ 1e8
+    // amplifies 1-ULP layer-matrix rounding differences: real and complex Love
+    // propagators must agree within the 0.1 secular residual acceptance threshold.
+    const std::vector<Material> steep_layers{
+        createIsotropicParameters(5.0, 9.0, 3.5),
+        createIsotropicParameters(2.0, 3.8, 2.3),
+        createIsotropicParameters(3.5, 6.2, 2.7),
+    };
+    const auto steep_hs = createIsotropicParameters(4.5, 8.0, 3.3);
+    for (auto [cap_km, period, c_ref] :
+         std::vector<std::tuple<double, double, double>>{
+             {4.0, 0.45, 2.0226834964309375},
+             {4.0, 0.50, 2.004416424103033},
+             {4.5, 0.45, 2.095619039999313},
+             {5.5, 0.55, 2.0685203108210155},
+             {6.0, 0.50, 2.358655723617073},
+             {6.0, 0.55, 2.183150800905541},
+             {6.0, 0.60, 2.109519871397879}}) {
+        const std::vector<double> steep_thick{cap_km, 15.0, 20.0};
+        const double w = 2.0 * M_PI / period;
+        const double f_real = calculateDispersionPhaseValueDouble(
+            steep_layers, steep_thick, steep_hs, w, c_ref, WaveType::Love);
+        const double f_full = calculateLoveDispersion(
+            steep_layers, steep_thick, steep_hs, w, c_ref)(I24);
+        require(std::isfinite(f_real) && std::isfinite(f_full) &&
+                std::abs(f_real) < 0.1 && std::abs(f_full) < 0.1 &&
+                std::abs(f_real - f_full) < 5.0e-3,
+                "steep fast-cap real Love residual must match full propagator below 0.1");
+    }
 }
 }
 int main() {
