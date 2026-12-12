@@ -333,12 +333,33 @@ def test_fast_cap_love_steep_roots_tight_range_and_recount():
         (6.0, 0.55, 10, 2.183150800905541),
         (6.0, 0.60, 7, 2.109519871397879),
     )
-    for h_km, period, mode, c_ref in steep_cases:
+    # Fused and separate products fall on opposite sides of the residual
+    # limit for these roots. Use the full SH propagator from the same build.
+    rounding_cases = (
+        (6.0, 0.99, 11, 3.1613765007389887),
+        (6.1, 0.50, 11, 2.179943728068079),
+        (6.6, 0.65, 18, 3.3872405800645553),
+        (4.0, 0.34, 19, 2.241593441169247),
+    )
+    for case in steep_cases + rounding_cases:
+        h_km, period, mode, c_ref = case
         omega = 2.0 * math.pi / period
-        thick = [h_km, 15.0, 20.0]
-        f_val = dp.compute_dispersion_value(layers, thick, halfspace, omega, c_ref, "Love")
-        assert math.isfinite(f_val) and abs(f_val) < 0.1
-        sol = api.compute_dispersion(make_cap_model(h_km), period=period, wave="Love", mode=mode)
+        model = make_cap_model(h_km)
+        # Use the same depth differences as the solver, including their rounding.
+        thick = list(model.thicknesses)
+        args = (layers, thick, halfspace, omega, c_ref, "Love")
+        f_val = dp.compute_dispersion_value(*args)
+        assert math.isfinite(f_val)
+        if case in rounding_cases:
+            # For Love, component I24 of the full state holds -T_surface.
+            f_full = dp.get_rayleigh_minors(*args)[4]
+            assert math.isfinite(f_full)
+            assert (abs(f_val) <= 0.1) == (abs(f_full) <= 0.1)
+            if abs(f_full) > 0.1:
+                continue
+        else:
+            assert abs(f_val) < 0.1
+        sol = api.compute_dispersion(model, period=period, wave="Love", mode=mode)
         assert sol.diagnostics.mode_verified
         np.testing.assert_allclose(sol.phase_velocity, c_ref, rtol=1.0e-12, atol=0.0)
         assert dp.compute_mode_count(layers, thick, halfspace, omega, sol.phase_velocity - 1.0e-5, "Love") == mode

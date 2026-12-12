@@ -364,11 +364,13 @@ int main() {
         // Steep fast-cap-over-LVZ Love roots, tight root_tolerance=1e-14 Love
         // c_range polishing, and saved-root Love recounts with +/-1e-5 controls.
         auto make_fast_cap = [&](double cap_km) {
+            // Match the public depth input, including the rounding of the LVZ thickness.
+            const double lvz_bottom = cap_km + 15.0;
             return api::create_layer_cake_model(
                 {api::create_isotropic_parameters(5.0, 9.0, 3.5),
                  api::create_isotropic_parameters(2.0, 3.8, 2.3),
                  api::create_isotropic_parameters(3.5, 6.2, 2.7)},
-                {cap_km, 15.0, 20.0},
+                {cap_km, lvz_bottom - cap_km, (cap_km + 35.0) - lvz_bottom},
                 high);
         };
         for (auto [cap_km, period, target_mode, c_ref] :
@@ -379,7 +381,17 @@ int main() {
                  {5.5, 0.55, 6, 2.0685203108210155},
                  {6.0, 0.50, 15, 2.358655723617073},
                  {6.0, 0.55, 10, 2.183150800905541},
-                 {6.0, 0.60, 7, 2.109519871397879}}) {
+                 {6.0, 0.60, 7, 2.109519871397879},
+                 // Near the residual limit, keep the roots accepted by the
+                 // SH matrix-vector product for the current target.
+#ifdef FP_FAST_FMA
+                 {6.0, 0.99, 11, 3.1613765007389887},
+                 {6.1, 0.50, 11, 2.179943728068079},
+                 {6.6, 0.65, 18, 3.3872405800645553},
+#else
+                 {4.0, 0.34, 19, 2.241593441169247},
+#endif
+             }) {
             const auto m_cap = make_fast_cap(cap_km);
             const auto mesh_cap = api::detail::mesh(m_cap, 0);
             const double w_cap = 2.0 * M_PI / period;

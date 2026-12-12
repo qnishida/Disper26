@@ -1946,7 +1946,7 @@ Eigen::Matrix<T, 5, 1> calculateDispersionFunction(
 // Real-valued double Love phase residual evaluator (-T_surface).
 // Avoids std::complex<double> and polar complex square roots while preserving
 // the halfspace decay threshold, overflow rescaling guard, and eval counters.
-// Disable FMA contraction so (c66 * k) * k - (rho * omega) * omega matches the
+// Disable implicit contraction so (c66 * k) * k - (rho * omega) * omega matches the
 // non-contracted real-axis subtraction of computeLayerMatrixSH and make_sh_core
 // even when Python bindings are compiled with -march=native.
 #if defined(__GNUC__) && !defined(__clang__)
@@ -2004,8 +2004,16 @@ EIGEN_DONT_INLINE inline double calculateLovePhaseValueRealDouble(
         const double a01 = disper26_math::divide_real_like_complex(sinh_over_nu, p.c44);
         const double a10 = num * sinh_over_nu;
 
+        // Match the SH matrix-vector product on each target. The second
+        // product is fused on FMA builds and rounded separately otherwise.
+        // This distinction matters when the surface traction nearly cancels.
+#ifdef FP_FAST_FMA
+        const double next_y0 = std::fma(a01, y1, cs.c * y0);
+        const double next_y1 = std::fma(cs.c, y1, a10 * y0);
+#else
         const double next_y0 = cs.c * y0 + a01 * y1;
         const double next_y1 = a10 * y0 + cs.c * y1;
+#endif
 
         double max_val = 0.0;
         const double abs0 = std::abs(next_y0);
