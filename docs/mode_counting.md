@@ -225,16 +225,17 @@ For Rayleigh waves, the secular minor combines terms from two vertical
 propagation exponents, `nu1` and `nu3`. Its zeros generally have no closed
 form, so the Rayleigh counter keeps the substep mesh.
 
-*The Rayleigh generator is z-independent.*  `A` is read off once per layer as
-the z derivative of `B` at `z = 0`, which is the one place automatic
-differentiation is still used, and each substep endpoint then needs only the
-plain `double` propagator and the product `A B(z)`.  Taking `A` from the same
-`computeLayerMatrix` call keeps whichever propagator branch the layer selects
-self-consistent, including the small-`nu1` regular form.  The derivative matrix
-is formed before contracting with the state rather than applying `A` to the
-propagated vector, so the near-zero secular component stays a result of the
-final cancellation instead of an input the generator would amplify.  The fluid
-`[w, Tzz]` propagator is treated the same way.
+*The Rayleigh generator is z-independent and closed-form.*  `A` used to be read
+off once per layer as the z derivative of `B` at `z = 0` via automatic
+differentiation.  Both solid and fluid Rayleigh layers now assemble `A`
+analytically in closed form (`computeRayleighReducedGeneratorSolid` for the 5x5
+solid minor state and `computeRayleighLiquidGenerator` for the 2x2 fluid
+`[w, Tzz]` state), eliminating automatic differentiation from both the Rayleigh
+and Love mode counters.  Each substep endpoint then needs only the plain
+`double` propagator and the product `A B(z)`.  The derivative matrix is formed
+before contracting with the state rather than applying `A` to the propagated
+vector, so the near-zero secular component stays a result of the final
+cancellation instead of an input the generator would amplify.
 
 ### What this does and does not preserve
 
@@ -316,6 +317,47 @@ Any future rewrite that changes the accumulation must first decide what the
 counter should do when the secular value at the free surface is below its own
 noise floor; `value_eps` in `countBranHermiteCrossings` is an absolute `1e-14`
 and does not cover it.
+
+### Closed-form Rayleigh generators, dimensionless substeps, and mode-order handoff (2026-12-12)
+
+Subsequent phase-velocity optimizations built on the hoisted endpoint operators
+without changing the counting convention or public API:
+
+- **Closed-form Rayleigh generators and zero-allocation crossing checks**:
+  `computeRayleighReducedGeneratorSolid` (5x5 solid compound generator) and
+  `computeRayleighLiquidGenerator` (2x2 fluid generator) replace the last
+  remaining `AutoDiffScalar` derivative call in the Rayleigh counter.
+  `countBranHermiteCrossingsLazy` and `countBranHermiteCrossingsSlow` avoid
+  per-substep heap allocations, reject non-crossing substeps early using the
+  cubic Bezier convex hull of the secular polynomial, and evaluate the
+  conjugate minor only when a crossing is present.
+- **Dimensionless substep sizing**: `estimateRayleighBranSubsteps` and
+  `estimateLiquidBranSubsteps` size solid and fluid substeps from the layer's
+  dimensionless vertical phase and evanescent decay (`kappa * thickness`),
+  reducing redundant subdivision in thin Romberg refinement meshes while
+  preserving resolution in thick evanescent caps.
+- **Early Brent handoff in mode-order search**: once
+  `find_dispersion_root_by_mode_order` isolates a single jump `branch -> branch + 1`
+  on an interval wider than `4 * count_bracket_tolerance`, it attempts Brent
+  root finding directly and accepts the candidate only after confirming both a
+  secular sign change and the `branch -> branch + 1` count jump on a narrow
+  certificate interval `[lo_cert, hi_cert]`; otherwise it tightens `[lo, hi]`
+  from the obtained counts and continues bisection.
+- **Real Love residual, cutoff parity, and saved-root consistency**:
+  plain-`double` Love phase evaluations use `calculateLovePhaseValueRealDouble`
+  with degree-8 Estrin Taylor evaluation (`compute_entire_cs_real`) on
+  `|q| <= 0.25`.  Both `calculateLovePhaseValueRealDouble` and
+  `computeInitialVectorSH` use `loveHalfspaceNuSquared` as an exact
+  `c >= V_SH` cutoff guard so `c = V_SH` returns `NaN` and `nan_or_radiative`
+  consistently, while matching the real-axis complex-division rounding and
+  target-dependent FMA state-update rounding (`#ifdef FP_FAST_FMA`) of the full
+  SH propagator at trapped speeds `c < V_SH`.  In `polish_count_bracket_root`,
+  verified Rayleigh roots polish to `4 * eps`, while verified Love roots honor
+  the caller's requested first-call tolerance (including narrow `c_range`
+  brackets), decay retries to machine precision on steep evanescent caps, and
+  prefer the lower-velocity 1-ULP sign-change endpoint when it satisfies the
+  secular residual limit so independent `compute_mode_count(solution)` checks
+  remain consistent without altering the counter itself.
 
 ## Rayleigh Waves in Solid Layers
 
@@ -569,11 +611,19 @@ fluid-to-solid transitions as unsupported.
 
 ## Endpoint Calibration
 
-At a true root, the free-surface secular condition is zero.  If the crossing at
-the top boundary is counted naively, it introduces an off-by-one label.  The
-counter therefore applies a small endpoint calibration: when the final crossing
-lies at the top free-surface endpoint, that endpoint contribution is removed
-from the final label.
+At a true root, the free-surface secular condition is zero.  If an entering
+crossing at the top boundary is counted naively, it introduces an off-by-one
+label.  The counter therefore applies an endpoint calibration: when the final
+crossing lies within the free-surface depth tolerance (`1e-6` km) and is an
+entering crossing, that endpoint contribution is removed from the final label,
+whereas an exiting crossing in an evanescent cap above a low-velocity zone is
+retained.  For solid Rayleigh stacks, if substep roundoff or ULP root
+quantization nudges a free-surface exiting crossing slightly outside `z = 0`,
+it is retained within the `1e-8` km exterior window or -- within a
+split-invariant continuous evanescent-cap depth gate -- when an unsubdivided
+secular residual check places the zero within `16 * eps` below the evaluated
+velocity (with any dispersion evaluations recorded in the public evaluation
+counters).
 
 This calibration is used for solid Rayleigh, solid Love, and ocean Rayleigh
 models.  It is a counting convention, not a change to the dispersion equation.

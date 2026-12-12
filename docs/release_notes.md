@@ -1,3 +1,11 @@
+# Unreleased
+
+- Accelerated Rayleigh and Love phase-velocity dispersion solves and mode counting while preserving double-precision accuracy, API signatures, and Romberg convergence contracts:
+  - Replaced the remaining automatic-differentiation generator call in the Rayleigh mode counter with closed-form real 5x5 solid and 2x2 fluid generators, eliminated per-substep heap allocations, added cubic Bezier convex-hull early exit and lazy conjugate evaluation, and switched solid/fluid substep counts to dimensionless phase and decay scaling.
+  - Added an early Brent handoff with a narrow mode-count and sign-change certificate in `find_dispersion_root_by_mode_order`, roughly halving mode-count evaluations in checked dispersion curves.
+  - Added a real-valued `double` Love phase-residual evaluator with compile-time Taylor tables and degree-8 Estrin evaluation on small arguments, matching the full SH propagator's real-axis rounding, exact `c = V_SH` halfspace cutoff handling, and target-matched FMA state-update rounding.
+  - Improved saved-root recount consistency for verified Rayleigh and Love solutions under steep evanescent caps over low-velocity zones (preserving layer-splitting invariance, public dispersion evaluation counters, independent off-root counts, and tight Love `root_tolerance` / `c_range` refinement).
+
 # Disper26 0.1.106
 
 - Fixed the Rayleigh and Love mode counts when a crossing exits at the free surface above a low-velocity zone.
