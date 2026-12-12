@@ -213,7 +213,32 @@ def test_recount_saved_rayleigh_cap_over_lvz_solution():
         assert dp.compute_mode_count(layers, thicknesses5, halfspace, omega, c0 - 1.0e-5, "Rayleigh") == target_mode
         assert dp.compute_mode_count(layers, thicknesses5, halfspace, omega, c0 + 1.0e-5, "Rayleigh") == target_mode + 1
 
-    # Steep trapped Rayleigh mode 6 under a 3 km fast cap at T = 0.7 s.
+    # Subdividing the homogeneous 5 km cap into 0.0001 + 4.9999 km must preserve
+    # the saved mode-7 recount, and public evaluation counters must record any
+    # unsubdivided dispersion sweeps performed by the surface-endpoint check.
+    model5_split = api.create_model(
+        [0.0, 0.0001, 5.0, 20.0, 40.0],
+        kind="layer_cake",
+        vs=[5.0, 5.0, 2.0, 3.5, 4.5],
+        vp=[9.0, 9.0, 3.8, 6.2, 8.0],
+        rho=[3.5, 3.5, 2.3, 2.7, 3.3],
+    )
+    layers_split = [layers[0], layers[0], layers[1], layers[2]]
+    thick_split = [0.0001, 4.9999, 15.0, 20.0]
+    sol7_split = api.compute_dispersion(model5_split, period=1.0, wave="Rayleigh", mode=7)
+    assert sol7_split.diagnostics.mode_verified
+    assert api.compute_mode_count(sol7_split) == 7
+    assert dp.compute_mode_count(layers_split, thick_split, halfspace, 2.0 * math.pi / 1.0, sol7_split.phase_velocity - 1.0e-5, "Rayleigh") == 7
+    assert dp.compute_mode_count(layers_split, thick_split, halfspace, 2.0 * math.pi / 1.0, sol7_split.phase_velocity + 1.0e-5, "Rayleigh") == 8
+
+    dp.reset_dispersion_eval_counts()
+    assert dp.compute_mode_count(layers, thicknesses5, halfspace, 2.0 * math.pi / 1.0, 2.3884403887598555, "Rayleigh") == 7
+    eval_counts = dp.get_dispersion_eval_counts()
+    assert eval_counts["double"] == 2
+    assert eval_counts["total"] == 2
+
+    # Steep trapped Rayleigh mode 6 under a 3 km fast cap at T = 0.7 s, and
+    # mode 2 at T = 1.5 s counted at a resolved +1e-10 km/s off-root speed.
     model3 = api.create_model(
         [0.0, 3.0, 18.0, 38.0],
         kind="layer_cake",
@@ -229,6 +254,11 @@ def test_recount_saved_rayleigh_cap_over_lvz_solution():
     assert sol6.diagnostics.mode_verified
     np.testing.assert_allclose(sol6.phase_velocity, 2.12099756553777, rtol=1.0e-12, atol=0.0)
     assert api.compute_mode_count(sol6) == 6
+
+    sol2 = api.compute_dispersion(model3, period=1.5, wave="Rayleigh", mode=2)
+    assert sol2.diagnostics.mode_verified
+    assert api.compute_mode_count(sol2) == 2
+    assert dp.compute_mode_count(layers, [3.0, 15.0, 20.0], halfspace, 2.0 * math.pi / 1.5, 2.105550853677587, "Rayleigh") == 3
 
     # Thin 20 m / 60 m layer stack at T = 0.02 s: exterior zero ~4.4e-7 km past
     # the surface at c_root + 1e-5 must preserve off-root count 2 and solve mode 1.

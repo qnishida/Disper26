@@ -135,7 +135,8 @@ struct DispersionTracking {
                 if (count_lo == mode && count_hi == mode+1) {
                     double residual = std::numeric_limits<double>::infinity();
                     const auto direct = polish_count_bracket_root(secular,lo,hi,
-                        secular(lo),secular(hi),options.root_tolerance,residual);
+                        secular(lo),secular(hi),options.root_tolerance,residual,
+                        wave == WaveType::Rayleigh);
                     if (direct) result = *direct;
                     else {
                         result = mode_order();
@@ -215,7 +216,8 @@ struct DispersionTracking {
             double residual=missing_value;
             const auto candidate = verify
                 ? try_phase_velocity_root_bracket(secular,predicted,
-                    lower,upper,width/4,width,options.root_tolerance)
+                    lower,upper,width/4,width,
+                    4.0*std::numeric_limits<double>::epsilon()*std::max(1.0,upper))
                 : try_predicted_phase_velocity_root(secular,predicted,
                     history.previous_prediction_error,lower,upper,width,
                     options.root_tolerance,&residual);

@@ -3198,38 +3198,49 @@ BranModeCountResult calculateBranModeCountRayleighSolid(
                    surface_conjugate * surface_derivative < 0.0) {
             // An exiting crossing (conjugate * dy < 0 -> contribution +1)
             // sitting at z = 0 can be nudged past the free surface by substep
-            // roundoff or 1-ULP root quantization on a steep cap-over-LVZ root.
-            // Retain it within the 1e-8 km baseline window, or when the
-            // unsubdivided dispersion residual places the root within 1e-10
-            // relative below phaseVelocity (well below 1e-5 off-root probes).
+            // roundoff or 1-2 ULP root quantization on a steep cap-over-LVZ
+            // root.  Retain it within the 1e-8 km baseline window, or -- within a
+            // split-invariant cap depth gate -- when the unsubdivided dispersion
+            // residual places the zero within 16*eps (~3.55e-15 relative)
+            // below phaseVelocity, leaving resolved off-root probes untouched
+            // and accounting honestly for any secular evaluations performed.
             const double s_ext = -surface_secular / surface_derivative;
             if (s_ext > 0.0) {
                 bool retain_exiting = (s_ext < kExitingExteriorTolKm);
-                if (!retain_exiting && !layers.empty() &&
-                    s_ext < 0.05 * thicknesses[0]) {
-                    auto eval_secular_no_stats = [&](double c_eval) {
-                        const auto saved_tot = disper26_stats::dispersion_evals_total;
-                        const auto saved_dbl = disper26_stats::dispersion_evals_double;
-                        const double val = calculateDispersionPhaseValueDouble(
+                if (!retain_exiting && !layers.empty()) {
+                    double evanescent_cap_km = 0.0;
+                    for (size_t j = 0; j < layers.size(); ++j) {
+                        if (isLiquidLayer(layers[j])) break;
+                        const double rho_j = layers[j].rho;
+                        const double c44_j = layers[j].c44;
+                        if (!(rho_j > 0.0) || !(c44_j > 0.0)) break;
+                        if (!(phaseVelocity * phaseVelocity < c44_j / rho_j)) break;
+                        evanescent_cap_km += thicknesses[j];
+                    }
+                    if (s_ext < std::min(1.0e-2, 0.05 * evanescent_cap_km)) {
+                        const double f_c = calculateDispersionPhaseValueDouble(
                             layers, thicknesses, halfSpaceParams,
-                            omega, c_eval, WaveType::Rayleigh);
-                        disper26_stats::dispersion_evals_total = saved_tot;
-                        disper26_stats::dispersion_evals_double = saved_dbl;
-                        return val;
-                    };
-                    const double f_c = eval_secular_no_stats(phaseVelocity);
-                    if (std::isfinite(f_c) && std::abs(f_c) <= 0.1) {
-                        if (f_c == 0.0 ||
-                            std::signbit(f_c) != std::signbit(surface_secular)) {
-                            retain_exiting = true;
-                        } else {
-                            const double c_lo = phaseVelocity * (1.0 - 1.0e-10);
-                            if (c_lo > 0.0) {
-                                const double f_lo = eval_secular_no_stats(c_lo);
-                                retain_exiting =
-                                    std::isfinite(f_lo) &&
-                                    (f_lo == 0.0 ||
-                                     std::signbit(f_lo) != std::signbit(surface_secular));
+                            omega, phaseVelocity, WaveType::Rayleigh);
+                        if (std::isfinite(f_c) && std::abs(f_c) <= 0.1) {
+                            if (f_c == 0.0 ||
+                                std::signbit(f_c) != std::signbit(surface_secular)) {
+                                retain_exiting = true;
+                            } else {
+                                constexpr double kSavedRootRelWindow =
+                                    16.0 * std::numeric_limits<double>::epsilon();
+                                const double c_lo =
+                                    phaseVelocity * (1.0 - kSavedRootRelWindow);
+                                if (c_lo > 0.0) {
+                                    const double f_lo =
+                                        calculateDispersionPhaseValueDouble(
+                                            layers, thicknesses, halfSpaceParams,
+                                            omega, c_lo, WaveType::Rayleigh);
+                                    retain_exiting =
+                                        std::isfinite(f_lo) &&
+                                        (f_lo == 0.0 ||
+                                         std::signbit(f_lo) !=
+                                             std::signbit(surface_secular));
+                                }
                             }
                         }
                     }

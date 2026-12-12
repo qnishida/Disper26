@@ -42,14 +42,17 @@ struct ModeOrderRootNotFound : std::runtime_error {
 template<class Function>
 inline std::optional<double> polish_count_bracket_root(
     Function&& dispersion, double lo, double hi, double f_lo, double f_hi,
-    double tolerance, double& best_residual
+    double tolerance, double& best_residual, bool polish_to_ulp = false
 ) {
     if (!std::isfinite(f_lo) || !std::isfinite(f_hi) ||
         !(f_lo == 0.0 || f_hi == 0.0 || std::signbit(f_lo) != std::signbit(f_hi)))
         return std::nullopt;
-    double brent_tolerance = std::min(tolerance, 1.0e-8);
-    const double tolerance_floor = 64.0 * std::numeric_limits<double>::epsilon()
+    const double tolerance_floor = (polish_to_ulp ? 4.0 : 64.0)
+        * std::numeric_limits<double>::epsilon()
         * std::max({1.0, std::abs(lo), std::abs(hi)});
+    double brent_tolerance = polish_to_ulp
+        ? tolerance_floor
+        : std::max(tolerance_floor, std::min(tolerance, 1.0e-8));
     for (int attempt = 0; attempt < 8; ++attempt) {
         const auto refined = brents_method_with_values(
             dispersion, lo, hi, f_lo, f_hi, brent_tolerance, 100);
@@ -190,7 +193,8 @@ inline double find_dispersion_root_by_mode_order(
                  std::signbit(f_lo_early) != std::signbit(f_hi_early))) {
                 if (const auto cand = polish_count_bracket_root(
                         dispersion, lo, hi, f_lo_early, f_hi_early,
-                        early_polish_tolerance, early_residual)) {
+                        early_polish_tolerance, early_residual,
+                        type == WaveType::Rayleigh)) {
                     const double half_cert = 0.5 * count_bracket_tolerance;
                     const double lo_cert = std::max(lo, *cand - half_cert);
                     const double hi_cert = std::min(hi, *cand + half_cert);
@@ -273,7 +277,8 @@ inline double find_dispersion_root_by_mode_order(
         // contract; otherwise polish inside the same one-branch count bracket
         // by one decimal decade at a time.  Never move to another branch.
         if (const auto root = polish_count_bracket_root(dispersion,lo,hi,
-                f_lo,f_hi,tolerance,best_brent_residual)) return *root;
+                f_lo,f_hi,tolerance,best_brent_residual,
+                type == WaveType::Rayleigh)) return *root;
     }
     // Near a tangential Love root the secular function can touch zero without
     // changing sign.  The AD-z count still supplies the one-branch bracket;

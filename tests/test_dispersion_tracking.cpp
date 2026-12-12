@@ -271,8 +271,44 @@ int main() {
             }
         }
 
+        // Subdividing the homogeneous 5 km fast cap into 0.0001 + 4.9999 km
+        // must preserve saved-root recounting and surrounding +/-1e-5 counts,
+        // and any 1-step secular sweeps during exact-root recounting must be
+        // recorded in disper26_stats::dispersion_evals_*.
+        const auto cap_split = api::create_layer_cake_model(
+            {api::create_isotropic_parameters(5.0, 9.0, 3.5),
+             api::create_isotropic_parameters(5.0, 9.0, 3.5),
+             api::create_isotropic_parameters(2.0, 3.8, 2.3),
+             api::create_isotropic_parameters(3.5, 6.2, 2.7)},
+            {0.0001, 4.9999, 15.0, 20.0},
+            high);
+        const auto cap_split_mesh = api::detail::mesh(cap_split, 0);
+        const auto sol_split = api::compute_dispersion(cap_split, 1.0, "Rayleigh", 7);
+        if (!sol_split.diagnostics().mode_verified ||
+            api::compute_mode_count(sol_split) != 7 ||
+            calculateAdModeCount(cap_split_mesh.layers, cap_split_mesh.thicknesses,
+                cap_split_mesh.halfspace, 2.0 * M_PI / 1.0,
+                sol_split.phase_velocity() - 1.0e-5, WaveType::Rayleigh) != 7 ||
+            calculateAdModeCount(cap_split_mesh.layers, cap_split_mesh.thicknesses,
+                cap_split_mesh.halfspace, 2.0 * M_PI / 1.0,
+                sol_split.phase_velocity() + 1.0e-5, WaveType::Rayleigh) != 8) {
+            throw std::runtime_error(
+                "Split homogeneous 5 km fast-cap Rayleigh mode 7 failed saved-root recount");
+        }
+        disper26_stats::reset_dispersion_evals();
+        const int cnt_55 = calculateAdModeCount(
+            cap_mesh.layers, cap_mesh.thicknesses, cap_mesh.halfspace,
+            2.0 * M_PI / 1.0, 2.3884403887598555, WaveType::Rayleigh);
+        if (cnt_55 != 7 ||
+            disper26_stats::dispersion_evals_total != 2 ||
+            disper26_stats::dispersion_evals_double != 2) {
+            throw std::runtime_error(
+                "Cap-over-LVZ surface secular check failed or omitted evaluation counts");
+        }
+
         // Steep trapped mode 6 under a 3 km fast cap at T = 0.7 s must keep
-        // its fixed-velocity residual within the 0.1 acceptance threshold.
+        // its fixed-velocity residual within the 0.1 acceptance threshold, and
+        // mode 2 at T = 1.5 s must report count 3 at a resolved +1e-10 speed.
         const auto cap3_lvz = api::create_layer_cake_model(
             {api::create_isotropic_parameters(5.0, 9.0, 3.5),
              api::create_isotropic_parameters(2.0, 3.8, 2.3),
@@ -291,6 +327,15 @@ int main() {
             api::compute_mode_count(sol_cap3) != 6) {
             throw std::runtime_error(
                 "3 km fast-cap Rayleigh mode 6 lost residual acceptance or accuracy");
+        }
+        const auto sol_cap3_m2 = api::compute_dispersion(cap3_lvz, 1.5, "Rayleigh", 2);
+        if (!sol_cap3_m2.diagnostics().mode_verified ||
+            api::compute_mode_count(sol_cap3_m2) != 2 ||
+            calculateAdModeCount(cap3_mesh.layers, cap3_mesh.thicknesses,
+                cap3_mesh.halfspace, 2.0 * M_PI / 1.5,
+                2.105550853677587, WaveType::Rayleigh) != 3) {
+            throw std::runtime_error(
+                "3 km fast-cap Rayleigh mode 2 miscounted resolved +1e-10 off-root velocity");
         }
 
         // Thin 20 m / 60 m layer stack at T = 0.02 s: exterior zero 4.4e-7 km
