@@ -168,6 +168,19 @@ DispersionCurve compute_dispersion_curve(const Model& model,
 // This does not certify other levels/periods or mutate the solution diagnostics.
 int compute_mode_count(const ModeSolution& solution, int level = -1);
 
+// Exposure to exponential amplification in one-sided SH propagation.
+// Describes a saved mesh and the default analytical and variational paths.
+// The flags are conditioning indicators, not error bounds or mode checks.
+struct LoveNormalizationDiagnostics {
+    int level = 0;
+    double max_exponent = 0, max_phase_exponent = 0;
+    bool phase_risk = false, energy_risk = false, derivative_risk = false;
+    std::string phase_path = "upward", energy_path = "top_state",
+                derivative_path = "scaled_upward";
+};
+LoveNormalizationDiagnostics compute_love_normalization_diagnostics(
+    const ModeSolution& solution, int level = -1);
+
 struct Parameter {
     std::string name, entity, unit;
     int index = 0; // C++/C/Python: zero based; halfspace has entity="halfspace".

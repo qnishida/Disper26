@@ -44,6 +44,38 @@ With the Minors stored, we perform a **Downward Integration** of the four-compon
 >
 > Disper26 returns the same reduced amplitudes as `uz` ($y_1$) and `ur` ($y_3$). With $z$ positive upward and phase factor $e^{i(kx-\omega t)}$, the complex displacement amplitudes are $y_1$ vertically and $i y_3$ horizontally. For $k>0$, negative $y_3/y_1$ indicates retrograde motion and positive $y_3/y_1$ indicates prograde motion.
 
+## Love wave reconstruction
+
+For SH displacement $W$, use downward distance $x$ from the layer top.
+The public traction is $-L\,dW/dx$. In an evanescent layer of thickness $h$,
+$\nu^2=(Nk^2-\rho\omega^2)/L>0$. For $\nu h>1/2$, the analytical integrals
+use the physical endpoint displacements and two decaying solutions.
+
+$$
+r=e^{-\nu h},\qquad
+A=\frac{W(0)-rW(h)}{1-r^2},\quad
+B=\frac{W(h)-rW(0)}{1-r^2},\quad
+W(x)=Ae^{-\nu x}+Be^{-\nu(h-x)}.
+$$
+
+The integral of $W^2$ is $(A^2+B^2)(1-r^2)/(2\nu)+2hrAB$.
+The integral of $(dW/dx)^2$ has the opposite cross-term sign and an
+overall factor $\nu^2$. This avoids amplifying a small error in a growing
+component reconstructed at the top. Near the turning point the regular
+signed-argument series applies. The decaying half-space contribution
+is included separately.
+
+The public energy integrals retain unit surface displacement. For
+variational derivatives, the solver scales displacement and traction
+together by powers of two and restores their relative amplitudes across
+interfaces. If a fast surface interval precedes a propagating layer,
+the free-surface solution is propagated down to meet the upward solution
+at that layer. The displacement cannot have a node in this surface
+interval. Automatic differentiation includes the physical amplitude
+ratio at the join. The remaining common scale cancels in the quotient.
+Love interface gradients use the states at physical boundaries and the
+analytical $I_3$ in that same scale.
+
 ## Verification Results
 
 The public regression suite checks energy balance, group-velocity consistency,
@@ -79,6 +111,7 @@ The current regression suite includes:
 
 *   [Regular finite-layer integrals](../tests/python/test_regular_energy_integrals.py).
 *   [Love energy balance and group velocity](../tests/python/test_love_energy_integrals.py).
+*   [Love energy, derivatives and conditioning in evanescent layers](../tests/python/test_love_normalization.py).
 *   [Fluid Rayleigh eigenfunctions](../tests/python/test_fluid_rayleigh_eigenfunctions.py).
 
 See [energy-integral conventions](energy_integral.md) for signs and the

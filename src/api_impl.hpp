@@ -792,16 +792,60 @@ DispersionCurve compute_curve_in_context(const Model& model,
 }
 } // namespace detail
 
-int compute_mode_count(const ModeSolution& solution, int level) {
-    const auto& d=Access::solution(solution);
-    if(!std::isfinite(d.c)) throw Error("missing_solution","Cannot count a missing dispersion solution");
+namespace detail {
+inline int saved_level(const SolutionData& d, int level) {
     detail::require(level >= -1,"level must be -1 or a saved refinement level");
     if (level == -1) level=static_cast<int>(d.roots.size())-1;
     detail::require(level >= 0 && level < static_cast<int>(d.roots.size()),
                     "Requested level was not saved by the dispersion solve");
+    return level;
+}
+} // namespace detail
+
+int compute_mode_count(const ModeSolution& solution, int level) {
+    const auto& d=Access::solution(solution);
+    if(!std::isfinite(d.c)) throw Error("missing_solution","Cannot count a missing dispersion solution");
+    level=detail::saved_level(d,level);
     const auto stack=detail::mesh(d.model,level);
     return calculateAdModeCount(stack.layers,stack.thicknesses,stack.halfspace,
         2*M_PI/d.period,d.roots[level],parseWaveType(d.wave));
+}
+
+LoveNormalizationDiagnostics compute_love_normalization_diagnostics(
+    const ModeSolution& solution, int level) {
+    const auto& d = Access::solution(solution);
+    detail::require(d.wave == "Love", "Normalization diagnostics require a Love solution");
+    if (!std::isfinite(d.c))
+        throw Error("missing_solution", "Cannot inspect a missing dispersion solution");
+    LoveNormalizationDiagnostics out;
+    out.level = detail::saved_level(d, level);
+    const auto stack = detail::mesh(d.model, out.level);
+    const double omega = 2*M_PI/d.period, k = omega/d.roots[out.level];
+    double run = 0;
+    bool first_guide = true;
+    for (size_t i = 0; i < stack.layers.size(); ++i) {
+        const auto& p = stack.layers[i];
+        const double nu2 = (p.c66*k*k - p.rho*omega*omega)/p.c44;
+        if (nu2 < 0) {
+            // A terminal decaying interval does not amplify roundoff from
+            // an oscillatory solution below it during upward shooting.
+            out.max_phase_exponent = std::max(out.max_phase_exponent, run);
+            if (first_guide && i > 0) out.derivative_path = "matched_cap";
+            first_guide = false;
+            run = 0;
+        } else {
+            const double h = stack.thicknesses[i];
+            run += std::sqrt(nu2)*h;
+            out.max_exponent = std::max(out.max_exponent, run);
+            if (!loveSmallStep(nu2, h)) out.energy_path = "two_ended";
+        }
+    }
+    // A rounding perturbation amplified by exp(2*run) can consume half
+    // the significand when epsilon*exp(2*run) reaches sqrt(epsilon).
+    const double half_precision = -0.25*std::log(std::numeric_limits<double>::epsilon());
+    out.phase_risk = out.derivative_risk = out.max_phase_exponent >= half_precision;
+    out.energy_risk = out.max_exponent >= half_precision;
+    return out;
 }
 
 ModeSolution compute_dispersion(const Model& model,double period,const std::string& wave,int mode,const std::vector<std::string>& requested,const Options& o) {

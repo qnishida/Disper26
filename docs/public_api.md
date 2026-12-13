@@ -141,6 +141,31 @@ selects the reverse direction. In the example, `[-1]` selects the last
 *input* period. Both counters in this example return `0`. Derivative
 calculations check stored roots separately.
 
+For Love waves, Python and C++ also provide
+`compute_love_normalization_diagnostics(solution, level=-1)`. It inspects
+the same saved root and mesh as the counter. It performs no root search,
+residual evaluation or mode count. The solver does no extra scan unless
+you call this function.
+
+| Field | Meaning |
+| --- | --- |
+| `level` | Stored mesh inspected, before extrapolation |
+| `max_exponent` | Largest sum of $\nu h$ over a contiguous evanescent interval |
+| `max_phase_exponent` | Same maximum restricted to intervals with a propagating layer below |
+| `phase_risk`, `derivative_risk` | Possible loss of half the significand when shooting upward through an upper or internal evanescent interval |
+| `energy_risk` | Same exposure for one-sided energy reconstruction, including the bottom interval |
+| `phase_path` | `upward` |
+| `energy_path` | `two_ended` if any finite layer uses both endpoints for analytical moments, otherwise `top_state` |
+| `derivative_path` | `matched_cap` or `scaled_upward` for the analytical weak form |
+
+The flags estimate amplification before stabilization. For an exponent
+$x$, the threshold is $\epsilon\exp(2x)\geq\sqrt{\epsilon}$ with binary64
+machine epsilon. A deeply decaying tail can set `energy_risk` even when
+the [stabilized integrals](eigen_function.md#love-wave-reconstruction) are
+accurate. The flags neither measure the error nor verify the mode. The path
+fields describe the indicated methods on this mesh. They do not record
+separate calls with trapezoidal integration or direct propagation AD.
+
 With verification, auto uses the coarser root at the same period from
 level 1 onward. At level 0, auto can compute U on its first step even for
 phase-only output. It uses `dc/dω=(c/ω)(1-c/U)` for frequency changes up to

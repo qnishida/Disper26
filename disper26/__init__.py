@@ -23,6 +23,7 @@ DispersionCurve = _api.DispersionCurve
 Parameter = _api.Parameter
 DerivativeResult = _api.DerivativeResult
 Diagnostics = _api.Diagnostics
+LoveNormalizationDiagnostics = _api.LoveNormalizationDiagnostics
 Eigenfunctions = _api.Eigenfunctions
 EnergyIntegrals = _api.EnergyIntegrals
 FrequencyCurvature = _api.FrequencyCurvature
@@ -195,6 +196,18 @@ def compute_mode_count(solution: ModeSolution, *, level: int = -1) -> int:
     return _api.compute_mode_count(solution, level)
 
 
+def compute_love_normalization_diagnostics(
+    solution: ModeSolution, *, level: int = -1
+) -> LoveNormalizationDiagnostics:
+    """Inspect evanescent intervals at one saved Love root, without solving or counting.
+
+    The last stored mesh is used by default. Risk flags describe amplification
+    in one-sided propagation, not the error after stabilization. Paths refer to
+    the phase evaluator, analytical energy and variational derivatives.
+    """
+    return _api.compute_love_normalization_diagnostics(solution, level)
+
+
 def compute_kernels(solution: ModeSolution, *, basis: str,
                     outputs: Sequence[str] = ("phase_velocity",),
                     options: Optional[Options] = None) -> DerivativeResult:
@@ -302,6 +315,7 @@ from ._prem import load_prem_flat, load_prem_spherical
 __all__ = [
     "Material", "Geometry", "Options", "Model", "ModeSolution", "DispersionCurve",
     "Parameter", "DerivativeResult", "Diagnostics", "Eigenfunctions", "EnergyIntegrals",
+    "LoveNormalizationDiagnostics", "compute_love_normalization_diagnostics",
     "FrequencyCurvature", "GravityCorrection", "Capability", "Error", "ConvergenceWarning",
     "create_isotropic_parameters", "create_fluid_parameters", "create_velocity_vti_parameters",
     "DispersionContext", "create_dispersion_context",

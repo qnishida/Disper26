@@ -1,5 +1,6 @@
 # Unreleased
 
+- Stabilized analytical Love-wave energies and variational derivatives in thick evanescent layers. Love interface gradients now use physical boundary states and analytical normalization. Python and C++ users can inspect a saved mesh with `compute_love_normalization_diagnostics`. The phase search and mode counter are unchanged.
 - Accelerated Rayleigh and Love phase-velocity dispersion solves and mode counting while preserving double-precision accuracy, API signatures, and Romberg convergence contracts:
   - Replaced the remaining automatic-differentiation generator call in the Rayleigh mode counter with closed-form real 5x5 solid and 2x2 fluid generators, eliminated per-substep heap allocations, added cubic Bezier convex-hull early exit and lazy conjugate evaluation, and switched solid/fluid substep counts to dimensionless phase and decay scaling.
   - Added an early Brent handoff with a narrow mode-count and sign-change certificate in `find_dispersion_root_by_mode_order`, roughly halving mode-count evaluations in checked dispersion curves.

@@ -187,6 +187,16 @@ requested quantity needs verified accuracy. The default is strict=False.
         .def_property_readonly("options", &ModeSolution::options, py::return_value_policy::copy)
         .def_property_readonly("diagnostics", &ModeSolution::diagnostics, py::return_value_policy::copy);
     m.def("compute_mode_count", &compute_mode_count, py::arg("solution"), py::arg("level") = -1);
+    py::class_<LoveNormalizationDiagnostics>(m, "LoveNormalizationDiagnostics",
+            "Conditioning of a saved Love mesh and default propagation paths.")
+#define DISPER26_FIELD(field) .def_readonly(#field, &LoveNormalizationDiagnostics::field)
+        DISPER26_FIELD(level) DISPER26_FIELD(max_exponent) DISPER26_FIELD(max_phase_exponent)
+        DISPER26_FIELD(phase_risk) DISPER26_FIELD(energy_risk) DISPER26_FIELD(derivative_risk)
+        DISPER26_FIELD(phase_path) DISPER26_FIELD(energy_path) DISPER26_FIELD(derivative_path)
+#undef DISPER26_FIELD
+        ;
+    m.def("compute_love_normalization_diagnostics", &compute_love_normalization_diagnostics,
+          py::arg("solution"), py::arg("level") = -1);
     py::class_<DispersionCurve>(m, "DispersionCurve", "Mode solutions in requested period order.")
         .def("__repr__", [](const DispersionCurve& x) {
             return py::str("DispersionCurve(periods={})").format(
