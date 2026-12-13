@@ -2130,6 +2130,107 @@ LayerIntegralResult<T> loveHalfspaceMoments(const T& nu_sq, const T& u, LoveBran
     return {u2 / (2.0 * nu), 0.5 * signed_nu * u2};
 }
 
+// Recover one real state per physical interface, including the surface and
+// the halfspace. Scale *both* components by powers of two chosen from the
+// primal only. Restoring the relative exponents before integrating leaves
+// just one common factor, which cancels from the variational quotient.
+template <typename T>
+std::vector<LoveLayerState<T>> matchedLoveStates(
+    const std::vector<PhysicalParameters<T>>& layers,
+    const std::vector<T>& thicknesses,
+    const PhysicalParameters<T>& halfSpace, const T& omega, const T& cp
+) {
+    using std::exp;
+    using std::sqrt;
+    const size_t n = layers.size();
+    if (n != thicknesses.size())
+        throw std::invalid_argument("Expected one thickness per Love layer");
+    const T k = omega / cp;
+    const T zero = make_zero_like(omega);
+    const T one = zero + 1.0;
+    const T decay = loveHalfspaceDecay(loveHalfspaceNuSquared(halfSpace, omega, cp));
+    std::vector<LoveLayerState<T>> states(n + 1);
+    std::vector<long long> powers(n + 1, 0);
+    states[n] = {one, halfSpace.c44 * decay};
+
+    // Shooting up through a fast cap amplifies even a one-ULP perturbation
+    // of the speed. Shoot down through the entire cap instead, including
+    // any artificial splits. There is no displacement node in this interval:
+    // the free-surface state starts at (1,0) and grows monotonically in depth.
+    const double kv = get_val(k), wv = get_val(omega);
+    size_t match = 0;
+    while (match < n && get_val(layers[match].c66)*kv*kv >=
+                        get_val(layers[match].rho)*wv*wv)
+        ++match;
+    if (match == n) match = 0; // No oscillatory layer: retain the upward solution.
+
+    auto advance = [&](size_t j, bool down, const LoveLayerState<T>& y,
+                       long long& power) -> LoveLayerState<T> {
+        const auto& p = layers[j];
+        const T h = thicknesses[j];
+        const T nu2 = (p.c66 * k * k - p.rho * omega * omega) / p.c44;
+        LoveLayerState<T> out;
+        const double q = get_val(nu2) * get_val(h) * get_val(h);
+        if (q > 40.0 * 40.0) {
+            // Extract 2^shift before cosh/sinh can overflow. Subtracting a
+            // constant from x retains its full material and thickness AD.
+            const T nu = sqrt(nu2), x = nu * h, eta = p.c44 * nu;
+            constexpr double ln2 = 0.69314718055994530942;
+            if (!(get_val(x) <= std::numeric_limits<int>::max() * ln2))
+                throw std::runtime_error("Love layer scaling exponent is out of range");
+            const int shift = static_cast<int>(get_val(x) / ln2);
+            power += shift;
+            const T lead = 0.5 * exp(x - shift * ln2);
+            const T tail = exp(-2.0 * x);
+            const T ch = lead * (1.0 + tail);
+            const T sh = (down ? -1.0 : 1.0) * lead * (1.0 - tail);
+            out = {ch * y.u + sh / eta * y.tau, eta * sh * y.u + ch * y.tau};
+        } else {
+            const T dz = down ? T(-h) : h;
+            out = transferLoveState(p, omega, k, dz, nu2, y, LoveBranchPolicy::Auto);
+        }
+        const double m = std::max(std::abs(get_val(out.u)), std::abs(get_val(out.tau)));
+        if (!(m > 0.0) || !std::isfinite(m))
+            throw std::runtime_error("Invalid Love boundary amplitude");
+        int exponent;
+        std::frexp(m, &exponent);
+        const double factor = std::ldexp(1.0, -exponent);
+        power += exponent;
+        return {out.u * factor, out.tau * factor};
+    };
+
+    for (size_t j = n; j > match; --j) {
+        powers[j-1] = powers[j];
+        states[j-1] = advance(j-1, false, states[j], powers[j-1]);
+    }
+    if (match) {
+        LoveLayerState<T> cap{one, zero};
+        long long power = 0;
+        for (size_t j = 0; j < match; ++j) {
+            states[j] = cap;
+            powers[j] = power;
+            cap = advance(j, true, cap, power);
+        }
+        // This ratio is physical and must be differentiated, in contrast
+        // to the power-of-two scale used for each propagation step.
+        const T ratio = states[match].u / cap.u;
+        for (size_t j = 0; j < match; ++j) {
+            states[j].u = states[j].u * ratio;
+            states[j].tau = states[j].tau * ratio;
+            powers[j] += powers[match] - power;
+        }
+    }
+    const long long peak = *std::max_element(powers.begin(), powers.end());
+    for (size_t j = 0; j <= n; ++j) {
+        const long long delta = powers[j] - peak;
+        const double factor = std::ldexp(1.0, static_cast<int>(
+            std::max<long long>(delta, std::numeric_limits<int>::min())));
+        states[j].u = states[j].u * factor;
+        states[j].tau = states[j].tau * factor;
+    }
+    return states;
+}
+
 // Energy integrals I₁, I₂, I₃ computed analytically (all-real, AD-compatible).
 template <typename T>
 struct LoveEnergyTerms {
@@ -2155,9 +2256,21 @@ LoveEnergyTerms<T> computeLoveAnalyticalIntegrals(
     result.I3 = T(0.0);
 
     // Per-layer integrals
+    result.layer_integrals.reserve(layers.size());
     for (size_t j = 0; j < layers.size(); ++j) {
-        auto li = computeLoveLayerIntegrals<T>(
-            states[j].u, states[j].tau, layers[j], thicknesses[j], omega, k, branch_policy);
+        const auto& p = layers[j];
+        const T nu2 = (p.c66 * k * k - p.rho * omega * omega) / p.c44;
+        LayerIntegralResult<T> li;
+        if (branch_policy == LoveBranchPolicy::Auto && get_val(nu2) > 0.0 &&
+            !loveSmallStep(nu2, thicknesses[j])) {
+            using std::sqrt;
+            const T nu = sqrt(nu2);
+            disper26_energy::love_endpoint_moments(nu, thicknesses[j], states[j].u,
+                states[j+1].u, li.int_u2, li.int_dudz2);
+        } else {
+            li = computeLoveLayerIntegrals<T>(
+                states[j].u, states[j].tau, p, thicknesses[j], omega, k, branch_policy);
+        }
         result.layer_integrals.push_back(li);
 
         result.I1 = result.I1 + layers[j].rho * li.int_u2;
@@ -2757,6 +2870,10 @@ LoveEnergyTerms<T> computeLoveAnalyticalIntegralsUpward(
     LoveBranchPolicy branch_policy = LoveBranchPolicy::Auto,
     const std::vector<double>* provided_scale_factors = nullptr
 ) {
+    if (branch_policy == LoveBranchPolicy::Auto && !provided_scale_factors) {
+        const auto states = matchedLoveStates(layers, thicknesses, halfSpace, omega, cp);
+        return computeLoveAnalyticalIntegrals(states, layers, thicknesses, halfSpace, omega, cp);
+    }
     auto scaled = buildLoveScaledBoundaryDataUpward<T>(
         layers, thicknesses, halfSpace, omega, cp, branch_policy, provided_scale_factors);
 
@@ -4580,13 +4697,9 @@ Eigen::Matrix<T, Eigen::Dynamic, 1> computeBoundaryKernelsRayleigh_T(
 // near-total cancellation which suppressed the kernel by ~50x -- see
 // docs/depth_sensitivity_kernels.tex. Love eigenstates are real, so no complex
 // reduction is needed here.
-// The eigenfunctions and the energy integrals MUST come from the same
-// propagation. computeLoveEigenfunctions integrates upward from the halfspace;
-// propagateLoveEigenstates integrates downward from a unit surface
-// displacement, and the analytical Love integrals use yet another gauge. K_d is
-// quadratic in the eigenfunction while the prefactor carries 1/I3, so a
-// consistent gauge cancels exactly and an inconsistent one leaves a constant
-// factor -- measured as 1.7533 when these were first mixed.
+// Use the same physical boundary states for both the jump and analytical I3.
+// Sampled eigenfunctions may contain extra interior points in a thick layer,
+// so a sample index need not be a boundary index.
 template <typename T>
 Eigen::Matrix<T, Eigen::Dynamic, 1> computeBoundaryKernelsLove_T(
     const std::vector<PhysicalParameters<T>>& layers,
@@ -4595,31 +4708,24 @@ Eigen::Matrix<T, Eigen::Dynamic, 1> computeBoundaryKernelsLove_T(
     T omega, T cp
 ) {
     const int N = (int)layers.size();
-    auto ef = computeLoveEigenfunctions<T>(layers, thicknesses, halfSpace,
-                                           omega, cp, 1);
-    auto ei = computeLoveEnergyIntegrals<T>(ef, omega, cp, layers, thicknesses,
-                                            halfSpace);
+    const auto states = matchedLoveStates(layers, thicknesses, halfSpace, omega, cp);
+    const auto ei = computeLoveAnalyticalIntegrals(states, layers, thicknesses, halfSpace, omega, cp);
     const T lambda = cp * cp * cp / (T(2.0) * omega * omega * ei.I3);
 
     const T k = omega / cp;
-    // Same expression-template caution as the Rayleigh version above.
     auto Hz = [&](const PhysicalParameters<T>& p,
-                  const std::complex<T>& y1, const std::complex<T>& y2) -> T {
+                  const LoveLayerState<T>& y) -> T {
         const T c_rho = p.rho * omega * omega;
-        const T L = p.c44;
         const T c_N = k * k * p.c66;
-        std::complex<T> acc = toComplex(c_rho) * (y1 * y1)
-                            + (y2 * y2) / toComplex(L)
-                            - toComplex(c_N) * (y1 * y1);
-        return acc.real();
+        const T u2 = y.u * y.u;
+        return c_rho * u2 + (y.tau * y.tau) / p.c44 - c_N * u2;
     };
 
     Eigen::Matrix<T, Eigen::Dynamic, 1> out(N);
     for (int b = 1; b <= N; ++b) {
-        const auto& P = ef[std::min((size_t)b, ef.size() - 1)];
         const auto& above = layers[b - 1];
         const auto& below = (b < N) ? layers[b] : halfSpace;
-        out(b - 1) = -lambda * (Hz(above, P.uy, P.tyz) - Hz(below, P.uy, P.tyz));
+        out(b - 1) = -lambda * (Hz(above, states[b]) - Hz(below, states[b]));
     }
     return out;
 }
@@ -5263,10 +5369,8 @@ inline std::vector<SensitivityKernel> computeSensitivityKernelsWeakFormLove(
             adual d_cp = make_dual(c_root, dc_dp(j));
             adual d_U;
             try {
-                auto states = propagateLoveEigenstates<adual>(
-                    d_layers, d_thick, adual(omega), d_cp);
-                auto energy = computeLoveAnalyticalIntegrals<adual>(
-                    states, d_layers, d_thick, d_hs, adual(omega), d_cp);
+                auto energy = computeLoveAnalyticalIntegralsUpward<adual>(
+                    d_layers, d_thick, d_hs, adual(omega), d_cp);
                 d_U = energy.I3 / (d_cp * energy.I1);
             } catch (const std::exception&) {
                 auto energy = computeLoveGroupEnergyDisper80<adual>(

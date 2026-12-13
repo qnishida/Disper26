@@ -179,6 +179,15 @@ void critical_derivatives() {
                 close(get_val(pair.first),get_val(pair.second),"critical SH value",1e-12);
                 close(get_val(pair.first.grad),get_val(pair.second.grad),"critical SH derivative",1e-12);
             }
+            if (get_val(n) > 0.25) {
+                const T nu = sqrt(n);
+                T uu, dd;
+                disper26_energy::love_endpoint_moments(nu,h,top.u,bottom.u,uu,dd);
+                for (const auto& pair : {std::pair<T,T>{uu,u2}, {dd,du2}}) {
+                    close(get_val(pair.first),get_val(pair.second),"SH endpoint moment",1e-12);
+                    close(get_val(pair.first.grad),get_val(pair.second.grad),"SH endpoint derivative",1e-12);
+                }
+            }
         }
     }
 }
@@ -215,6 +224,23 @@ void strongly_decaying_field() {
     const double nu=std::sqrt(k*k - omega*omega/20.25);
     // Choose a guiding-layer thickness for which c is an exact mode.
     const double h=std::atan(fast.c44*nu/(slow.c44*r))/r;
+    const auto ref=computeLoveAnalyticalIntegralsUpward<double>({slow},{h},fast,omega,c);
+    // Inserting a finite piece of the same halfspace leaves the integrals
+    // unchanged. The longest piece would overflow a direct cosh(nu*h).
+    for (double exponent : {0.5, 0.500000000001, 40., 85., 800.}) {
+        const std::vector<Material> media{slow,fast};
+        const std::vector<double> dz{h,exponent/nu};
+        const auto terms=computeLoveAnalyticalIntegralsUpward(media,dz,fast,omega,c);
+        close(terms.I2/terms.I1,ref.I2/ref.I1,"scaled Love strain energy",1e-12);
+        close(terms.I3/terms.I1,ref.I3/ref.I1,"scaled Love group energy",1e-12);
+        const auto ef=computeLoveEigenfunctions(media,dz,fast,omega,c,1);
+        const auto ei=Analytical::computeLoveEnergyIntegrals_Analytical(ef,media,dz,fast,omega,c);
+        const double u2=h/2+std::sin(2*r*h)/(4*r);
+        const double tail=std::pow(std::cos(r*h),2)/(2*nu);
+        close(ei.I1,slow.rho*u2+fast.rho*tail,"physical Love kinetic energy",1e-12);
+        close(ei.I2,omega*omega*ei.I1,"physical Love energy balance",1e-12);
+        close(ei.I3,slow.c66*u2+fast.c66*tail,"physical Love group energy",1e-12);
+    }
     for (int count : {1,20}) {
         std::vector<Material> layers(count,fast);
         layers.insert(layers.begin(),slow);
