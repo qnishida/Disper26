@@ -12,33 +12,79 @@
 // VTI → Isotropic conversion helpers
 // ---------------------------------------------------------------------------
 
-// Build block-diagonal Jacobian J of shape (M*6) × (M*3).
-// Column order for isotropic: [vs, vp, rho] per node.
-// Row order for VTI:          [rho, c11(A), c33(C), c13(F), c44(L), c66(N)] per node.
+// Eight nodes give multiples of eight rows in either material basis.
+// Contiguous panels retain Eigen's vectorized products, including their
+// rounding, without multiplying by distant zero blocks of the Jacobian.
+class GridMaterialJacobian {
+    static constexpr int panel_nodes = 8;
+    int nodes_, q_;
+    std::vector<Eigen::MatrixXd> panels_;
+public:
+    template<class Block>
+    GridMaterialJacobian(int nodes, int q, Block block) : nodes_(nodes), q_(q) {
+        for (int i = 0; i < nodes; i += panel_nodes) {
+            const int n = std::min(panel_nodes, nodes - i);
+            Eigen::MatrixXd panel = Eigen::MatrixXd::Zero(6 * n, q * n);
+            for (int j = 0; j < n; ++j)
+                panel.block(6 * j, q * j, 6, q) = block(i + j);
+            panels_.push_back(std::move(panel));
+        }
+    }
+
+    // Keep the original parenthesization for each caller.
+    Eigen::MatrixXd left(const Eigen::Ref<const Eigen::MatrixXd>& x) const {
+        Eigen::MatrixXd out(nodes_ * q_, x.cols());
+        int i = 0;
+        for (const auto& panel : panels_) {
+            out.middleRows(i * q_, panel.cols()).noalias() =
+                panel.transpose() * x.middleRows(i * 6, panel.rows());
+            i += panel_nodes;
+        }
+        return out;
+    }
+
+    Eigen::MatrixXd right(const Eigen::Ref<const Eigen::MatrixXd>& x) const {
+        Eigen::MatrixXd out(x.rows(), nodes_ * q_);
+        int i = 0;
+        for (const auto& panel : panels_) {
+            out.middleCols(i * q_, panel.cols()).noalias() =
+                x.middleCols(i * 6, panel.rows()) * panel;
+            i += panel_nodes;
+        }
+        return out;
+    }
+};
+
+// Rows [rho,A,C,F,L,N], columns [vs,vp,rho].
+inline Eigen::Matrix<double, 6, 3> iso_to_vti_block(const PhysicalParameters<double>& node) {
+    Eigen::Matrix<double, 6, 3> J = Eigen::Matrix<double, 6, 3>::Zero();
+    if (isLiquidLayer(node)) return J;
+    double vs  = node.vs(), vp = node.vp(), rho = node.rho;
+    J(0, 2) = 1.0;
+    J(1, 1) = 2*rho*vp;  J(1, 2) = vp*vp;
+    J(2, 1) = 2*rho*vp;  J(2, 2) = vp*vp;
+    J(3, 0) = -4*rho*vs; J(3, 1) = 2*rho*vp;
+    J(3, 2) = vp*vp - 2*vs*vs;
+    J(4, 0) = 2*rho*vs;  J(4, 2) = vs*vs;
+    J(5, 0) = 2*rho*vs;  J(5, 2) = vs*vs;
+    return J;
+}
+
+inline GridMaterialJacobian grid_iso_jacobian(
+    const std::vector<PhysicalParameters<double>>& nodes)
+{
+    return GridMaterialJacobian(static_cast<int>(nodes.size()), 3,
+        [&](int i) { return iso_to_vti_block(nodes[i]); });
+}
+
+// Retain the dense helper for callers requiring an explicit Jacobian.
 inline Eigen::MatrixXd build_iso_to_vti_jacobian(
     const std::vector<PhysicalParameters<double>>& nodes)
 {
-    int M = (int)nodes.size();
-    Eigen::MatrixXd J = Eigen::MatrixXd::Zero(M * 6, M * 3);
-    for (int i = 0; i < M; ++i) {
-        if (isLiquidLayer(nodes[i])) {
-            continue;
-        }
-        double vs  = nodes[i].vs(), vp = nodes[i].vp(), rho = nodes[i].rho;
-        // Rho = rho
-        J(i*6+0, i*3+2) = 1.0;
-        // A = c11 = rho*vp²
-        J(i*6+1, i*3+1) = 2*rho*vp;  J(i*6+1, i*3+2) = vp*vp;
-        // C = c33 = rho*vp²
-        J(i*6+2, i*3+1) = 2*rho*vp;  J(i*6+2, i*3+2) = vp*vp;
-        // F = c13 = rho*(vp²-2vs²)
-        J(i*6+3, i*3+0) = -4*rho*vs; J(i*6+3, i*3+1) = 2*rho*vp;
-        J(i*6+3, i*3+2) = vp*vp - 2*vs*vs;
-        // L = c44 = rho*vs²
-        J(i*6+4, i*3+0) = 2*rho*vs;  J(i*6+4, i*3+2) = vs*vs;
-        // N = c66 = rho*vs²
-        J(i*6+5, i*3+0) = 2*rho*vs;  J(i*6+5, i*3+2) = vs*vs;
-    }
+    const int n = static_cast<int>(nodes.size());
+    Eigen::MatrixXd J = Eigen::MatrixXd::Zero(6 * n, 3 * n);
+    for (int i = 0; i < n; ++i)
+        J.block<6, 3>(6 * i, 3 * i) = iso_to_vti_block(nodes[i]);
     return J;
 }
 
@@ -51,11 +97,10 @@ inline void convert_vti_to_iso(
     Eigen::VectorXd& g_iso,
     Eigen::MatrixXd& H_iso)
 {
-    Eigen::MatrixXd J = build_iso_to_vti_jacobian(nodes);
-    Eigen::VectorXd tmp_g = J.transpose() * g_vti;
-    Eigen::MatrixXd tmp_H = J.transpose() * H_vti * J;
-    g_iso = tmp_g;
-    H_iso = tmp_H;
+    const auto J = grid_iso_jacobian(nodes);
+    Eigen::VectorXd tmp_g = J.left(g_vti);
+    H_iso = J.right(J.left(H_vti));
+    g_iso = std::move(tmp_g);
 
     int M = (int)nodes.size();
     for (int i = 0; i < M; ++i) {
@@ -161,9 +206,8 @@ inline HessianResult build_grid_hessian_result_from_vti(
     int M = static_cast<int>(model.params.size());
 
     if (mode == SensitivityMode::Isotropic) {
-        Eigen::MatrixXd J = build_iso_to_vti_jacobian(model.params);
-        Eigen::MatrixXd H_vti_J = H_vti_final * J;
-        Eigen::MatrixXd H_iso = J.transpose() * H_vti_J;
+        const auto J = grid_iso_jacobian(model.params);
+        Eigen::MatrixXd H_iso = J.left(J.right(H_vti_final));
 
         for (int i = 0; i < M; ++i) {
             if (isLiquidLayer(model.params[i])) {
@@ -503,20 +547,8 @@ inline HessianResult computePhaseVelocityHessianWeakFormRayleigh_Grid(
     }
 
     // Neville extrapolation element-wise (VTI space)
-    Eigen::MatrixXd H_vti_final = Eigen::MatrixXd::Zero(num_params_int, num_params_int);
-    for (int i = 0; i < num_params_int; ++i)
-        for (int j = 0; j < num_params_int; ++j) {
-            std::vector<double> col;
-            for (auto& Hk : H_table) col.push_back(Hk(i,j));
-            H_vti_final(i,j) = neville_extrapolation(col).first;
-        }
-
-    Eigen::VectorXd g_vti_final(num_params_int);
-    for (int i = 0; i < num_params_int; ++i) {
-        std::vector<double> col;
-        for (auto& g : g_table) col.push_back(g(i));
-        g_vti_final(i) = neville_extrapolation(col).first;
-    }
+    auto H_vti_final = grid_extrapolation::symmetric(H_table, num_params_int);
+    auto g_vti_final = grid_extrapolation::gradient(g_table, num_params_int);
 
     zero_fixed_fluid_vti_blocks(model.params, g_vti_final, H_vti_final);
     return build_grid_hessian_result_from_vti(model, g_vti_final, H_vti_final, mode);
@@ -636,13 +668,7 @@ inline GridVariationalGradientResult computeKernelsVariationalGrid(
         throw std::runtime_error("GRID variational gradient accepted no levels");
     }
     GridVariationalGradientResult result;
-    result.gradient_node = Eigen::VectorXd::Zero(num_params);
-    for (int i = 0; i < num_params; ++i) {
-        std::vector<double> column;
-        column.reserve(gradient_table.size());
-        for (const auto& gradient : gradient_table) column.push_back(gradient(i));
-        result.gradient_node(i) = neville_extrapolation(column).first;
-    }
+    result.gradient_node = grid_extrapolation::gradient(gradient_table, num_params);
     result.phase_velocity_roots_used = std::move(roots_used);
     result.accepted_level = static_cast<int>(gradient_table.size()) - 1;
     result.relative_step = accepted_error;
@@ -813,20 +839,8 @@ inline GridHessianReducedResult computePhaseVelocityHessianWeakFormRayleigh_Grid
     }
 
     GridHessianReducedResult result;
-    result.hessian_reduced = Eigen::MatrixXd::Zero(P, P);
-    for (int i = 0; i < P; ++i)
-        for (int j = 0; j < P; ++j) {
-            std::vector<double> col;
-            for (auto& Hk : H_table) col.push_back(Hk(i, j));
-            result.hessian_reduced(i, j) = neville_extrapolation(col).first;
-        }
-
-    result.gradient_node = Eigen::VectorXd::Zero(num_params_int);
-    for (int i = 0; i < num_params_int; ++i) {
-        std::vector<double> col;
-        for (auto& g : g_table) col.push_back(g(i));
-        result.gradient_node(i) = neville_extrapolation(col).first;
-    }
+    result.hessian_reduced = grid_extrapolation::symmetric(H_table, P);
+    result.gradient_node = grid_extrapolation::gradient(g_table, num_params_int);
     return result;
 }
 
@@ -834,37 +848,7 @@ inline GridHessianReducedResult computePhaseVelocityHessianWeakFormRayleigh_Grid
 // Grid Mode WF Hessian — Love Wave
 // ---------------------------------------------------------------------------
 
-inline GridHessianDebugResult computePhaseVelocityHessianWeakFormLove_Grid_Debug(
-    const GridModel& model,
-    double freq,
-    double c_initial_guess,
-    SensitivityMode mode = SensitivityMode::Isotropic,
-    int max_levels = 5,
-    double tolerance = 1e-6,
-    bool use_analytical = true,
-    int num_sub_layers = 1,
-    double initial_root_window_frac = 0.0,
-    WFHessianBackend backend = WFHessianBackend::Dual,
-    const std::vector<double>* phase_velocity_roots = nullptr
-);
-
-inline HessianResult computePhaseVelocityHessianWeakFormLove_Grid(
-    const GridModel& model,
-    double freq,
-    double c_initial_guess,
-    SensitivityMode mode = SensitivityMode::Isotropic,
-    int max_levels = 5,
-    double tolerance = 1e-6,
-    double initial_root_window_frac = 0.0,
-    WFHessianBackend backend = WFHessianBackend::Dual,
-    const std::vector<double>* phase_velocity_roots = nullptr
-) {
-    return computePhaseVelocityHessianWeakFormLove_Grid_Debug(
-        model, freq, c_initial_guess, mode, max_levels, tolerance, true, 1,
-        initial_root_window_frac, backend, phase_velocity_roots).final_result;
-}
-
-inline GridHessianDebugResult computePhaseVelocityHessianWeakFormLove_Grid_Debug(
+inline HessianResult computePhaseVelocityHessianWeakFormLove_Grid_Impl(
     const GridModel& model,
     double freq,
     double c_initial_guess,
@@ -875,7 +859,8 @@ inline GridHessianDebugResult computePhaseVelocityHessianWeakFormLove_Grid_Debug
     int num_sub_layers,
     double initial_root_window_frac,
     WFHessianBackend backend,
-    const std::vector<double>* phase_velocity_roots
+    const std::vector<double>* phase_velocity_roots,
+    GridHessianDebugResult* debug
 ) {
     using adual = autodiff::dual;
     Mesher mesher(model);
@@ -889,8 +874,6 @@ inline GridHessianDebugResult computePhaseVelocityHessianWeakFormLove_Grid_Debug
     double c_guess = c_initial_guess;
     double prev_err = std::numeric_limits<double>::infinity();
     std::vector<double> root_history;
-
-    GridHessianDebugResult debug;
 
     for (int k = 0; k <= max_levels; ++k) {
         auto [layers_k_dbl, thick_k_dbl] = mesher.get_refined_layers(k);
@@ -1008,69 +991,89 @@ inline GridHessianDebugResult computePhaseVelocityHessianWeakFormLove_Grid_Debug
                 "Love grid Hessian produced a non-finite Hessian at a Romberg level");
         }
 
-        HessianResult raw_result = build_grid_hessian_result_from_vti(model, g0_node_vti, H_vti, mode);
-        debug.attempted_levels.push_back(k);
-        debug.c_roots_raw.push_back(c_root);
-        debug.gradient_norms_raw.push_back(raw_result.gradient.norm());
-        debug.hessian_norms_raw.push_back(raw_result.hessian.norm());
-        debug.sublayer_gradients_raw.push_back(g_sub_vti_dbl);
-        debug.gradients_raw.push_back(raw_result.gradient);
-        debug.hessians_raw.push_back(raw_result.hessian);
+        if (debug) {
+            HessianResult raw_result = build_grid_hessian_result_from_vti(model, g0_node_vti, H_vti, mode);
+            debug->attempted_levels.push_back(k);
+            debug->c_roots_raw.push_back(c_root);
+            debug->gradient_norms_raw.push_back(raw_result.gradient.norm());
+            debug->hessian_norms_raw.push_back(raw_result.hessian.norm());
+            debug->sublayer_gradients_raw.push_back(g_sub_vti_dbl);
+            debug->gradients_raw.push_back(std::move(raw_result.gradient));
+            debug->hessians_raw.push_back(std::move(raw_result.hessian));
 
-        double g_err = 1.0;
-        double h_err = 1.0;
-        if (!g_table.empty()) {
-            double gn = g0_node_vti.norm();
-            g_err = (gn > 1e-30) ? (g0_node_vti - g_table.back()).norm() / gn : 1.0;
+            double g_err = 1.0;
+            if (!g_table.empty()) {
+                double gn = g0_node_vti.norm();
+                g_err = (gn > 1e-30) ? (g0_node_vti - g_table.back()).norm() / gn : 1.0;
+            }
+            debug->gradient_rel_step_raw.push_back(g_err);
         }
+        double h_err = 1.0;
         if (!H_table.empty()) {
             double hn = H_vti.norm();
             h_err = (hn > 1e-30) ? (H_vti - H_table.back()).norm() / hn : 1.0;
         }
-        debug.gradient_rel_step_raw.push_back(g_err);
-        debug.hessian_rel_step_raw.push_back(h_err);
-
-        bool accepted = true;
-        if (!H_table.empty()) {
-            if (h_err > prev_err) {
-                accepted = false;
-                debug.stopped_on_error_increase = true;
-                debug.rejected_level = k;
+        const bool accepted = H_table.empty() || !(h_err > prev_err);
+        if (debug) {
+            debug->hessian_rel_step_raw.push_back(h_err);
+            debug->accepted_mask.push_back(accepted);
+            if (!accepted) {
+                debug->stopped_on_error_increase = true;
+                debug->rejected_level = k;
             }
         }
-
-        debug.accepted_mask.push_back(accepted);
         if (!accepted) break;
 
-        H_table.push_back(H_vti);
-        g_table.push_back(g0_node_vti);
-        debug.accepted_levels.push_back(k);
-
+        H_table.push_back(std::move(H_vti));
+        g_table.push_back(std::move(g0_node_vti));
+        if (debug) debug->accepted_levels.push_back(k);
         if (k >= 1) {
             prev_err = h_err;
             if (h_err < tolerance) {
-                debug.stopped_on_tolerance = true;
+                if (debug) debug->stopped_on_tolerance = true;
                 break;
             }
         }
     }
 
-    Eigen::MatrixXd H_vti_final = Eigen::MatrixXd::Zero(num_params_int, num_params_int);
-    for (int i = 0; i < num_params_int; ++i)
-        for (int j = 0; j < num_params_int; ++j) {
-            std::vector<double> col;
-            for (auto& Hk : H_table) col.push_back(Hk(i, j));
-            H_vti_final(i, j) = neville_extrapolation(col).first;
-        }
+    auto H_vti_final = grid_extrapolation::symmetric(H_table, num_params_int);
+    auto g_vti_final = grid_extrapolation::gradient(g_table, num_params_int);
+    return build_grid_hessian_result_from_vti(model, g_vti_final, H_vti_final, mode);
+}
 
-    Eigen::VectorXd g_vti_final(num_params_int);
-    for (int i = 0; i < num_params_int; ++i) {
-        std::vector<double> col;
-        for (auto& g : g_table) col.push_back(g(i));
-        g_vti_final(i) = neville_extrapolation(col).first;
-    }
+inline HessianResult computePhaseVelocityHessianWeakFormLove_Grid(
+    const GridModel& model,
+    double freq,
+    double c_initial_guess,
+    SensitivityMode mode = SensitivityMode::Isotropic,
+    int max_levels = 5,
+    double tolerance = 1e-6,
+    double initial_root_window_frac = 0.0,
+    WFHessianBackend backend = WFHessianBackend::Dual,
+    const std::vector<double>* phase_velocity_roots = nullptr
+) {
+    return computePhaseVelocityHessianWeakFormLove_Grid_Impl(
+        model, freq, c_initial_guess, mode, max_levels, tolerance, true, 1,
+        initial_root_window_frac, backend, phase_velocity_roots, nullptr);
+}
 
-    debug.final_result = build_grid_hessian_result_from_vti(model, g_vti_final, H_vti_final, mode);
+inline GridHessianDebugResult computePhaseVelocityHessianWeakFormLove_Grid_Debug(
+    const GridModel& model,
+    double freq,
+    double c_initial_guess,
+    SensitivityMode mode = SensitivityMode::Isotropic,
+    int max_levels = 5,
+    double tolerance = 1e-6,
+    bool use_analytical = true,
+    int num_sub_layers = 1,
+    double initial_root_window_frac = 0.0,
+    WFHessianBackend backend = WFHessianBackend::Dual,
+    const std::vector<double>* phase_velocity_roots = nullptr
+) {
+    GridHessianDebugResult debug;
+    debug.final_result = computePhaseVelocityHessianWeakFormLove_Grid_Impl(
+        model, freq, c_initial_guess, mode, max_levels, tolerance, use_analytical,
+        num_sub_layers, initial_root_window_frac, backend, phase_velocity_roots, &debug);
     return debug;
 }
 
@@ -1233,19 +1236,7 @@ inline GridHessianReducedResult computePhaseVelocityHessianWeakFormLove_Grid_Red
     }
 
     GridHessianReducedResult result;
-    result.hessian_reduced = Eigen::MatrixXd::Zero(P, P);
-    for (int i = 0; i < P; ++i)
-        for (int j = 0; j < P; ++j) {
-            std::vector<double> col;
-            for (auto& Hk : H_table) col.push_back(Hk(i, j));
-            result.hessian_reduced(i, j) = neville_extrapolation(col).first;
-        }
-
-    result.gradient_node = Eigen::VectorXd::Zero(num_params_int);
-    for (int i = 0; i < num_params_int; ++i) {
-        std::vector<double> col;
-        for (auto& g : g_table) col.push_back(g(i));
-        result.gradient_node(i) = neville_extrapolation(col).first;
-    }
+    result.hessian_reduced = grid_extrapolation::symmetric(H_table, P);
+    result.gradient_node = grid_extrapolation::gradient(g_table, num_params_int);
     return result;
 }

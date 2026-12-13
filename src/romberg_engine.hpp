@@ -3,6 +3,7 @@
 // Implements high-precision phase velocity, group velocity, and H/V calculation
 // using Richardson extrapolation on layer-refined meshes.
 
+#include <array>
 #include <vector>
 #include <tuple>
 #include <cmath>
@@ -475,6 +476,52 @@ inline std::pair<double, double> neville_extrapolation(const std::vector<double>
     
     return {extrapolated, error_estimate};
 }
+
+namespace grid_extrapolation {
+
+// Keep the scalar Neville recurrence. Descending indices preserve both
+// operands from the preceding column without a second work array.
+template <class Entry>
+inline double value(size_t levels, Entry entry) {
+    if (levels == 0) return 0.0;
+    std::array<double, 16> work;
+    if (levels > work.size()) {
+        std::vector<double> column(levels);
+        for (size_t i = 0; i < levels; ++i) column[i] = entry(i);
+        return neville_extrapolation(column).first;
+    }
+    for (size_t i = 0; i < levels; ++i) work[i] = entry(i);
+    double ratio = 1.0;
+    for (size_t j = 1; j < levels; ++j) {
+        ratio *= 4.0;
+        for (size_t i = levels - 1; i >= j; --i) {
+            work[i] += (work[i] - work[i - 1]) / (ratio - 1.0);
+        }
+    }
+    return work[levels - 1];
+}
+
+// Each input has already been symmetrized before the level acceptance test.
+inline Eigen::MatrixXd symmetric(const std::vector<Eigen::MatrixXd>& table, int n) {
+    Eigen::MatrixXd result(n, n);
+    for (int j = 0; j < n; ++j) {
+        for (int i = 0; i <= j; ++i) {
+            result(i, j) = value(table.size(), [&](size_t k) { return table[k](i, j); });
+            result(j, i) = result(i, j);
+        }
+    }
+    return result;
+}
+
+inline Eigen::VectorXd gradient(const std::vector<Eigen::VectorXd>& table, int n) {
+    Eigen::VectorXd result(n);
+    for (int i = 0; i < n; ++i) {
+        result(i) = value(table.size(), [&](size_t k) { return table[k](i); });
+    }
+    return result;
+}
+
+} // namespace grid_extrapolation
 
 // Shared grid/root-selection policy used by GRID Romberg dispersion paths.
 // Search for all roots in a local window around c_guess, then pick the closest.

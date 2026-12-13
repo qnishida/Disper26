@@ -74,7 +74,7 @@ in phase-velocity order. This ordering does not track eigenfunction identity.
 | Option | Default | Use |
 |---|---|---|
 | `max_steps` / `tolerance` | 5 / 1e-10 | GRID phase and curve refinement, and frequency curvature |
-| `max_levels` / `derivative_tolerance` | 5 / 1e-6 | GRID derivative refinement and extrapolation where supported |
+| `max_levels` / `derivative_tolerance` | 5 / 1e-6 | GRID derivative refinement and error checks, depending on the [kernel request](#grid-kernel-levels) |
 | `root_tolerance` | 1e-12 | Root searches on individual meshes |
 | `num_sub_layers` | 10 | Within-layer sampling for operations taking this option |
 | `backend` | `"dual"` | Variational AD Hessians also support `"vector"` and `"vector_dyn"` |
@@ -308,8 +308,8 @@ raises when the requested accuracy cannot be verified. Quantities without an
 independent error estimate, including some Hessians, report
 `convergence="not_evaluated"` and also fail in strict mode.
 
-The dispersion `relative_error` estimates phase-velocity extrapolation error.
-Check `convergence_by_quantity` for each observable. Requesting U or H/V leaves
+In `compute_dispersion`, `relative_error` estimates phase-velocity extrapolation error.
+Check `convergence_by_quantity` for each observable. Requesting U or Rayleigh H/V leaves
 overall accuracy `not_evaluated` even if phase velocity converged, so strict
 mode fails. Derived calculations use their own default options unless you pass options for that call. Root tracking uses
 the mode and root tolerance stored in the solution and generates additional
@@ -380,6 +380,62 @@ coordinates include `Jᵀ H J` and the gradient contracted with the second
 derivative of the material map. `compute_hessian_reduced(solution, projection)`
 takes a **linear** stiffness-by-reduced projection. It omits nonlinear map
 curvature and computes directly in the reduced basis.
+
+For repeated material Hessians, `Options(backend="vector")` processes up
+to 16 derivative directions per pass. The default remains `"dual"`.
+Use the same backend when comparing different models or mesh levels.
+
+### GRID kernel levels
+
+For solid GRID models, `compute_kernels` selects the calculation by
+`outputs` and interpolation. The table assumes `method="standard"` and
+omits H/V. The accepted dispersion trace runs from level 0 through
+`solution.diagnostics.accepted_level`.
+
+| Requested gradients | Interpolation | Levels used | Error estimate |
+|---|---|---|---|
+| Phase only | Stiffness | Up to `max_levels`, extending the root cache if needed | Change between adjacent gradients before extrapolation |
+| Phase only | Velocity | Accepted dispersion trace | Change between successive extrapolated gradients |
+| Phase and group | Either | Accepted dispersion trace | Same check for each gradient |
+| Group only | Either | Accepted dispersion trace | `not_evaluated` |
+
+For phase alone on a stiffness GRID, refinement can stop when the change
+falls below `derivative_tolerance` or starts increasing. Rayleigh uses
+trapezoidal layer integrals here and analytical phase integrals in the
+joint calculation. Adding group velocity can therefore change the phase
+gradient on coarse meshes and the convergence decision even on fine meshes.
+For this phase-only path, `max_levels=0` leaves `relative_error` at its
+initial value of 1.0. A tolerance of 1.0 or larger can therefore pass
+strict mode without a comparison between levels.
+
+For calculations on the accepted trace, `max_levels` neither extends nor
+truncates it, even if a previous call cached finer roots. The extrapolation
+check uses `derivative_tolerance` only to assess the result. It compares
+gradients in the native interpolation coordinates before basis conversion.
+`relative_error` is the largest relative change across requested gradients.
+Inspect `convergence_by_quantity` for individual results.
+
+Check `diagnostics.method` for the selected path. For Rayleigh waves,
+the joint and velocity-grid phase calculations use the established
+AD path for the entire trace if either condition holds on any mesh.
+
+- A layer with `Vsv >= c` lies above one with `Vsv < c`.
+- A layer is thicker than half the shorter of the shear and horizontal
+  wavelengths, `0.5 * period * min(Vsv, c)`.
+
+Here `Vsv = sqrt(L / rho)` and `c` is the phase speed on that mesh.
+The flat interface Hessian row uses the same safeguard. It preserves
+the original mesh and cannot correct errors from under-resolved layers.
+Use `method="ad"` to request propagation AD explicitly for material kernels.
+
+An unmet tolerance gives `not_converged` and a Python `ConvergenceWarning`.
+For kernels that use the accepted trace, a single level or an AD fallback gives
+`not_evaluated` without a convergence warning. With `strict=True` both
+states raise `Error` with code `not_converged`. A joint request can succeed
+in strict mode even when the same group gradient requested alone has no
+error estimate.
+
+### Supported operations
 
 | Operation | Models |
 |---|---|

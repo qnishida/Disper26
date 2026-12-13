@@ -90,12 +90,23 @@ inline Diagnostics diagnostic(std::string method, const Options& o) {
     d.backend = d.method.rfind("variational_ad",0)==0 ? o.backend : "native";
     return d;
 }
-inline void finish(Diagnostics& d, bool strict) {
+enum class ConvergenceCheck { Refinement, KernelLevels, DispersionTrace };
+inline void finish(Diagnostics& d, bool strict,
+                   ConvergenceCheck check = ConvergenceCheck::Refinement) {
     for(const auto& entry:d.availability) if(!d.convergence_by_quantity.count(entry.first))
         d.convergence_by_quantity[entry.first]=entry.second=="computed"?d.convergence:entry.second;
+    std::string kernel_context;
     if (d.convergence == "not_converged") {
         d.status = "warning";
-        d.messages.push_back("Refinement limit reached before requested tolerance");
+        if (check == ConvergenceCheck::Refinement) {
+            d.messages.push_back("Refinement limit reached before requested tolerance");
+        } else {
+            kernel_context = check == ConvergenceCheck::DispersionTrace
+                ? " on the accepted dispersion trace ending at level "
+                : " at the accepted gradient level ";
+            kernel_context += std::to_string(d.accepted_level);
+            d.messages.push_back("Kernel gradients did not meet derivative_tolerance" + kernel_context);
+        }
     }
     if (strict && d.convergence != "converged") {
         std::string message = "Requested accuracy was not established";
@@ -103,7 +114,9 @@ inline void finish(Diagnostics& d, bool strict) {
             if (entry.second == "not_evaluated")
                 message += "; " + entry.first + " has no independent error estimate";
             else if (entry.second == "not_converged")
-                message += "; " + entry.first + " did not converge within the refinement limit";
+                message += "; " + entry.first + (kernel_context.empty()
+                    ? " did not converge within the refinement limit"
+                    : " did not meet derivative_tolerance" + kernel_context);
         }
         throw Error("not_converged", message + " (" + d.convergence + ")");
     }
@@ -360,38 +373,64 @@ inline void check_basis(const Model& model,const std::string& basis) {
 inline void transform(DerivativeResult& r,const Model& model,const std::string& basis,bool fixed_fluid=false) {
     const auto ps=parameter_materials(model); const int nn=static_cast<int>(ps.size());
     const int q=detail::iso_basis(basis)?3:6;
-    Eigen::MatrixXd J=Eigen::MatrixXd::Zero(nn*6,nn*q);
+    r.parameters=axes(model,basis,fixed_fluid); r.basis=basis;
+    if(vti_stiffness(basis)) {
+        // The stiffness map is the identity on every active node.
+        if(fixed_fluid) for(int i=0;i<nn;++i) if(fluid(ps[i])) {
+            for(auto& kv:r.gradients) std::fill_n(kv.second.begin()+6*i,6,0.0);
+            if(!r.hessian.empty()) {
+                Eigen::Map<Eigen::MatrixXd> H(r.hessian.data(),nn*6,nn*6);
+                H.middleRows(6*i,6).setZero();
+                H.middleCols(6*i,6).setZero();
+            }
+        }
+        return;
+    }
     std::vector<BasisMap> maps;
+    maps.reserve(nn);
     for(int i=0;i<nn;++i) {
         if(fixed_fluid && fluid(ps[i])) maps.push_back({Eigen::MatrixXd::Zero(6,q),std::vector<Eigen::MatrixXd>(6,Eigen::MatrixXd::Zero(q,q))});
         else maps.push_back(basis_map(model,i,ps[i],basis));
-        J.block(i*6,i*q,6,q)=maps.back().J;
     }
     if(!r.hessian.empty()) {
         const auto& gv=r.gradients.at("phase_velocity");
         Eigen::Map<const Eigen::MatrixXd> H(r.hessian.data(),nn*6,nn*6);
-        Eigen::MatrixXd target=J.transpose()*H*J;
-        for(int i=0;i<nn;++i) for(int k=0;k<6;++k) target.block(i*q,i*q,q,q)+=gv[i*6+k]*maps[i].K[k];
+        const GridMaterialJacobian J(nn,q,[&](int i) -> const Eigen::MatrixXd& {return maps[i].J;});
+        Eigen::MatrixXd target=J.right(J.left(H));
+        // Only diagonal blocks receive the second derivative of the map.
+        for(int i=0;i<nn;++i) for(int k=0;k<6;++k)
+            target.block(i*q,i*q,q,q)+=gv[i*6+k]*maps[i].K[k];
         r.hessian.assign(target.data(),target.data()+target.size()); r.rows=r.cols=nn*q;
     }
     for(auto& kv:r.gradients) {
         Eigen::Map<const Eigen::VectorXd> g(kv.second.data(),nn*6);
-        Eigen::VectorXd v=J.transpose()*g; kv.second.assign(v.data(),v.data()+v.size());
+        Eigen::VectorXd v(nn*q);
+        for(int i=0;i<nn;++i) v.segment(i*q,q).noalias()=maps[i].J.transpose()*g.segment(i*6,6);
+        kv.second.assign(v.data(),v.data()+v.size());
     }
-    r.parameters=axes(model,basis,fixed_fluid); r.basis=basis;
 }
 inline DerivativeResult from_hessian(const HessianResult& h,const Model& model) {
     DerivativeResult out; const int n=static_cast<int>(parameter_materials(model).size())*6;
-    std::vector<int> ix; ix.reserve(n);
-    for(int i=0;i<n/6;++i) for(const auto& name:stiffness_names()) {
-        const int source_index=detail::is_layer_cake_kind(model.data().kind) && i==n/6-1 ? -1 : i;
-        int found=-1;
-        for(int j=0;j<static_cast<int>(h.parameterNames.size());++j)
-            if(h.parameterNames[j]==name && h.layerIndices[j]==source_index) {found=j;break;}
-        require(found>=0,"Incomplete backend parameter metadata"); ix.push_back(found);
+    const bool cake=is_layer_cake_kind(model.data().kind);
+    const auto& names=stiffness_names();
+    const int regular=n/6-(cake?1:0);
+    std::vector<int> ix(n,-1);
+    require(h.layerIndices.size()==h.parameterNames.size(),"Incomplete backend parameter metadata");
+    for(int j=0;j<static_cast<int>(h.parameterNames.size());++j) {
+        const int src=h.layerIndices[j];
+        if(!(cake && src==-1) && (src<0 || src>=regular)) continue;
+        const int i=src==-1?regular:src;
+        const auto it=std::find(names.begin(),names.end(),h.parameterNames[j]);
+        if(it==names.end()) continue;
+        int& index=ix[6*i+(it-names.begin())];
+        if(index<0) index=j;
     }
-    auto& g=out.gradients["phase_velocity"]; g.resize(n); out.hessian.resize(n*n);
-    for(int i=0;i<n;++i) {g[i]=h.gradient(ix[i]); for(int j=0;j<n;++j) out.hessian[i+j*n]=h.hessian(ix[i],ix[j]);}
+    require(std::find(ix.begin(),ix.end(),-1)==ix.end(),"Incomplete backend parameter metadata");
+    auto& g=out.gradients["phase_velocity"]; g.resize(n); out.hessian.resize(size_t(n)*n);
+    for(int j=0;j<n;++j) {
+        g[j]=h.gradient(ix[j]);
+        for(int i=0;i<n;++i) out.hessian[i+size_t(j)*n]=h.hessian(ix[i],ix[j]);
+    }
     out.rows=out.cols=n; return out;
 }
 inline void ensure_finite(const DerivativeResult& r) {
@@ -875,6 +914,93 @@ DispersionCurve compute_dispersion_curve(const Model& m,const std::vector<double
     return detail::compute_curve_in_context(m,periods,wave,mode,out,options,refiner,&scratch.romberg);
 }
 
+namespace detail {
+// The public material-only API needs no interface or H/V derivatives.
+// Keep the solution's entire accepted trace, including its coarsest meshes.
+inline bool try_variational_grid_materials(const ModeSolution& s,
+        const std::vector<double>& roots,bool group,const Options& o,DerivativeResult& r) {
+    const auto& d=s.model().data();
+    const int last=s.diagnostics().accepted_level;
+    (void)validate_trace_phase_identity(roots,last,s.phase_velocity());
+    const auto type=parseWaveType(s.wave());
+    const double omega=2*M_PI/s.period();
+    const bool velocity=d.interpolation=="velocity";
+    const auto model=grid(s.model());
+    if(!velocity) require_non_gravitating_derivatives(model.params);
+    Mesher mesher(model);
+    const auto v=velocity?velocities(s.model()):VelocityFields{};
+    const int n=static_cast<int>(d.materials.size())*6;
+    std::vector<Eigen::VectorXd> dc,du;
+    for(int k=0;k<=last;++k) {
+        VelocityGridRefinement stack;
+        if(velocity) {
+            stack=refine_velocity_grid_vti(d.depths,v.rho,v.ph,v.pv,v.sh,v.sv,v.eta,
+                d.discontinuities,k,model.refinement_policy);
+        } else {
+            std::tie(stack.layers,stack.thicknesses)=mesher.get_refined_layers(k);
+            stack.halfspace=mesher.get_halfspace();
+        }
+        const double c=validated_grid_trace_root(stack.layers,stack.thicknesses,stack.halfspace,
+            omega,type,k,roots);
+        if(type==WaveType::Rayleigh && needs_rayleigh_derivative_fallback(
+                stack.layers,stack.thicknesses,omega,c)) return false;
+        auto project=[&](const Eigen::VectorXd& g) {
+            if(velocity) return map_vti_gradient_to_velocity_vti_nodes(
+                d.depths,v.rho,v.ph,v.pv,v.sh,v.sv,v.eta,d.discontinuities,k,model.refinement_policy,g);
+            return map_node_vti_gradient_to_kernel_order(model.params,
+                mesher.apply_sublayer_grad_to_node(k,g,6),SensitivityMode::VTI);
+        };
+        try {
+            Eigen::VectorXd phase;
+            if(group) {
+                auto frequency=computeGroupVelocityKernelFrequencyVariationalLevel(
+                    stack.layers,stack.thicknesses,stack.halfspace,omega,c,type,false);
+                du.push_back(project(frequency.group_material_vti));
+                if(!du.back().allFinite()) return false;
+                if(type==WaveType::Love) phase=std::move(frequency.phase_material_vti);
+            }
+            // Rayleigh frequency kernels use trapezoidal quadrature. For dc
+            // the analytical integral also matches propagation AD on coarse grids.
+            if(type==WaveType::Rayleigh)
+                phase=computeVariationalGradientRayleigh_T<double>(stack.layers,stack.thicknesses,
+                    stack.halfspace,omega,c,SensitivityMode::VTI,1,true,false);
+            else if(!group)
+                phase=computeVariationalGradientLove_T<double>(stack.layers,stack.thicknesses,
+                    stack.halfspace,omega,c,SensitivityMode::VTI,true,1);
+            if(!phase.allFinite()) return false;
+            dc.push_back(project(phase));
+            if(!dc.back().allFinite()) return false;
+        } catch(const std::runtime_error&) {
+            return false;
+        }
+    }
+    const auto phase=grid_extrapolation::gradient(dc,n);
+    const auto speed=group?grid_extrapolation::gradient(du,n):Eigen::VectorXd{};
+    if(!phase.allFinite() || !speed.allFinite()) return false;
+
+    auto& diag=r.diagnostics;
+    diag.method=group?"variational_frequency_ad":"variational";
+    diag.accepted_level=diag.generated_level=last;
+    auto store=[&](const char* name,const Eigen::VectorXd& gradient,std::vector<Eigen::VectorXd>& table) {
+        r.gradients[name].assign(gradient.data(),gradient.data()+n);
+        if(last==0) return;
+        // Compare successive extrapolants for each requested quantity.
+        table.pop_back();
+        const auto previous=grid_extrapolation::gradient(table,n);
+        const double norm=gradient.stableNorm();
+        const double error=norm>1e-30?(gradient-previous).stableNorm()/norm:1.0;
+        diag.convergence_by_quantity[name]=error<=o.derivative_tolerance?"converged":"not_converged";
+        diag.relative_error=std::isfinite(error)?std::max(diag.relative_error,error):std::numeric_limits<double>::infinity();
+    };
+    if(last>0) diag.relative_error=0.0;
+    store("phase_velocity",phase,dc);
+    if(group) store("group_velocity",speed,du);
+    if(last>0) diag.convergence=diag.relative_error<=o.derivative_tolerance?"converged":"not_converged";
+    else diag.messages.push_back("A single GRID level has no kernel error estimate");
+    return true;
+}
+} // detail
+
 DerivativeResult compute_kernels(const ModeSolution& s,const std::string& basis,const std::vector<std::string>& requested,const Options& o) {
     detail::check_options(o);detail::derivative_wave(s); const auto out=detail::outputs(requested);
     detail::check_basis(s.model(),basis);
@@ -886,6 +1012,7 @@ DerivativeResult compute_kernels(const ModeSolution& s,const std::string& basis,
     if(s.wave()=="Love")r.diagnostics.availability["hv_ratio"]="not_applicable";
     for(const auto& n:out) if(n!="hv_ratio"||s.wave()=="Rayleigh") r.gradients[n]=std::vector<double>(nn*6,0);
     std::vector<SensitivityKernel> raw;
+    auto check=detail::ConvergenceCheck::Refinement;
     if(d.kind=="grid"&&d.interpolation=="stiffness"&&!cu&&!ch&&o.method!="ad") {
         const auto roots=detail::trace_roots(s,o.max_levels);
         const auto v=computeKernelsVariationalGrid(detail::grid(m),1/s.period(),s.phase_velocity(),parseWaveType(s.wave()),
@@ -894,24 +1021,33 @@ DerivativeResult compute_kernels(const ModeSolution& s,const std::string& basis,
         r.diagnostics.method="variational";r.diagnostics.relative_error=v.relative_step;
         r.diagnostics.accepted_level=v.accepted_level;r.diagnostics.generated_level=static_cast<int>(roots.size())-1;
         r.diagnostics.convergence=std::isfinite(v.relative_step)?(v.relative_step<=o.derivative_tolerance?"converged":"not_converged"):"not_evaluated";
+        // A growing step can end the gradient sequence before max_levels.
+        if(v.accepted_level<o.max_levels) check=detail::ConvergenceCheck::KernelLevels;
     } else if(d.kind=="grid") {
         if(o.method=="variational") detail::unsupported("Standalone variational GRID kernels currently provide phase-velocity material gradients for stiffness interpolation");
         const auto roots=detail::trace_roots(s,s.diagnostics().accepted_level);
-        if(d.interpolation=="stiffness") {
-            auto k=py_computeDispersionRombergWithKernels(d.depths,detail::unpack(d.materials),d.discontinuities,s.period(),s.wave(),s.phase_velocity(),"VTI",
-                s.options().max_steps,s.options().tolerance,cc,cu,ch,!cu&&!ch,cu||ch,cu||ch,true,0,
-                o.method=="ad"?"full_ad":"variational_frequency_ad",true,d.geometry.kind,d.geometry.planet_radius,d.geometry.flattening_exponent,roots,s.diagnostics().accepted_level,d.geometry.kind=="flat");
-            raw=std::move(std::get<5>(k));
+        const bool eligible=o.method=="standard" && cc && !out.count("hv_ratio") &&
+            (cu || d.interpolation=="velocity") && !detail::has_fluid(m);
+        if(eligible && detail::try_variational_grid_materials(s,roots,cu,o,r)) {
+            check=detail::ConvergenceCheck::DispersionTrace;
         } else {
-            auto v=detail::velocities(m);
-            auto k=py_computeDispersionRombergVelocityVtiWithKernels(d.depths,v.rho,v.ph,v.pv,v.sh,v.sv,v.eta,d.discontinuities,s.period(),s.wave(),s.phase_velocity(),
-                s.options().max_steps,s.options().tolerance,cc,cu,ch,!cu&&!ch,cu||ch,cu||ch,true,0,
-                o.method=="ad"?"full_ad":"variational_frequency_ad",true,d.geometry.kind,d.geometry.planet_radius,d.geometry.flattening_exponent,roots,s.diagnostics().accepted_level);
-            raw=std::move(std::get<5>(k));
+            if(eligible) r.diagnostics.messages.push_back("Using the established AD path for this material gradient");
+            if(d.interpolation=="stiffness") {
+                auto k=py_computeDispersionRombergWithKernels(d.depths,detail::unpack(d.materials),d.discontinuities,s.period(),s.wave(),s.phase_velocity(),"VTI",
+                    s.options().max_steps,s.options().tolerance,cc,cu,ch,!cu&&!ch,cu||ch,cu||ch,true,0,
+                    o.method=="ad"?"full_ad":"variational_frequency_ad",true,d.geometry.kind,d.geometry.planet_radius,d.geometry.flattening_exponent,roots,s.diagnostics().accepted_level,d.geometry.kind=="flat");
+                raw=std::move(std::get<5>(k));
+            } else {
+                auto v=detail::velocities(m);
+                auto k=py_computeDispersionRombergVelocityVtiWithKernels(d.depths,v.rho,v.ph,v.pv,v.sh,v.sv,v.eta,d.discontinuities,s.period(),s.wave(),s.phase_velocity(),
+                    s.options().max_steps,s.options().tolerance,cc,cu,ch,!cu&&!ch,cu||ch,cu||ch,true,0,
+                    o.method=="ad"?"full_ad":"variational_frequency_ad",true,d.geometry.kind,d.geometry.planet_radius,d.geometry.flattening_exponent,roots,s.diagnostics().accepted_level);
+                raw=std::move(std::get<5>(k));
+            }
+            r.diagnostics.method=cu&&o.method!="ad"?"ad+variational_frequency_ad":"ad";
+            r.diagnostics.accepted_level=s.diagnostics().accepted_level;
+            r.diagnostics.messages.push_back("Kernel convergence is not independently estimated by this AD path");
         }
-        r.diagnostics.method=cu&&o.method!="ad"?"ad+variational_frequency_ad":"ad";
-        r.diagnostics.accepted_level=s.diagnostics().accepted_level;
-        r.diagnostics.messages.push_back("Kernel convergence is not independently estimated by this AD path");
     } else {
         const auto mesh=detail::mesh(m,0);
         if(o.method=="ad" || (o.method=="standard" && ch)) {
@@ -969,7 +1105,7 @@ DerivativeResult compute_kernels(const ModeSolution& s,const std::string& basis,
         }
         r.gradients=std::move(gradients); r.parameters=detail::axes(m,basis,true); r.basis=basis;
     } else detail::transform(r,m,basis,d.kind=="grid");
-    r.diagnostics.mode_verified=true;detail::ensure_finite(r);detail::finish(r.diagnostics,o.strict);return r;
+    r.diagnostics.mode_verified=true;detail::ensure_finite(r);detail::finish(r.diagnostics,o.strict,check);return r;
 }
 
 DerivativeResult compute_hessian(const ModeSolution& s,const std::string& basis,const Options& o) {

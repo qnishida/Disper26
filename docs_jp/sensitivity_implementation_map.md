@@ -81,6 +81,27 @@ derivative 用の余分な refinement level を生成しない。詳細・評価
 
 ## 1 階: 感度カーネル
 
+### 高水準 API の GRID 計算
+
+全層が固体の GRID で H/V を省略すると、標準の `compute_kernels` は要求する勾配に応じて
+[`api_impl.hpp`](../src/api_impl.hpp) で計算経路を選ぶ。収束判定と strict モードの扱いは
+[GRID カーネルの細分化レベル](public_api.md#grid-kernel-levels)を参照。
+
+| 要求 | 実装 | 使用するレベル |
+|---|---|---|
+| 位相速度のみ、弾性定数補間 | `computeKernelsVariationalGrid`。Rayleigh は台形積分、Love は解析積分 | 勾配独自の判定で `max_levels` まで |
+| 位相速度のみ、速度補間 | `try_variational_grid_materials`。解析積分から速度ノードに射影 | 分散解の採用範囲 |
+| 位相速度と群速度、両補間 | `try_variational_grid_materials`。群速度勾配は周波数 AD。Love は同時に得た位相速度勾配を再利用し、Rayleigh の位相速度勾配には解析積分を使う | 分散解の採用範囲 |
+| 群速度のみ、両補間 | 既存の GRID 経路で `variational_frequency_ad` | 分散解の採用範囲 |
+
+Rayleigh で `needs_rayleigh_derivative_fallback` が減衰層の下の伝播層や
+波長に対して厚い層をいずれかのメッシュで検出すると、
+`try_variational_grid_materials` は全レベルを従来の経路に切り替える。
+[GRID 回帰テスト](../tests/python/test_grid_material_derivatives.py)で両波種、両補間方法、
+経路の切り替えを検証している。
+
+### 低水準 API の関数
+
 | binding | モデル | dc/dp | dU/dp | 外挿 |
 |---|---|---|---|---|
 | `compute_kernels_ad_grid` | GRID | **AD**（VTI ノードごとに6方向 `AutoDiffScalar<VectorXd>`、IFT `-dF/dp÷dF/dc`） | `u_kernel_mode`: `variational_frequency_ad`（既定、位相変分kernelを周波数1方向AD）/ `variational` / `full_ad` | 各レベルで計算 → Neville（`kernel_extrapolation` 既定 True） |
@@ -148,6 +169,11 @@ $dU/dp=U^2 d(\omega K_p/c^2)/d\omega$ でwidth-1 AD微分するため、群速�
 `tests/python/test_u_kernel_frequency_variational_layer_cake.py` を参照。
 
 ## 2 階: Hessian
+
+全層が固体の flat 弾性定数補間 GRID で、高水準 API の界面 Hessian 行には
+[`interface_row_blocked`](../src/api_backend.hpp) を使う。伝播の陰関数微分で得た位相速度の
+微分を使い、物性・界面深さを一度に最大 16 方向ずつ処理する。上記の Rayleigh の条件を満たすと
+全レベルで動的な微分幅を使う経路に切り替える。球面の界面行には EFT を通した入れ子の AD を使う。
 
 | binding | モデル | 実装 | 外挿 |
 |---|---|---|---|

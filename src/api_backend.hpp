@@ -1664,19 +1664,9 @@ compute_dispersion_romberg_velocity_kernels_from_refiners(
                            dck, dUk, dHVk);
                 dc_tab.push_back(dck); dU_tab.push_back(dUk); dHV_tab.push_back(dHVk);
             }
-            auto neville_vec = [&](const std::vector<Eigen::VectorXd>& tab) {
-                Eigen::VectorXd out = Eigen::VectorXd::Zero(num_vars);
-                for (int idx = 0; idx < num_vars; ++idx) {
-                    std::vector<double> col;
-                    col.reserve(tab.size());
-                    for (const auto& v : tab) col.push_back(v(idx));
-                    out(idx) = neville_extrapolation(col).first;
-                }
-                return out;
-            };
-            dc_dp = neville_vec(dc_tab);
-            dU_dp = neville_vec(dU_tab);
-            dHV_dp = neville_vec(dHV_tab);
+            dc_dp = grid_extrapolation::gradient(dc_tab, num_vars);
+            dU_dp = grid_extrapolation::gradient(dU_tab, num_vars);
+            dHV_dp = grid_extrapolation::gradient(dHV_tab, num_vars);
         } else {
             eval_level(level, phase_velocity_roots[static_cast<size_t>(level)],
                        dc_dp, dU_dp, dHV_dp);
@@ -2298,19 +2288,9 @@ py_computeDispersionRombergWithKernels(
                            dck, dUk, dHVk);
                 dc_tab.push_back(dck); dU_tab.push_back(dUk); dHV_tab.push_back(dHVk);
             }
-            auto neville_vec = [&](const std::vector<Eigen::VectorXd>& tab) {
-                Eigen::VectorXd out = Eigen::VectorXd::Zero(NUM_VARS);
-                for (int idx = 0; idx < NUM_VARS; ++idx) {
-                    std::vector<double> col;
-                    col.reserve(tab.size());
-                    for (const auto& v : tab) col.push_back(v(idx));
-                    out(idx) = neville_extrapolation(col).first;
-                }
-                return out;
-            };
-            dc_dp = neville_vec(dc_tab);
-            dU_dp = neville_vec(dU_tab);
-            dHV_dp = neville_vec(dHV_tab);
+            dc_dp = grid_extrapolation::gradient(dc_tab, NUM_VARS);
+            dU_dp = grid_extrapolation::gradient(dU_tab, NUM_VARS);
+            dHV_dp = grid_extrapolation::gradient(dHV_tab, NUM_VARS);
         } else {
             eval_level(level, roots[static_cast<size_t>(level)],
                        dc_dp, dU_dp, dHV_dp);
@@ -2795,6 +2775,87 @@ inline std::vector<double> interfaceBoundaryWeights(
     return weights;
 }
 
+// Downward state propagation can amplify roundoff below an evanescent cap
+// or within a single thick layer. Use the existing half-shear-wavelength
+// split criterion and also limit k*h to pi when c is smaller than Vs.
+// Switch derivative paths without subdividing a verified Romberg mesh.
+inline bool needs_rayleigh_derivative_fallback(
+    const std::vector<PhysicalParameters<double>>& layers,
+    const std::vector<double>& thicknesses, double omega, double c) {
+    const double half_wavelength = M_PI * c / omega;
+    bool evanescent = false;
+    for (size_t i = 0; i < layers.size(); ++i) {
+        const auto& layer = layers[i];
+        if (thicknesses[i] > half_wavelength ||
+            computeAdaptiveRayleighSplitCount(layer, thicknesses[i], omega) > 1)
+            return true;
+        if (layer.c44 >= layer.rho * c * c) evanescent = true;
+        else if (evanescent) return true;
+    }
+    return false;
+}
+
+// Flat solid grids only. Reuse the fixed gauge and the same implicit
+// derivative -F_p/F_c for every block. Return an empty vector to request
+// the established dynamic path (including its singular Love fallback).
+inline Eigen::VectorXd interface_row_blocked(
+    const GridModel& model, const Mesher& mesher, const std::vector<int>& node_to_disc,
+    int num_discontinuities, int pair_start, int level,
+    const std::vector<PhysicalParameters<double>>& layers,
+    const std::vector<double>& thicknesses, const PhysicalParameters<double>& halfspace,
+    double omega, double c, WaveType type)
+{
+    constexpr int width = WF_HESSIAN_CHUNK;
+    using AD = ADChunk<width>;
+    const int n = mesher.get_node_count();
+    const int materials = n * 6;
+    const int count = materials + num_discontinuities;
+    const auto weights = interfaceBoundaryWeights(model.is_discontinuity, n, pair_start, level);
+    std::vector<double> gauge;
+    calculateDispersionFunction(layers, thicknesses, halfspace, omega, c, type,
+        NormalizationMode::Vertical, static_cast<Eigen::Matrix<double, 5, 1>*>(nullptr), &gauge);
+    const double slope = exact_dF_dc<AD>(layers, thicknesses, halfspace, omega, c, type, gauge);
+    if (!std::isfinite(slope) || std::abs(slope) < 1e-20) return {};
+
+    const AD w = make_ad_seeded<AD>(omega, width);
+    Eigen::VectorXd row(count);
+    for (int first = 0; first < count; first += width) {
+        const int active = std::min(width, count - first);
+        const auto nodes = seedGridNodeParamBlock<AD>(model.params, first, width, materials);
+        std::vector<AD> depths(n);
+        for (int i = 0; i < n; ++i) {
+            const int disc = node_to_disc[i];
+            const int slot = materials + disc - first;
+            depths[i] = make_ad_seeded<AD>(model.depths[i], width,
+                disc >= 0 && slot >= 0 && slot < active ? slot : -1);
+        }
+        auto [stack, h] = mesher.get_refined_layers_ad_with_depths(level, nodes, depths);
+        const auto hs = mesher.get_halfspace_ad(nodes);
+        AD speed = make_ad_seeded<AD>(c, width);
+        size_t index = 0;
+        const auto state = calculateDispersionFunction(stack, h, hs, w, speed, type,
+            NormalizationMode::Provided, static_cast<Eigen::Matrix<AD, 5, 1>*>(nullptr),
+            &gauge, &index);
+        speed.derivatives() = -state(I24).derivatives() / slope;
+        if (!speed.derivatives().allFinite()) return {};
+        const auto jumps = type == WaveType::Love
+            ? computeBoundaryKernelsLove_T<AD>(stack, h, hs, w, speed)
+            : computeBoundaryKernelsRayleigh_T<AD>(stack, h, hs, w, speed, false);
+        if (static_cast<int>(weights.size()) != jumps.size() + 1)
+            throw std::runtime_error("boundary weight count does not match the level-k stack");
+        Eigen::Matrix<double, width, 1> block = Eigen::Matrix<double, width, 1>::Zero();
+        for (int b = 0; b < jumps.size(); ++b) {
+            if (weights[b + 1] != 0.0) block += weights[b + 1] * jumps(b).derivatives();
+        }
+        row.segment(first, active) = block.head(active);
+    }
+    if (!row.allFinite()) return {};
+    // Convert [rho,A,C,F,L,N] to the public order, leaving depth columns last.
+    row.head(materials) = map_node_vti_gradient_to_kernel_order(
+        model.params, row.head(materials), SensitivityMode::VTI);
+    return row;
+}
+
 // Romberg-extrapolated interface Hessian row via K_d.
 //
 // py_computeInterfaceHessianRowVariational evaluates on ONE refined mesh, which
@@ -2866,6 +2927,28 @@ inline std::vector<double> py_computeInterfaceHessianRowVariationalExtrapolated(
     const int NPN = (sens_mode == SensitivityMode::VTI) ? 6 : 3;
     const int NUM_PARAM_VARS = NPN * N;
     const int NUM_VARS = NUM_PARAM_VARS + num_discontinuities;
+
+    // Only use the blocked path on verified VTI traces. Fall back for
+    // the complete trace if even one mesh requires dynamic propagation.
+    if (phase_velocity_roots && sens_mode == SensitivityMode::VTI && !hasLiquidLayer(params)) {
+        const auto hs = mesher.get_halfspace();
+        std::vector<Eigen::VectorXd> blocks;
+        for (int k = 0; k <= max_level; ++k) {
+            auto [layers, thicknesses] = mesher.get_refined_layers(k);
+            const double c = validated_grid_trace_root(
+                layers, thicknesses, hs, omega, type, k, *phase_velocity_roots);
+            if (type == WaveType::Rayleigh &&
+                needs_rayleigh_derivative_fallback(layers, thicknesses, omega, c)) break;
+            auto row = interface_row_blocked(model, mesher, node_to_disc, num_discontinuities,
+                pair_start, k, layers, thicknesses, hs, omega, c, type);
+            if (row.size() == 0) break;
+            blocks.push_back(std::move(row));
+        }
+        if (static_cast<int>(blocks.size()) == max_level + 1) {
+            const auto out = grid_extrapolation::gradient(blocks, NUM_VARS);
+            return std::vector<double>(out.data(), out.data() + out.size());
+        }
+    }
 
     using ADS = Eigen::AutoDiffScalar<Eigen::VectorXd>;
     auto cst = [&](double v) {
@@ -2968,13 +3051,7 @@ inline std::vector<double> py_computeInterfaceHessianRowVariationalExtrapolated(
         rows.push_back(row_k);
     }
 
-    Eigen::VectorXd out = Eigen::VectorXd::Zero(NUM_VARS);
-    for (int idx = 0; idx < NUM_VARS; ++idx) {
-        std::vector<double> col;
-        col.reserve(rows.size());
-        for (const auto& v : rows) col.push_back(v(idx));
-        out(idx) = neville_extrapolation(col).first;
-    }
+    const auto out = grid_extrapolation::gradient(rows, NUM_VARS);
     return std::vector<double>(out.data(), out.data() + out.size());
 }
 

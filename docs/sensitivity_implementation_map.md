@@ -73,6 +73,28 @@ request. See the [Romberg trace contract](Romberg.md) and the
 
 ## First-order sensitivity kernels
 
+### High-level GRID calls
+
+For a solid GRID without H/V, the standard `compute_kernels` dispatch in
+[`api_impl.hpp`](../src/api_impl.hpp) depends on the requested gradients.
+See [GRID kernel levels](public_api.md#grid-kernel-levels) for the effect
+on convergence and strict mode.
+
+| Request | Implementation | Levels |
+|---|---|---|
+| Phase alone, stiffness interpolation | `computeKernelsVariationalGrid` with trapezoidal Rayleigh or analytical Love integrals | Independent gradient refinement through `max_levels` |
+| Phase alone, velocity interpolation | `try_variational_grid_materials` with analytical integrals and a velocity-node projection | Accepted dispersion trace |
+| Phase and group, either interpolation | `try_variational_grid_materials` with frequency AD for group velocity. Love reuses the phase gradient from that pass. Rayleigh evaluates the phase integral analytically. | Accepted dispersion trace |
+| Group alone, either interpolation | Existing GRID kernel backend with `variational_frequency_ad` | Accepted dispersion trace |
+
+If `needs_rayleigh_derivative_fallback` detects a buried propagating
+region or an under-resolved layer on any mesh,
+`try_variational_grid_materials` defers the whole calculation to the
+existing backend. The [GRID regression tests](../tests/python/test_grid_material_derivatives.py)
+compare both wave types, interpolation methods and the fallback.
+
+### Low-level bindings
+
 | Binding | Model | dc/dp | dU/dp | Extrapolation |
 |---|---|---|---|---|
 | `compute_kernels_ad_grid` | GRID | `AutoDiffScalar<VectorXd>` (six material directions per VTI node), IFT −(dF/dp)/(dF/dc) | `variational_frequency_ad` by default, also `variational` or `full_ad` | Per-level kernels and Neville extrapolation by default |
@@ -141,6 +163,12 @@ kernels are requested, their calculation still uses width P. The
 tests cover this method.
 
 ## Second-order derivatives
+
+The high-level flat interface row on an all-solid stiffness GRID uses
+[`interface_row_blocked`](../src/api_backend.hpp). Each block seeds up to
+16 material and interface directions with the implicit phase derivative
+from the propagator. The Rayleigh guard above selects the dynamic-width
+calculation for the full trace. Spherical rows use nested AD through EFT.
 
 | Binding | Model | Implementation | Extrapolation |
 |---|---|---|---|

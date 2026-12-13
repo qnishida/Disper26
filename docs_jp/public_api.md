@@ -66,7 +66,7 @@ GRIDは `interpolation="stiffness"` または `"velocity"` が必須。同じノ
 | オプション | 既定値 | 用途 |
 |---|---|---|
 | `max_steps` / `tolerance` | 5 / 1e-10 | GRID の分散・曲線・周波数曲率の細分化 |
-| `max_levels` / `derivative_tolerance` | 5 / 1e-6 | GRID 微分の細分化と、対応する演算での外挿 |
+| `max_levels` / `derivative_tolerance` | 5 / 1e-6 | GRID 微分の細分化と誤差判定。[カーネルの要求量](#grid-kernel-levels)により適用範囲が異なる |
 | `root_tolerance` | 1e-12 | 個々のメッシュでの根探索 |
 | `num_sub_layers` | 10 | この設定を取る演算の層内分割数 |
 | `backend` | `"dual"` | 変分 AD Hessian では `"vector"`、`"vector_dyn"` も選べる |
@@ -255,8 +255,8 @@ Python 引数の型や未知のキーワードには `TypeError`、Python 側の
 結果を例外にする。既存バックエンドが独立の誤差推定を返さないHessianなどは
 `convergence="not_evaluated"` とし、収束済みとは表示しない。この場合もstrictでは失敗する。
 
-分散の `relative_error` は位相速度の外挿誤差であり、U/HVの誤差推定ではない。
-`convergence_by_quantity` で量別の状態を確認できる。U/HVを要求した場合は、
+`compute_dispersion` の `relative_error` は位相速度の外挿誤差を推定する。
+`convergence_by_quantity` で量別の状態を確認できる。U または Rayleigh の H/V を要求した場合は、
 位相速度が収束していても全要求量の精度は `not_evaluated` となり、strictは失敗する。
 
 派生計算のOptionsは各呼び出しの設定であり、解のOptionsを暗黙に継承しない。
@@ -312,6 +312,55 @@ A = 2L で VTI 速度座標を選ぶには、eta を含む VTI 速度配列を�
 `Jᵀ H J` に加え、物性写像の2階微分と勾配の項も含める。
 `compute_hessian_reduced(solution, projection)` は縮約パラメータの摂動を弾性定数・密度の摂動に変換する**線形**写像を受け取る。
 非線形写像の曲率項はこの関数の対象外。フルHessianを生成する代替処理は行わない。
+
+GRID の物性 Hessian を繰り返し計算するときは、`Options(backend="vector")` で
+一度に最大 16 方向を微分できる。既定は `"dual"`。モデル間やレベル間の比較では
+同じバックエンドを使う。
+
+<a id="grid-kernel-levels"></a>
+
+### GRID カーネルの細分化レベル
+
+全層が固体の GRID で `compute_kernels` が使う計算法は、`outputs` と補間方法で決まる。
+次の表は `method="standard"` で H/V を省略した場合を示す。
+分散解の採用範囲はレベル 0 から `solution.diagnostics.accepted_level` まで。
+
+| 要求する勾配 | 補間方法 | 使用するレベル | 誤差推定 |
+|---|---|---|---|
+| 位相速度のみ | 弾性定数 | `max_levels` まで。必要なら根を追加計算 | 外挿前の隣接レベルの勾配差 |
+| 位相速度のみ | 速度 | 分散解の採用範囲 | 連続する外挿後の勾配差 |
+| 位相速度と群速度 | 両方 | 分散解の採用範囲 | 各勾配について同じ外挿後の比較 |
+| 群速度のみ | 両方 | 分散解の採用範囲 | `not_evaluated` |
+
+弾性定数補間で位相速度だけを要求すると、相対変化が `derivative_tolerance` を下回るか
+増加に転じた時点で細分化を止める。Rayleigh の位相速度勾配の層内積分には、
+単独要求で台形積分、群速度との同時要求で解析積分を使う。このため群速度を追加すると、
+粗いメッシュでは位相速度勾配の値が変わることがあり、細かいメッシュでも収束判定が異なる場合がある。
+この位相単独経路で `max_levels=0` を指定すると、`relative_error` は初期値の 1.0 のままになる。
+このため許容値が 1.0 以上だとレベル間の比較をせずに strict 判定を通る場合がある。
+
+分散解の採用範囲を使う計算では、`max_levels` で範囲を延長・短縮しない。
+以前の呼び出しで保存した追加レベルも使わない。`derivative_tolerance` は計算後の判定に使う。
+基底変換前の補間座標で各勾配を比較し、相対変化の最大値を `relative_error` に返す。
+各量の判定は `convergence_by_quantity` で確認できる。
+
+選択した経路は `diagnostics.method` に記録される。Rayleigh の同時要求と速度補間の位相単独要求では、
+いずれかのメッシュで次の条件の一方でも成り立つと、全レベルで従来の AD 経路を使う。
+
+- `Vsv >= c` の層の下に `Vsv < c` の層がある。
+- S 波の波長と水平波長の短い方の半分、すなわち `0.5 * period * min(Vsv, c)` を超える厚さの層がある。
+
+ここで `Vsv = sqrt(L / rho)`、`c` はそのメッシュでの位相速度を表す。
+flat の界面 Hessian 行にも同じ判定を適用する。元のメッシュを保つため、
+粗い層分割に起因する誤差は残る。物性勾配は `method="ad"` で伝播の AD を明示的に選べる。
+
+許容値を満たさない場合は `not_converged` となり、Python は `ConvergenceWarning` を発行する。
+分散解の採用範囲を使う計算で 1 レベルしかない場合や AD に切り替えた場合は、
+`not_evaluated` となり収束警告は出ない。`strict=True` ではどちらも
+コード `not_converged` の `Error` となる。群速度勾配の値が同じでも、
+単独要求では誤差推定が得られず、同時要求では strict で成功する場合がある。
+
+### 対応する演算
 
 | 操作 | 対応 |
 |---|---|

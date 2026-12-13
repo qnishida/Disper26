@@ -1,5 +1,6 @@
 #include <cassert>
 #include <cmath>
+#include <cstring>
 #include <iostream>
 #include <limits>
 #include <string>
@@ -44,6 +45,18 @@ RombergResult run_trace(
 
 int main()
 {
+    // Verify the in-place recurrence, the largest fixed tableau and its
+    // general fallback against the original scalar algorithm, including L0.
+    std::vector<double> column;
+    for (int levels = 0; levels <= 18; ++levels) {
+        const double reference = neville_extrapolation(column).first;
+        const double value = grid_extrapolation::value(column.size(),
+            [&](size_t i) { return column.at(i); });
+        if (std::memcmp(&reference, &value, sizeof(double)) != 0)
+            throw std::runtime_error("Grid extrapolation changed the scalar result");
+        column.push_back(std::cos(levels + 0.5) / (levels + 1));
+    }
+
     // Residual-aware callers reuse Brent's already evaluated f(root).  The
     // optional output must not add a fourth function evaluation here.
     int brent_calls = 0;

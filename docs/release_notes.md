@@ -1,5 +1,8 @@
 # Unreleased
 
+- Reduced allocation and basis conversion costs for GRID Hessians. The default material Hessian backend remains `dual`.
+- Accelerated standard solid GRID material kernels for joint phase and group requests and for phase alone on velocity grids. These paths use the accepted dispersion levels regardless of `max_levels`. They now estimate convergence per gradient. Python emits `ConvergenceWarning` when an estimate misses `derivative_tolerance`. Strict mode can now succeed if all gradients converge. A single accepted level or an AD fallback still fails strict mode. See [GRID kernel levels](public_api.md#grid-kernel-levels).
+- Flat solid interface Hessian rows now process derivative directions in blocks. Rayleigh interface rows and the accelerated material kernels retain the previous calculation on meshes with buried propagating regions or thick layers relative to the wavelength.
 - Stabilized analytical Love-wave energies and variational derivatives in thick evanescent layers. Love interface gradients now use physical boundary states and analytical normalization. Python and C++ users can inspect a saved mesh with `compute_love_normalization_diagnostics`. The phase search and mode counter are unchanged.
 - Accelerated Rayleigh and Love phase-velocity dispersion solves and mode counting while preserving double-precision accuracy, API signatures, and Romberg convergence contracts:
   - Replaced the remaining automatic-differentiation generator call in the Rayleigh mode counter with closed-form real 5x5 solid and 2x2 fluid generators, eliminated per-substep heap allocations, added cubic Bezier convex-hull early exit and lazy conjugate evaluation, and switched solid/fluid substep counts to dimensionless phase and decay scaling.

@@ -217,7 +217,15 @@ def compute_kernels(solution: ModeSolution, *, basis: str,
     (Lambda, Mu, Rho). VTI bases are velocity_vti, log_velocity_vti and
     stiffness_vti. The aliases isotropic and stiffness select velocity_iso and
     stiffness_vti, respectively. Derivative options use per-call defaults,
-    and the solution retains its root settings. Check get_capabilities for the operations supported by the model.
+    and the solution retains its root settings.
+
+    On a solid GRID with method="standard", phase alone on a stiffness
+    grid can refine through max_levels. Joint phase and group gradients
+    and phase alone on a velocity grid use the accepted dispersion levels
+    regardless of max_levels. Inspect diagnostics.convergence_by_quantity
+    before comparing requests. Strict mode requires a converged status.
+    For phase alone on a stiffness grid, max_levels=0 uses the initial
+    relative error of 1.0 because there is no pair of levels to compare.
     """
     return _checked(_api.compute_kernels(solution, basis, outputs, _options(options)))
 
