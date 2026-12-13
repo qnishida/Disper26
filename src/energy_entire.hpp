@@ -169,6 +169,30 @@ bool love_moments(const PhysicalParameters<T>& p,T h,T w,T k,
     return true;
 }
 
+// For nu*h > 1/2 use two decaying solutions, one from each end.
+// Reconstructing the growing amplitude at the top instead can multiply
+// a roundoff error in that amplitude by exp(2*nu*h) in the energy.
+// Both endpoints must be expressed in the same amplitude scale.
+template<class T, class Value>
+void love_endpoint_moments(const T& nu, const T& h, const Value& top,
+                           const Value& bottom, Value& u2, Value& du2) {
+    using std::exp;
+    const T x = nu * h;
+    const T r = exp(-x);
+    T denom;
+    if constexpr (std::is_same_v<T, double>)
+        denom = -std::expm1(-2.0 * x);
+    else
+        denom = (1.0 - r) * (1.0 + r);
+    const Value a = (top - r * bottom) / denom;
+    const Value b = (bottom - r * top) / denom;
+    const T weight = denom / (2.0 * nu);
+    const Value diagonal = weight * (a * a + b * b);
+    const Value cross = (2.0 * h * r) * a * b;
+    u2 = diagonal + cross;
+    du2 = (nu * nu) * (diagonal - cross);
+}
+
 template<class T>
 void rayleigh_moments(const PhysicalParameters<T>& p,T h,T w,T k,
     const std::array<typename ComplexType<T>::type,4>& y,

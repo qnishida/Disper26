@@ -65,7 +65,7 @@ std::complex<T> integrate_exp(std::complex<T> nu_sum, T d) {
 
 template <typename T>
 EnergyIntegralResult<T> computeLoveEnergyIntegrals_Analytical(
-    const std::vector<LoveEigenfunctionPoint<T>>& eigenfunctions, // Only used for y_top at each layer
+    const std::vector<LoveEigenfunctionPoint<T>>& eigenfunctions,
     const std::vector<PhysicalParameters<T>>& layers,
     const std::vector<T>& thicknesses,
     const PhysicalParameters<T>& halfSpaceParams,
@@ -82,9 +82,11 @@ EnergyIntegralResult<T> computeLoveEnergyIntegrals_Analytical(
 
     size_t cursor = 0;
     T top_depth = 0;
+    const auto* boundary = &boundary_sample(eigenfunctions, top_depth, cursor);
     for (size_t i = 0; i < layers.size(); ++i) {
-        const auto& pt = boundary_sample(eigenfunctions, top_depth, cursor);
+        const auto& pt = *boundary;
         top_depth += thicknesses[i];
+        boundary = &boundary_sample(eigenfunctions, top_depth, cursor);
         CT uy_top = pt.uy;
         // Convert the public upward stress to the local depth-derivative stress
         // used by E. Without this sign, nonzero interface tractions exchange
@@ -100,6 +102,31 @@ EnergyIntegralResult<T> computeLoveEnergyIntegrals_Analytical(
             res.I2+=(p.c44*du2+k_sq*p.c66*u2).real();
             res.I3+=(p.c66*u2).real();
             continue;
+        }
+
+        const T n = (p.c66*k*k - p.rho*omega*omega) / p.c44;
+        if (get_val(n) > 0.0) {
+            // Low-level callers can supply an isolated top state (the lower
+            // sample then describes only the halfspace). Keep that initial
+            // value problem when the scaled transfer identity does not hold.
+            using std::exp;
+            using std::sqrt;
+            const T nu = sqrt(n);
+            const T r = exp(-nu * d);
+            // Test the transfer identity multiplied by 2 exp(-nu*d).
+            // Allow loss of up to half the significand in the supplied
+            // fields without dividing by a displacement near a node.
+            const CT a = (1.0 + r*r) * pt.uy;
+            const CT b = (1.0 - r*r) * pt.tyz / (p.c44 * nu);
+            const CT c = (2.0 * r) * boundary->uy;
+            const double scale = std::abs(a) + std::abs(b) + std::abs(c);
+            if (std::abs(a - b - c) <= std::sqrt(std::numeric_limits<double>::epsilon()) * scale) {
+                disper26_energy::love_endpoint_moments(nu, d, pt.uy, boundary->uy, u2, du2);
+                res.I1 += p.rho * u2.real();
+                res.I2 += (p.c44 * du2 + k_sq * p.c66 * u2).real();
+                res.I3 += p.c66 * u2.real();
+                continue;
+            }
         }
 
         // For SH motion in a VTI layer, L*u_zz = (N*k^2 - rho*omega^2)*u.
@@ -220,7 +247,7 @@ EnergyIntegralResult<T> computeLoveEnergyIntegrals_Analytical(
     
     // Finding y_top_half
     {
-        const auto& pt = boundary_sample(eigenfunctions, top_depth, cursor);
+        const auto& pt = *boundary;
         CT uy0 = pt.uy;
         CT tyz0 = pt.tyz;
         PhysicalParameters<T> p = halfSpaceParams;

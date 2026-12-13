@@ -1627,19 +1627,20 @@ std::vector<LoveEigenfunctionPoint<T>> computeLoveEigenfunctions(
 
     // Downward pass A(-delta_depth) from the surface boundary condition.
     // Stored depths increase downward while the SH coordinate increases upward.
-    // At every original
-    // layer boundary reset traction from the upward state ratio, suppressing
-    // roundoff excitation of the non-physical growing solution.
+    // Below the surface cap reset traction at physical boundaries using
+    // the upward ratio to suppress excitation of the growing solution.
     Eigen::Matrix<CT, 2, 1> state;
     state(0) = unit_displacement;
     state(1) = CT(zero, zero);
     T currentDepth = T(0.0);
     results.push_back({currentDepth, state(0), state(1)});
 
+    bool in_surface_cap = true;
     for (int i = 0; i < nLayers; ++i) {
         const auto& p = layers[i];
         T thickness = thicknesses[i];
         T nu_sq = (p.c66 * k * k - p.rho * omega * omega) / p.c44;
+        in_surface_cap = in_surface_cap && get_val(nu_sq) >= 0.0;
         int adaptive_sub_layers = numSubLayers;
         const double argument = std::sqrt(std::max(0.0, get_val(nu_sq))) * get_val(thickness);
         if (!(argument <= 40.0 * 4096))
@@ -1653,8 +1654,7 @@ std::vector<LoveEigenfunctionPoint<T>> computeLoveEigenfunctions(
         // bottom impedance and match its amplitude once at the top.
         const double u_top = get_val(state(0).real()), tau_top = get_val(state(1).real());
         const bool decreasing = (u_top > 0.0 && tau_top > 0.0) || (u_top < 0.0 && tau_top < 0.0);
-        const bool from_bottom = decreasing &&
-            2.0 * argument >= -std::log(std::numeric_limits<double>::epsilon());
+        const bool from_bottom = decreasing && argument > 0.5;
         T nu_r, eta, denominator;
         CT amplitude;
         Eigen::Matrix<T,2,2> step;
@@ -1684,7 +1684,10 @@ std::vector<LoveEigenfunctionPoint<T>> computeLoveEigenfunctions(
                 state = next;
             }
             currentDepth += dz;
-            if (j == adaptive_sub_layers) {
+            // Within a split evanescent cap the downward solution is stable.
+            // Replacing its traction by the upward ratio would amplify the
+            // root's rounding error before we reach the propagating layer.
+            if (j == adaptive_sub_layers && !in_surface_cap) {
                 const CT u_match = boundary[i + 1](0);
                 if (complex_magnitude(u_match) > 1e-20) {
                     state(1) = boundary[i + 1](1) / u_match * state(0);
