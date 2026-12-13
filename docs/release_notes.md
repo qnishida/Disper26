@@ -1,5 +1,6 @@
 # Unreleased
 
+- Inversion Phase 1 now shares verified level roots across derivatives and projects eligible flat interface Hessian rows directly into the reduced basis. Existing Phase 1 caches are recomputed once. Phase 3 reuses workers within each LM run and uses analytical variational phase gradients on eligible flat solid grids. [Inversion derivatives](sensitivity_implementation_map.md#the-grid-phase-velocity-jacobian-in-inversion) describes the AD fallbacks.
 - Reduced allocation and basis conversion costs for GRID Hessians. The default material Hessian backend remains `dual`.
 - Accelerated standard solid GRID material kernels for joint phase and group requests and for phase alone on velocity grids. These paths use the accepted dispersion levels regardless of `max_levels`. They now estimate convergence per gradient. Python emits `ConvergenceWarning` when an estimate misses `derivative_tolerance`. Strict mode can now succeed if all gradients converge. A single accepted level or an AD fallback still fails strict mode. See [GRID kernel levels](public_api.md#grid-kernel-levels).
 - Flat solid interface Hessian rows now process derivative directions in blocks. Rayleigh interface rows and the accelerated material kernels retain the previous calculation on meshes with buried propagating regions or thick layers relative to the wavelength.

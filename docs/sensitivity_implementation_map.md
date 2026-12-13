@@ -229,6 +229,23 @@ production Jacobian at those points. Skipped points report NaN for the check
 and evaluate the required depth gradient separately.
 See [choosing depth coordinates](public_api.md#grid-depth-coordinates).
 
+Phase 1 traces each wave and mode in increasing frequency order, retaining
+the original periods. The same pool then evaluates derivatives in observation
+order on those verified level roots. Extra roots required by the Hessian
+do not extend the accepted phase prefix. The cache key includes the grid,
+discontinuity flags, observations, solver settings and trace policy.
+On eligible flat solid grids the reduced interface row seeds the material
+basis and the selected depth directly. The last column moves both nodes
+of the pair. Guarded traces use the full row followed by projection.
+
+Phase 3 uses the accepted roots for each LM Jacobian. On flat solid grids
+it uses analytical energy integrals for both material and interface
+gradients, including single-level solves. Spherical geometry, Rayleigh
+meshes requiring subdivision or containing a buried propagating region,
+and requests for group or H/V kernels retain propagation AD.
+The LM pool lasts for one landing. Each trial supplies a fresh model and
+velocity hints, and line searches evaluate only the forward problem.
+
 ```text
 G_hess = gradient_log(model0, res["g_a_variational"])
 J[i] = project_gradient(G_hess, basis, model=model0)

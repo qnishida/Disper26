@@ -31,7 +31,7 @@ from .depth_hessian import depth_backend_config
 from .engine import ForwardEngine
 from .linearized import eigen_analysis, gauss_newton, linearized_map
 from .model import ForwardGridModel, InversionBasis
-from .parallel import map_over_data
+from .parallel import _map_phase1, map_over_data
 from .physics import check_stiffness_posdef
 from .priors import PriorCovariance
 from .surrogate import QuadraticSurrogate
@@ -41,7 +41,8 @@ def _config_hash(model: ForwardGridModel, basis: InversionBasis, dataset: Datase
                  engine_kwargs: dict, depth_validation_step_km: float | None = None,
                  ad_kernel_every: int = 1, reduced_hessian: bool = True) -> str:
     h = hashlib.sha256()
-    for arr in (model.depths, model.rho, model.vph, model.vpv, model.vsh, model.vsv, model.eta):
+    for arr in (model.depths, model.rho, model.vph, model.vpv, model.vsh, model.vsv, model.eta,
+                model.is_discontinuity):
         h.update(np.ascontiguousarray(arr).tobytes())
     h.update(json.dumps(model.refinement_policy.describe(), sort_keys=True).encode())
     h.update(np.ascontiguousarray(basis.inv_depths).tobytes())
@@ -67,7 +68,7 @@ def _config_hash(model: ForwardGridModel, basis: InversionBasis, dataset: Datase
     cache_engine = dict(engine_kwargs)
     cache_engine.setdefault("initial_root_window_frac", 1e-3)
     cache_engine.setdefault("confirmation_max_scan_level", 5)
-    cache_engine["phase1_root_trace_policy"] = "group_velocity_v1"
+    cache_engine["phase1_root_trace_policy"] = "verified_level_roots_v2"
     h.update(json.dumps(cache_engine, sort_keys=True).encode())
     # Only perturbed away from the default so that caches written before this
     # knob existed stay valid. A thinned run has NaN in `consistency` where a
@@ -182,16 +183,11 @@ def run_phase1(
                     and result.meta.get("reduced_hessian") == reduced_hessian):
                 return result
 
-    # Build one branch-verified reference trace before the per-datum process
-    # pool.  The pool keeps Phase 1 parallel while every kernels/Hessian call
-    # starts from a root on the intended branch.
-    trace_engine = ForwardEngine(**engine_kwargs)
-    root_hints = trace_engine.trace_dataset(model0, dataset.data)
     depth_config = depth_backend_config(
         basis, validation_step_km=depth_validation_step_km
     )
-    results = map_over_data(
-        model0, dataset.data, c_hints=root_hints, want_hessian=True,
+    results, trace_counts = _map_phase1(
+        model0, dataset.data,
         processes=processes, engine_kwargs=engine_kwargs,
         depth_config=depth_config,
         reduced_hessian=reduced_hessian, basis=basis,
@@ -292,9 +288,9 @@ def run_phase1(
             "ad_kernel_every": ad_kernel_every,
             "dataset": dataset.to_json(),
             "root_trace": {
-                "n_data": int(root_hints.size),
-                "mode_count_calls": int(trace_engine.counters["count"]),
-                "forward_calls": int(trace_engine.counters["forward"]),
+                "n_data": n_data,
+                "mode_count_calls": int(trace_counts["count"]),
+                "forward_calls": int(trace_counts["forward"]),
             },
             "branch_confirmation": [
                 {

@@ -13,16 +13,18 @@ recorded per datum rather than silently contaminating the fit.
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from dataclasses import dataclass, field
+from functools import partial
 
 import numpy as np
 from scipy.linalg import cho_factor, cho_solve, solve_triangular
 
 from .data import DatasetSpec, ObservationCovariance
-from .derivatives import gradient_log, kernels_to_stiffness_gradient, project_gradient
 from .depth_hessian import depth_backend_config, make_depth_backend
 from .engine import BranchError, ForwardEngine
 from .model import InversionBasis
+from .parallel import _landing_datum, _landing_pool
 from .physics import check_stiffness_posdef
 from .priors import PriorCovariance
 
@@ -86,6 +88,7 @@ class LMOptimizer:
         self.lambda0 = lambda0
         self.processes = processes
         self.engine_kwargs = engine_kwargs or {}
+        self._pool = None
         self._pool_calls = 0  # forward+kernel calls made inside pool workers
         self._depth_config = depth_backend_config(basis)
         self._depth_backend = make_depth_backend(
@@ -108,67 +111,27 @@ class LMOptimizer:
         if not check_stiffness_posdef(model).ok:
             return None, None, ["posdef"]
         n_data = len(self.dataset)
+        tasks = [(d, None if c_hints is None else float(c_hints[i]))
+                 for i, d in enumerate(self.dataset.data)]
+        evaluate = partial(_landing_datum, model, with_jacobian)
         if self.processes > 1:
-            from .parallel import map_over_data
-
-            results = map_over_data(
-                model,
-                self.dataset.data,
-                c_hints=c_hints,
-                want_hessian=False,
-                want_kernels=with_jacobian,
-                processes=self.processes,
-                engine_kwargs=self.engine_kwargs,
-                depth_config=self._depth_config,
-                basis=self.basis,
-            )
-            failures = [res["failed"] for res in results if "failed" in res]
-            if failures:
-                return None, None, failures
-            self._pool_calls += n_data
-            c_pred = np.asarray([res["c"] for res in results])
-            if not np.all(np.isfinite(c_pred)):
-                return None, None, ["nonfinite_forward"]
-            J = None
-            if with_jacobian:
-                J = np.empty((n_data, self.basis.n_params))
-                for i, res in enumerate(results):
-                    if self._depth_backend is not None:
-                        J[i] = res["g_inv_kernel"]
-                    else:
-                        J[i] = project_gradient(
-                            gradient_log(model, res["g_a_ad"]), self.basis, model=model
-                        )
-                if not np.all(np.isfinite(J)):
-                    return None, None, ["nonfinite_jacobian"]
-            return c_pred, J, []
-
-        c_pred = np.empty(n_data)
-        J = np.empty((n_data, self.basis.n_params)) if with_jacobian else None
-        failures = []
-        for i, datum in enumerate(self.dataset.data):
-            hint = None if c_hints is None else float(c_hints[i])
-            try:
-                if with_jacobian:
-                    solution, kernels = self.engine.phase_velocity_with_kernels(
-                        model, datum, c_hint=hint,
-                        include_interface_depths=self._depth_backend is not None or model.refinement_policy.kind == "flat",
-                    )
-                    g_a = kernels_to_stiffness_gradient(kernels, model.n_nodes)
-                    if self._depth_backend is not None:
-                        J[i] = self._depth_backend.gradient_row(model, kernels)
-                    else:
-                        J[i] = project_gradient(
-                            gradient_log(model, g_a), self.basis, model=model
-                        )
-                else:
-                    solution = self.engine.phase_velocity(model, datum, c_hint=hint)
-                c_pred[i] = solution.c
-            except BranchError:
-                failures.append(datum.label())
-                c_pred[i] = np.nan
+            # A standalone prediction owns its pool. During run() every
+            # prediction borrows the same pool, including rejected trials.
+            context = nullcontext(self._pool) if self._pool is not None else self._new_pool()
+            with context as pool:
+                # Adjacent short-period data can all need propagation AD.
+                # Balance these expensive rows individually across workers.
+                results = pool.map(evaluate, tasks, chunksize=1 if with_jacobian else None)
+        else:
+            results = [evaluate(task, engine=self.engine, basis=self.basis, depth=self._depth_backend)
+                       for task in tasks]
+        failures = [label for _, _, label in results if label is not None]
         if failures:
             return None, None, failures
+        if self.processes > 1:
+            self._pool_calls += n_data
+        c_pred = np.asarray([c for c, _, _ in results])
+        J = np.asarray([row for _, row, _ in results]) if with_jacobian else None
         if not np.all(np.isfinite(c_pred)):
             return None, None, ["nonfinite_forward"]
         if with_jacobian and not np.all(np.isfinite(J)):
@@ -194,7 +157,20 @@ class LMOptimizer:
 
     # -- main loop ------------------------------------------------------------
 
+    def _new_pool(self):
+        return _landing_pool(self.processes, self.engine_kwargs, self._depth_config, self.basis)
+
     def run(self, dm0: np.ndarray, c_hints: np.ndarray = None) -> LandingResult:
+        if self.processes <= 1:
+            return self._run(dm0, c_hints)
+        with self._new_pool() as pool:
+            self._pool = pool
+            try:
+                return self._run(dm0, c_hints)
+            finally:
+                self._pool = None
+
+    def _run(self, dm0, c_hints):
         self._pool_calls = 0
         calls_before = self.engine.counters["forward"] + self.engine.counters["kernels"]
         dm = np.asarray(dm0, dtype=float).copy()

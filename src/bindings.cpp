@@ -1465,6 +1465,73 @@ py::dict py_computePhaseVelocityHessianWeakFormLove_Grid_Reduced(
     return out;
 }
 
+// LM needs the derivative of the accepted phase prefix, including coarse
+// meshes. Use the analytical integral on each mesh, without the independent
+// stopping rule of compute_kernels_variational_grid. None requests propagation
+// AD on the same roots. Invalid traces must still raise.
+static std::optional<std::pair<Eigen::VectorXd, double>> inversion_phase_gradient(
+    const std::vector<double>& depths,
+    const std::vector<PhysicalParameters<double>>& params,
+    const std::vector<bool>& flags, double period, const std::string& wave,
+    double c, const std::vector<double>& roots, int last, int pair_start)
+{
+    require_non_gravitating_derivatives(params);
+    validate_trace_phase_identity(roots, last, c);
+    GridModel model;
+    model.depths = depths;
+    model.params = params;
+    model.is_discontinuity = flags;
+    model.require_valid();
+    if (pair_start != -1 && (pair_start < 0 ||
+        pair_start >= static_cast<int>(flags.size()) || !flags[pair_start])) {
+        throw std::invalid_argument("Expected the first node of an interface pair");
+    }
+    if (hasLiquidLayer(params)) return std::nullopt;
+    Mesher mesher(model);
+    const auto hs = mesher.get_halfspace();
+    const auto type = parseWaveType(wave);
+    const double omega = 2.0 * M_PI / period;
+    std::vector<Eigen::VectorXd> rows;
+    std::vector<double> depth;
+    for (int k = 0; k <= last; ++k) {
+        auto [layers, h] = mesher.get_refined_layers(k);
+        const double root = validated_grid_trace_root(layers, h, hs, omega, type, k, roots);
+        if (type == WaveType::Rayleigh &&
+            needs_rayleigh_derivative_fallback(layers, h, omega, root)) return std::nullopt;
+        try {
+            const auto g = type == WaveType::Love
+                ? computeVariationalGradientLove_T<double>(
+                    layers, h, hs, omega, root, SensitivityMode::VTI, true, 1)
+                : computeVariationalGradientRayleigh_T<double>(
+                    layers, h, hs, omega, root, SensitivityMode::VTI, 1, true, false);
+            if (!g.allFinite()) return std::nullopt;
+            rows.push_back(mesher.apply_sublayer_grad_to_node(k, g, 6));
+            if (pair_start >= 0) {
+                // Match the material kernel's analytical normalization even
+                // on a single coarse level. Both nodes move together.
+                const auto jumps = type == WaveType::Love
+                    ? computeBoundaryKernelsLove_T<double>(layers, h, hs, omega, root)
+                    : computeBoundaryKernelsRayleigh_T<double>(layers, h, hs, omega, root, true);
+                const auto weights = interfaceBoundaryWeights(
+                    flags, mesher.get_node_count(), pair_start, k);
+                if (weights.size() != static_cast<size_t>(jumps.size()) + 1)
+                    throw std::invalid_argument("Interface weights do not match the root mesh");
+                double dz = 0.0;
+                for (int b = 0; b < jumps.size(); ++b) {
+                    if (weights[b + 1] != 0.0) dz += weights[b + 1] * jumps(b);
+                }
+                depth.push_back(dz);
+            }
+        } catch (const std::runtime_error&) {
+            return std::nullopt;
+        }
+    }
+    auto result = grid_extrapolation::gradient(rows, 6 * mesher.get_node_count());
+    const double dz = depth.empty() ? 0.0 : neville_extrapolation(depth).first;
+    if (!result.allFinite() || !std::isfinite(dz)) return std::nullopt;
+    return std::make_pair(std::move(result), dz);
+}
+
 // Standalone GRID x variational x 1st-order entry point (docs/naming_convention.md
 // SS7.3, "space GRID x variational x 1st order"). Until now this quantity was only
 // reachable as the gradient_node byproduct of the *_grid_reduced Hessian calls.
@@ -2202,6 +2269,16 @@ PYBIND11_MODULE(disper26py, m) {
           py::arg("phase_velocity_roots") = py::none(),
           py::arg("phase_accepted_level") = -1,
           "Deprecated alias. Use compute_interface_gradient_variational_grid.");
+    m.def("_inversion_phase_gradient", &inversion_phase_gradient);
+    m.def("_inversion_interface_row", [](
+        const std::vector<double>& depths,
+        const std::vector<PhysicalParameters<double>>& params,
+        const std::vector<bool>& flags, double period, const std::string& wave,
+        double c, int disc, int level, const std::vector<double>& roots,
+        const Eigen::MatrixXd& basis) {
+        return interface_row_extrapolated(depths, params, flags, period, wave,
+            c, disc, level, "VTI", roots, level, &basis);
+    });
     m.def("compute_interface_hessian_row_variational_ad_grid_extrapolated",
           &py_computeInterfaceHessianRowVariationalExtrapolated,
           py::arg("depths"), py::arg("params"), py::arg("is_discontinuity"),

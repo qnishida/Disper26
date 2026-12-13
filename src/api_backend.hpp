@@ -2803,13 +2803,17 @@ inline Eigen::VectorXd interface_row_blocked(
     int num_discontinuities, int pair_start, int level,
     const std::vector<PhysicalParameters<double>>& layers,
     const std::vector<double>& thicknesses, const PhysicalParameters<double>& halfspace,
-    double omega, double c, WaveType type)
+    double omega, double c, WaveType type,
+    const Eigen::MatrixXd* material_basis = nullptr)
 {
     constexpr int width = WF_HESSIAN_CHUNK;
     using AD = ADChunk<width>;
     const int n = mesher.get_node_count();
     const int materials = n * 6;
-    const int count = materials + num_discontinuities;
+    // The reduced basis reserves its final column for the chosen interface.
+    // Both members of that pair move. All other depth coordinates stay fixed.
+    const int count = material_basis ? static_cast<int>(material_basis->cols())
+                                     : materials + num_discontinuities;
     const auto weights = interfaceBoundaryWeights(model.is_discontinuity, n, pair_start, level);
     std::vector<double> gauge;
     calculateDispersionFunction(layers, thicknesses, halfspace, omega, c, type,
@@ -2821,11 +2825,15 @@ inline Eigen::VectorXd interface_row_blocked(
     Eigen::VectorXd row(count);
     for (int first = 0; first < count; first += width) {
         const int active = std::min(width, count - first);
-        const auto nodes = seedGridNodeParamBlock<AD>(model.params, first, width, materials);
+        const auto nodes = material_basis
+            ? seedGridNodeParamBlockFromJacobian<AD>(model.params, *material_basis, first, width, count)
+            : seedGridNodeParamBlock<AD>(model.params, first, width, materials);
         std::vector<AD> depths(n);
         for (int i = 0; i < n; ++i) {
             const int disc = node_to_disc[i];
-            const int slot = materials + disc - first;
+            const int slot = material_basis
+                ? (disc == node_to_disc[pair_start] ? count - 1 - first : -1)
+                : materials + disc - first;
             depths[i] = make_ad_seeded<AD>(model.depths[i], width,
                 disc >= 0 && slot >= 0 && slot < active ? slot : -1);
         }
@@ -2850,6 +2858,7 @@ inline Eigen::VectorXd interface_row_blocked(
         row.segment(first, active) = block.head(active);
     }
     if (!row.allFinite()) return {};
+    if (material_basis) return row;
     // Convert [rho,A,C,F,L,N] to the public order, leaving depth columns last.
     row.head(materials) = map_node_vti_gradient_to_kernel_order(
         model.params, row.head(materials), SensitivityMode::VTI);
@@ -2874,7 +2883,7 @@ inline Eigen::VectorXd interface_row_blocked(
 // Returns d(dc/dz_j)/dp for every node variable in the variable order of
 // compute_dispersion_romberg_with_kernels; entry NUM_PARAM_VARS + j is the
 // diagonal d^2c/dz_j^2.
-inline std::vector<double> py_computeInterfaceHessianRowVariationalExtrapolated(
+inline std::vector<double> interface_row_extrapolated(
     const std::vector<double>& depths,
     const std::vector<PhysicalParameters<double>>& params,
     const std::vector<bool>& is_discontinuity,
@@ -2884,8 +2893,9 @@ inline std::vector<double> py_computeInterfaceHessianRowVariationalExtrapolated(
     int discontinuity_index,
     int max_level,
     std::string sensitivity_mode_str,
-    const std::optional<std::vector<double>>& phase_velocity_roots = std::nullopt,
-    int phase_accepted_level = -1
+    const std::optional<std::vector<double>>& phase_velocity_roots,
+    int phase_accepted_level,
+    const Eigen::MatrixXd* material_basis
 ) {
     require_non_gravitating_derivatives(params);
     if (phase_velocity_roots) {
@@ -2928,6 +2938,11 @@ inline std::vector<double> py_computeInterfaceHessianRowVariationalExtrapolated(
     const int NUM_PARAM_VARS = NPN * N;
     const int NUM_VARS = NUM_PARAM_VARS + num_discontinuities;
 
+    if (material_basis && (material_basis->rows() != 6 * N || material_basis->cols() < 1 ||
+        !material_basis->allFinite() || !material_basis->rightCols(1).isZero(0.0))) {
+        throw std::invalid_argument("Expected a finite node-VTI basis with a zero final depth column");
+    }
+
     // Only use the blocked path on verified VTI traces. Fall back for
     // the complete trace if even one mesh requires dynamic propagation.
     if (phase_velocity_roots && sens_mode == SensitivityMode::VTI && !hasLiquidLayer(params)) {
@@ -2940,15 +2955,17 @@ inline std::vector<double> py_computeInterfaceHessianRowVariationalExtrapolated(
             if (type == WaveType::Rayleigh &&
                 needs_rayleigh_derivative_fallback(layers, thicknesses, omega, c)) break;
             auto row = interface_row_blocked(model, mesher, node_to_disc, num_discontinuities,
-                pair_start, k, layers, thicknesses, hs, omega, c, type);
+                pair_start, k, layers, thicknesses, hs, omega, c, type, material_basis);
             if (row.size() == 0) break;
             blocks.push_back(std::move(row));
         }
         if (static_cast<int>(blocks.size()) == max_level + 1) {
-            const auto out = grid_extrapolation::gradient(blocks, NUM_VARS);
+            const auto out = grid_extrapolation::gradient(blocks, blocks.front().size());
             return std::vector<double>(out.data(), out.data() + out.size());
         }
     }
+    // Request the original full row and Python pullback for guarded traces.
+    if (material_basis) return {};
 
     using ADS = Eigen::AutoDiffScalar<Eigen::VectorXd>;
     auto cst = [&](double v) {
@@ -3053,6 +3070,20 @@ inline std::vector<double> py_computeInterfaceHessianRowVariationalExtrapolated(
 
     const auto out = grid_extrapolation::gradient(rows, NUM_VARS);
     return std::vector<double>(out.data(), out.data() + out.size());
+}
+
+inline std::vector<double> py_computeInterfaceHessianRowVariationalExtrapolated(
+    const std::vector<double>& depths,
+    const std::vector<PhysicalParameters<double>>& params,
+    const std::vector<bool>& is_discontinuity,
+    double period, std::string wave_type_str, double c_root, int discontinuity_index,
+    int max_level, std::string sensitivity_mode_str,
+    const std::optional<std::vector<double>>& phase_velocity_roots = std::nullopt,
+    int phase_accepted_level = -1)
+{
+    return interface_row_extrapolated(depths, params, is_discontinuity, period,
+        wave_type_str, c_root, discontinuity_index, max_level, sensitivity_mode_str,
+        phase_velocity_roots, phase_accepted_level, nullptr);
 }
 
 // First-order interface-depth gradient dc/dz on a GRID mesh, Neville-

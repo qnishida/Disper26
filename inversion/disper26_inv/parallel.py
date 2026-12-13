@@ -1,24 +1,27 @@
 """Process-pool evaluation of per-datum forward/kernel/Hessian tasks.
 
 The bindings hold the GIL (probe 2026-07-12: 4-thread speedup x0.6), so
-parallelism uses multiprocessing. Payloads are plain arrays/tuples; pybind
+parallelism uses multiprocessing. Payloads use arrays and Python records. Native
 objects (PhysicalParameters, SensitivityKernel) never cross the pool boundary
 — workers convert results to numpy via derivatives helpers before returning.
 """
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 import multiprocessing as mp
 
 import numpy as np
 
 from .derivatives import (
     basis_node_jacobian,
+    gradient_log,
     hessian_result_to_node_arrays,
     kernels_to_stiffness_gradient,
+    project_gradient,
     reduced_result_to_node_gradient,
 )
-from .depth_hessian import make_depth_backend
+from .depth_hessian import VariationalAdDepthHessianBackend, make_depth_backend
 from .engine import BranchError, Datum, ForwardEngine
 from .model import ForwardGridModel
 
@@ -40,9 +43,8 @@ def _model_payload(model: ForwardGridModel) -> dict:
     }
 
 
-def _init_worker(model_payload: dict, engine_kwargs: dict, depth_config: dict = None, basis=None):
+def _init_evaluator(engine_kwargs, depth_config, basis):
     _WORKER_STATE.clear()
-    _WORKER_STATE["model"] = ForwardGridModel(**model_payload)
     _WORKER_STATE["engine"] = ForwardEngine(**engine_kwargs)
     _WORKER_STATE["depth_backend"] = make_depth_backend(
         _WORKER_STATE["engine"], depth_config, basis=basis
@@ -50,9 +52,64 @@ def _init_worker(model_payload: dict, engine_kwargs: dict, depth_config: dict = 
     _WORKER_STATE["basis"] = basis
 
 
+def _init_worker(model_payload: dict, engine_kwargs: dict, depth_config: dict = None, basis=None):
+    _init_evaluator(engine_kwargs, depth_config, basis)
+    _WORKER_STATE["model"] = ForwardGridModel(**model_payload)
+
+
+def _landing_pool(processes, engine_kwargs, depth_config, basis):
+    # Only immutable configuration survives between LM steps. Each map sends
+    # the current model with each chunk and a fresh hint for every datum.
+    ForwardEngine(**engine_kwargs)  # Validate before starting worker initializers.
+    return mp.get_context("fork").Pool(
+        processes=processes, initializer=_init_evaluator,
+        initargs=(engine_kwargs, depth_config, basis),
+    )
+
+
+def _landing_jacobian(engine, basis, depth, model, datum, solution):
+    gradient = None
+    if depth is None or isinstance(depth, VariationalAdDepthHessianBackend):
+        gradient = engine._landing_gradient(
+            model, datum, solution, -1 if depth is None else depth.pair_start
+        )
+    if gradient is not None:
+        g, dz = gradient
+        stiffness = reduced_result_to_node_gradient(model, g)
+        row = project_gradient(gradient_log(model, stiffness), basis, model=model)
+        if depth is not None:
+            row[depth.depth_parameter_index] = dz
+        if np.all(np.isfinite(row)):
+            engine.counters["kernels"] += 1
+            return row
+    kernels = engine._kernels_at_solution(
+        model, datum, solution,
+        include_interface_depths=depth is not None or model.refinement_policy.kind == "flat",
+    )
+    if depth is not None:
+        return depth.gradient_row(model, kernels, solution)
+    stiffness = kernels_to_stiffness_gradient(kernels, model.n_nodes)
+    return project_gradient(gradient_log(model, stiffness), basis, model=model)
+
+
+def _landing_datum(model, with_jacobian, task, *, engine=None, basis=None, depth=None):
+    if engine is None:
+        engine = _WORKER_STATE["engine"]
+        basis = _WORKER_STATE["basis"]
+        depth = _WORKER_STATE["depth_backend"]
+    datum, hint = task
+    try:
+        solution = engine.phase_velocity(model, datum, c_hint=hint)
+        row = (_landing_jacobian(engine, basis, depth, model, datum, solution)
+               if with_jacobian else None)
+        return solution.c, row, None
+    except BranchError:
+        return np.nan, None, datum.label()
+
+
 def _eval_datum(task):
     """(wave, branch, period, c_hint, want_hessian, want_kernels, reduced_hessian,
-    want_ad_kernels) -> plain arrays.
+    want_ad_kernels[, solution]) -> plain arrays.
 
     Branch failures are returned as {"failed": label} instead of raising, so a
     single osculation event does not abort a whole pool map; callers decide.
@@ -70,27 +127,24 @@ def _eval_datum(task):
 
 
 def _compute_datum(datum, c_hint, want_hessian, want_kernels, reduced_hessian,
-                   want_ad_kernels):
+                   want_ad_kernels, solution=None):
     model = _WORKER_STATE["model"]
     engine = _WORKER_STATE["engine"]
     depth_backend = _WORKER_STATE.get("depth_backend")
     minimum_trace_level = engine.hessian_max_levels if want_hessian else 0
-    if (want_kernels or want_hessian) and want_ad_kernels:
-        solution, kernels = engine.phase_velocity_with_kernels(
-            model,
-            datum,
-            c_hint=c_hint,
-            minimum_trace_level=minimum_trace_level,
-            include_interface_depths=depth_backend is not None or model.refinement_policy.kind == "flat",
-        )
-    else:
+    if solution is None:
         solution = engine.phase_velocity(
             model,
             datum,
             c_hint=c_hint,
             minimum_trace_level=minimum_trace_level,
         )
-        kernels = None
+    kernels = None
+    if (want_kernels or want_hessian) and want_ad_kernels:
+        kernels = engine._kernels_at_solution(
+            model, datum, solution,
+            include_interface_depths=depth_backend is not None or model.refinement_policy.kind == "flat",
+        )
     out = {
         "c": solution.c,
         "U": solution.U,
@@ -158,12 +212,56 @@ def _compute_datum(datum, c_hint, want_hessian, want_kernels, reduced_hessian,
             out["H_a"] = H_a
             out["asymmetry_rel"] = hess["asymmetry_rel"]
         if depth_backend is not None:
+            options = {}
+            if reduced_hessian and isinstance(depth_backend, VariationalAdDepthHessianBackend):
+                options["material_basis"] = J
             depth_result = depth_backend.interface_hessian_row(
-                model, datum, solution.c, solution=solution
+                model, datum, solution.c, solution=solution, **options
             )
             out["depth_hessian_column"] = depth_result.column
             out["depth_hessian_meta"] = depth_result.as_dict()
     return out
+
+
+def _trace_phase1_curve(entries):
+    """Preserve continuation order within a single wave and mode."""
+    engine = _WORKER_STATE["engine"]
+    engine.reset_counters()
+    frequencies, indices, data = zip(*entries)
+    solutions = engine._trace_curve(
+        _WORKER_STATE["model"], frequencies, data, engine.hessian_max_levels,
+    )
+    for datum, solution in zip(data, solutions):
+        if (solution.branch != datum.branch or not solution.confirmation
+                or not solution.confirmation["accepted"] or not solution.romberg_roots
+                or len(solution.romberg_roots) <= max(solution.level, engine.hessian_max_levels)):
+            raise BranchError(f"incomplete Phase 1 root trace for {datum.label()}")
+    return list(zip(indices, solutions)), engine.counters.copy()
+
+
+def _map_phase1(model, data, *, processes, engine_kwargs, depth_config, reduced_hessian,
+                basis, ad_kernel_every):
+    """Trace independent curves, then distribute derivative work by datum.
+
+    Both passes share one immutable model and solver configuration. Solutions
+    never enter a cross-model cache or a subsequent LM step.
+    """
+    if ad_kernel_every < 0:
+        raise ValueError("ad_kernel_every must be >= 0")
+    groups = ForwardEngine._curve_groups(data)
+    curves = [[(freq, i, data[i]) for freq, i in group] for group in groups.values()]
+    counts = {"forward": 0, "count": 0}
+    tasks = [None] * len(data)
+    with _evaluation_map(model, processes, engine_kwargs, depth_config, basis) as evaluate:
+        for entries, counters in evaluate(_trace_phase1_curve, curves):
+            for name in counts:
+                counts[name] += counters[name]
+            for i, solution in entries:
+                datum = data[i]
+                check = ad_kernel_every > 0 and i % ad_kernel_every == 0
+                tasks[i] = (datum.wave, datum.branch, datum.period, None,
+                            True, True, reduced_hessian, check, solution)
+        return list(evaluate(_eval_datum, tasks)), counts
 
 
 def map_over_data(
@@ -218,19 +316,28 @@ def map_over_data(
         )
         for i, d in enumerate(data)
     ]
+    with _evaluation_map(model, processes, engine_kwargs, depth_config, basis) as evaluate:
+        return list(evaluate(_eval_datum, tasks))
+
+
+@contextmanager
+def _evaluation_map(model, processes, engine_kwargs, depth_config, basis):
     if processes <= 1:
         try:
             _init_worker(_model_payload(model), engine_kwargs, depth_config, basis)
-            return [_eval_datum(t) for t in tasks]
+            yield map
         finally:
             _WORKER_STATE.clear()
+        return
+    # An exception from a Pool initializer would trigger repeated respawns.
+    ForwardEngine(**engine_kwargs)
     ctx = mp.get_context("fork")
     with ctx.Pool(
         processes=processes,
         initializer=_init_worker,
         initargs=(_model_payload(model), engine_kwargs, depth_config, basis),
     ) as pool:
-        return pool.map(_eval_datum, tasks)
+        yield pool.map
 
 
 # -- forward-only sweeps: many perturbed models x fixed dataset ---------------

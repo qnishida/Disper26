@@ -364,6 +364,11 @@ class ForwardEngine:
         falls back to bisection when a predictor lands on a neighboring root.
         """
         frequencies = [float(f) for f in frequencies_hz]
+        data = (Datum(wave, branch, 1.0 / frequency) for frequency in frequencies)
+        return self._trace_curve(model, frequencies, data, minimum_trace_level)
+
+    def _trace_curve(self, model, frequencies, data, minimum_trace_level):
+        """Allow Phase 1 to retain exact periods through frequency sorting."""
         if not frequencies or any(f <= 0.0 for f in frequencies):
             raise ValueError("frequencies_hz must contain positive values")
         if any(b <= a for a, b in zip(frequencies, frequencies[1:])):
@@ -372,7 +377,7 @@ class ForwardEngine:
         solutions = []
         previous = None
         previous_frequency = None
-        for frequency in frequencies:
+        for frequency, datum in zip(frequencies, data):
             hint = None
             if previous is not None:
                 hint = self._group_predict(
@@ -381,8 +386,7 @@ class ForwardEngine:
                 if not math.isfinite(hint) or hint <= 0.0:
                     hint = previous.c
             solution = self.phase_velocity(
-                model,
-                Datum(wave, branch, 1.0 / frequency),
+                model, datum,
                 c_hint=hint,
                 minimum_trace_level=minimum_trace_level,
             )
@@ -391,17 +395,21 @@ class ForwardEngine:
             previous_frequency = frequency
         return solutions
 
-    def trace_dataset(self, model: ForwardGridModel, data) -> np.ndarray:
-        """Evaluate each (wave, branch) curve by frequency continuation."""
+    @staticmethod
+    def _curve_groups(data):
         groups = {}
         for index, datum in enumerate(data):
             groups.setdefault((datum.wave, datum.branch), []).append(
                 (1.0 / float(datum.period), index)
             )
-
-        out = np.empty(len(data), dtype=float)
-        for (wave, branch), entries in groups.items():
+        for entries in groups.values():
             entries.sort(key=lambda item: item[0])
+        return groups
+
+    def trace_dataset(self, model: ForwardGridModel, data) -> np.ndarray:
+        """Evaluate each (wave, branch) curve by frequency continuation."""
+        out = np.empty(len(data), dtype=float)
+        for (wave, branch), entries in self._curve_groups(data).items():
             frequencies = [item[0] for item in entries]
             solutions = self.trace_dispersion_curve(model, wave, branch, frequencies)
             for (_, index), solution in zip(entries, solutions):
@@ -583,6 +591,12 @@ class ForwardEngine:
             c_hint=c_hint,
             minimum_trace_level=minimum_trace_level,
         )
+        return direct_solution, self._kernels_at_solution(
+            model, datum, direct_solution, include_interface_depths
+        )
+
+    def _kernels_at_solution(self, model, datum, direct_solution, include_interface_depths):
+        """Evaluate the AD reference without repeating branch selection."""
         c_hint = direct_solution.c
         depths, params, is_disc = model.to_params()
         self.counters["kernels"] += 1
@@ -616,7 +630,17 @@ class ForwardEngine:
                 f"trace-driven kernel value disagrees with direct dispersion "
                 f"for {datum.label()}"
             )
-        return direct_solution, result[5]
+        return result[5]
+
+    def _landing_gradient(self, model, datum, solution, pair_start=-1):
+        """Flat node-VTI and optional depth derivatives, or None for AD."""
+        if (model.refinement_policy.kind != "flat" or self.want_kernel_u
+                or self.want_kernel_hv or solution.romberg_roots is None):
+            return None
+        return dp._inversion_phase_gradient(
+            *model.to_params(), datum.period, datum.wave, solution.c,
+            solution.romberg_roots, solution.level, pair_start,
+        )
 
     def datum_hessian(
         self,

@@ -460,7 +460,7 @@ class VariationalAdDepthHessianBackend(AdDepthHessianBackend):
         return float(dc_dz)
 
     def interface_hessian_row(
-        self, model: ForwardGridModel, datum, c: float, solution=None
+        self, model: ForwardGridModel, datum, c: float, solution=None, *, material_basis=None
     ) -> DepthHessianColumn:
         import disper26py as dp
 
@@ -474,13 +474,25 @@ class VariationalAdDepthHessianBackend(AdDepthHessianBackend):
             level = int(solution.level)
             c = float(solution.c)
             romberg_roots = solution.romberg_roots
-            d2 = dp.compute_interface_hessian_row_variational_ad_grid_extrapolated(
-                depths, params, is_disc, datum.period, datum.wave,
-                float(c), self.discontinuity_index, int(level),
-                self.sensitivity_mode,
-                phase_velocity_roots=romberg_roots,
-                phase_accepted_level=int(level),
-            )
+            args = (depths, params, is_disc, datum.period, datum.wave, c,
+                    self.discontinuity_index, level)
+            # The final, zero material column is the moving interface. Other
+            # layouts and guarded meshes use the full row and its pullback.
+            projected = []
+            if (material_basis is not None and romberg_roots is not None
+                    and self.sensitivity_mode == "VTI"
+                    and material_basis.shape[1] == self.depth_parameter_index + 1
+                    and not np.any(material_basis[:, -1])):
+                projected = dp._inversion_interface_row(*args, romberg_roots, material_basis)
+            if projected:
+                column = np.asarray(projected, dtype=float)
+            else:
+                d2 = dp.compute_interface_hessian_row_variational_ad_grid_extrapolated(
+                    *args, self.sensitivity_mode,
+                    phase_velocity_roots=romberg_roots,
+                    phase_accepted_level=level,
+                )
+                column = self._project_column(model, np.asarray(d2, dtype=float))
         except Exception as exc:
             return DepthHessianColumn(
                 column=None, step_km=0.0, plus_success=False, minus_success=False,
@@ -489,7 +501,6 @@ class VariationalAdDepthHessianBackend(AdDepthHessianBackend):
                 plus_error=f"{type(exc).__name__}: {exc}",
             )
 
-        column = self._project_column(model, np.asarray(d2, dtype=float))
         ok = bool(np.all(np.isfinite(column)))
         return DepthHessianColumn(
             column=column if ok else None,
