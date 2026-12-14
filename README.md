@@ -5,7 +5,7 @@ vertically transversely isotropic (VTI) layered media. Its C++, C, Fortran
 and Python interfaces provide eigenfunctions, sensitivity kernels and
 phase-velocity Hessians.
 
-**Version 0.1.106** · [Release notes](docs/release_notes.md)
+**Version 0.1.107** · [Release notes](docs/release_notes.md)
 
 ## Quick start
 

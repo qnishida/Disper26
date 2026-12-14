@@ -1,15 +1,28 @@
-# Unreleased
+# Disper26 0.1.107
 
-- Inversion Phase 1 now shares verified level roots across derivatives and projects eligible flat interface Hessian rows directly into the reduced basis. Existing Phase 1 caches are recomputed once. Phase 3 reuses workers within each LM run and uses analytical variational phase gradients on eligible flat solid grids. [Inversion derivatives](sensitivity_implementation_map.md#the-grid-phase-velocity-jacobian-in-inversion) describes the AD fallbacks.
-- Reduced allocation and basis conversion costs for GRID Hessians. The default material Hessian backend remains `dual`.
-- Accelerated standard solid GRID material kernels for joint phase and group requests and for phase alone on velocity grids. These paths use the accepted dispersion levels regardless of `max_levels`. They now estimate convergence per gradient. Python emits `ConvergenceWarning` when an estimate misses `derivative_tolerance`. Strict mode can now succeed if all gradients converge. A single accepted level or an AD fallback still fails strict mode. See [GRID kernel levels](public_api.md#grid-kernel-levels).
-- Flat solid interface Hessian rows now process derivative directions in blocks. Rayleigh interface rows and the accelerated material kernels retain the previous calculation on meshes with buried propagating regions or thick layers relative to the wavelength.
-- Stabilized analytical Love-wave energies and variational derivatives in thick evanescent layers. Love interface gradients now use physical boundary states and analytical normalization. Python and C++ users can inspect a saved mesh with `compute_love_normalization_diagnostics`. The phase search and mode counter are unchanged.
-- Accelerated Rayleigh and Love phase-velocity dispersion solves and mode counting while preserving double-precision accuracy, API signatures, and Romberg convergence contracts:
-  - Replaced the remaining automatic-differentiation generator call in the Rayleigh mode counter with closed-form real 5x5 solid and 2x2 fluid generators, eliminated per-substep heap allocations, added cubic Bezier convex-hull early exit and lazy conjugate evaluation, and switched solid/fluid substep counts to dimensionless phase and decay scaling.
-  - Added an early Brent handoff with a narrow mode-count and sign-change certificate in `find_dispersion_root_by_mode_order`, roughly halving mode-count evaluations in checked dispersion curves.
-  - Added a real-valued `double` Love phase-residual evaluator with compile-time Taylor tables and degree-8 Estrin evaluation on small arguments, matching the full SH propagator's real-axis rounding, exact `c = V_SH` halfspace cutoff handling, and target-matched FMA state-update rounding.
-  - Improved saved-root recount consistency for verified Rayleigh and Love solutions under steep evanescent caps over low-velocity zones (preserving layer-splitting invariance, public dispersion evaluation counters, independent off-root counts, and tight Love `root_tolerance` / `c_range` refinement).
+## Dispersion and mode counting
+
+- Rayleigh and Love phase-velocity searches now switch to Brent's method earlier. The solver checks both the sign change and the mode count around the candidate root. This roughly halved the number of mode-count evaluations on the dispersion curves checked during development.
+- The [Rayleigh mode counter](mode_counting.md) now uses closed-form generators for solid and fluid layers, skips unnecessary crossing calculations and sizes substeps by phase and decay.
+- Love-wave phase residuals now use real double-precision arithmetic. The residual and mode counter agree at the exact half-space cutoff `c = V_SH`.
+- Recounting modes at saved Rayleigh and Love roots is more reliable beneath fast surface layers over low-velocity zones, including when a homogeneous surface layer is subdivided.
+
+## Love-wave stability and diagnostics
+
+- Stabilized [Love-wave reconstruction](eigen_function.md#love-wave-reconstruction), analytical energies and variational derivatives in thick evanescent layers. Interface gradients now use physical boundary states and analytical normalization.
+- Python and C++ users can call `compute_love_normalization_diagnostics(solution)` to inspect a saved mesh for possible loss of precision without repeating the root search.
+
+## GRID kernels and Hessians
+
+- Accelerated standard material kernels for solid GRID models when requesting phase and group gradients together or phase alone with velocity interpolation. These requests use the [levels accepted by the dispersion solver](public_api.md#grid-kernel-levels) regardless of `max_levels`.
+- For these requests, inspect `diagnostics.convergence_by_quantity` to check each gradient. Python emits `ConvergenceWarning` when an estimate misses `derivative_tolerance`. Strict mode succeeds only if every requested gradient has a converged estimate. A single accepted level or a fallback to automatic differentiation (AD) leaves convergence unverified.
+- Reduced allocation and basis conversion costs for GRID Hessians. The default material Hessian backend remains `dual`. Flat solid interface Hessian rows now process derivative directions in blocks. Rayleigh interface rows and material kernels retain the previous calculation on meshes with buried propagating regions or layers that are thick relative to the wavelength.
+
+## Inversion
+
+- **Phase 1 recomputes existing caches once after the upgrade.** It now reuses verified roots across derivative calculations and projects eligible flat interface Hessian rows directly into the reduced basis.
+- Phase 3 applies Levenberg–Marquardt (LM) damping to the [Tarantola–Valette update](https://doi.org/10.1029/RG020i002p00219), which incorporates the prior model and its covariance.
+  The solver now reuses workers across iterations of each LM run and computes analytical variational phase gradients on eligible flat solid grids. See [inversion derivatives](sensitivity_implementation_map.md#the-grid-phase-velocity-jacobian-in-inversion) for cases that still use AD.
 
 # Disper26 0.1.106
 
