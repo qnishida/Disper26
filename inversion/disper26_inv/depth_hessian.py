@@ -352,7 +352,7 @@ class AdDepthHessianBackend(DepthHessianBackend):
             kernel_extrapolation=False,
             phase_velocity_roots=romberg_roots,
             phase_accepted_level=int(level),
-            **model.refinement_kwargs(),
+            **model.refinement_kwargs(datum.wave),
         )
         dc_dz = float(kernels_to_depth_gradient(
             level_result[5], self.pair_start
@@ -363,7 +363,7 @@ class AdDepthHessianBackend(DepthHessianBackend):
             int(level), self.sensitivity_mode,
             phase_velocity_roots=romberg_roots,
             phase_accepted_level=int(level),
-            **model.refinement_kwargs(),
+            **model.refinement_kwargs(datum.wave),
         )
         return d2
 
@@ -523,7 +523,7 @@ class SphericalAdDepthHessianBackend(AdDepthHessianBackend):
 
         return dp._compute_spherical_interface_ad_grid(
             *model.to_params(), datum.period, datum.wave, float(c), int(level),
-            roots, int(level), row, **model.refinement_kwargs()
+            roots, int(level), row, **model.refinement_kwargs(datum.wave)
         )
 
     def depth_gradient(self, model, datum, c, level, phase_velocity_roots):

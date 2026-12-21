@@ -147,7 +147,7 @@ def test_prem_counts_match_secular_scan(frequency):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "inversion"))
     from disper26_inv.prem import load_prem_flat
 
-    model = load_prem_flat(max_depth_km=400., max_spacing_km=20.)
+    model = load_prem_flat(max_depth_km=400., max_spacing_km=20., density_exponent=-2.275)
     layers, ds, halfspace = model.refined_layers(level=1)
     test_counts_match_independent_secular_scan("prem", layers, ds, halfspace, frequency)
 

@@ -391,14 +391,15 @@ model. The flat-model solutions from the preceding sections remain available.
 ```python
 r_earth = 6371.0
 
-# Flatten the layer-cake model (Bhattacharya & Arora 1997, default p=-2).
+# Paper Rayleigh scaling for the finite layers.
 flat_layers, flat_thick = d26_lowlevel.earth_flattening_transformation_layers(
-    layers, thicknesses, planet_radius=r_earth
+    layers, thicknesses, planet_radius=r_earth, wave_type="Rayleigh"
 )
 
-# Flatten the GRID model.
+# CPS Love scaling at GRID nodes.
 flat_depths, flat_params, flat_disc = d26_lowlevel.earth_flattening_transformation_grid(
-    depth, grid_params, is_disc, planet_radius=r_earth
+    depth, grid_params, is_disc, planet_radius=r_earth, wave_type="Love",
+    grid_policy="spherical_cps"
 )
 
 # Correct the reference-period model for a target period of 20 s.
@@ -407,14 +408,37 @@ corrected_layers = d26_lowlevel.apply_mineos_physical_dispersion_model(
 )
 ```
 
+Both explicit EFT helpers accept `wave_type` and `grid_policy` after the
+existing `flattening_exponent` argument. They default to `spherical_ba97`.
+For $x=r/R$, solid stiffness scales as $x^p$ and density as $x^q$ with
+$p=-e$, $q=2-e$ for the following choices of `flattening_exponent` $e$.
+
+| `grid_policy` | Rayleigh $(p,q,e)$ | Love $(p,q,e)$ |
+|---|---|---|
+| `spherical_ba97` | 0, 2, 0 | 3, 5, −3 |
+| `spherical_cps` | 0.275, 2.275, −0.275 | 3, 5, −3 |
+| `spherical_ba97_legacy` | 2, 4, −2 | 2, 4, −2 |
+
+A supplied exponent overrides the preset. Wave-dependent conversion without
+`wave_type` or a fixed exponent raises an error, including in
+`debug_refined_grid_layers`. Solver and derivative calls use their wave.
+The three presets keep fluid density fixed and scale $C$ by $x^{-2}$.
+`spherical_experimental_density` uses the supplied exponent as $q$ directly
+(default $-2.275$). The dedicated `*_experimental_density` transformation
+functions retain their separate `density_exponent=2.275` default.
+
+Raw arrays carry no provenance. Keep each converted model with its wave
+and avoid a second conversion. Low-level phase speeds are flat roots.
+Use the [shared API](public_api.md#eft-policies) to apply the optional CPS
+velocity correction and calculate consistent derivatives.
+
 The layer-cake flattening function transforms only the finite layers passed
 to it. The half-space requires separate treatment to complete the flat model.
 The GRID transformation includes the deepest node.
 
 The GRID transformation above produces flat nodes for `grid_policy="flat"`.
 To interpolate in physical depth, pass the original nodes to the forward and
-derivative calls with the same `grid_policy="spherical_ba97"` or
-`"spherical_experimental_density"`. See [choosing depth coordinates for a stiffness GRID](public_api.md#grid-depth-coordinates).
+derivative calls with the same spherical `grid_policy`, radius and exponent. See [choosing depth coordinates for a stiffness GRID](public_api.md#grid-depth-coordinates).
 
 `compute_kernels_ad_grid` includes one `Depth` entry per interface. In an
 all-solid spherical stiffness GRID it carries the physical-depth derivatives

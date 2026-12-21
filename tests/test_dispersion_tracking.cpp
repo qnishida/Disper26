@@ -148,7 +148,8 @@ int main() {
         endpoint_options.verify="endpoints";endpoint_options.on_violation=response;
         bool failed=false;
         try {
-            api::detail::finish_tracking_segment(model,"Rayleigh",0,{"phase_velocity"},
+            api::detail::finish_tracking_segment(api::detail::PreparedModel(model,"Rayleigh"),
+                "Rayleigh",0,{"phase_velocity"},
                 endpoint_options,refiner,nullptr,repaired,segment);
         } catch(const api::Error& e) {
             failed=e.code=="tracking_violation";

@@ -353,14 +353,15 @@ row_z = d26_lowlevel.compute_interface_hessian_row_variational_ad_grid_extrapola
 ```python
 r_earth = 6371.0
 
-# 1. Layer-cake モデルの平坦化 (Bhattacharya & Arora 1997, デフォルト p=-2)
+# 1. 論文の Rayleigh 波の設定で有限層を平坦化
 flat_layers, flat_thick = d26_lowlevel.earth_flattening_transformation_layers(
-    layers, thicknesses, planet_radius=r_earth
+    layers, thicknesses, planet_radius=r_earth, wave_type="Rayleigh"
 )
 
-# 2. GRID モデルの平坦化
+# 2. CPS の Love 波の設定で GRID ノードを平坦化
 flat_depths, flat_params, flat_disc = d26_lowlevel.earth_flattening_transformation_grid(
-    depth, grid_params, is_disc, planet_radius=r_earth
+    depth, grid_params, is_disc, planet_radius=r_earth, wave_type="Love",
+    grid_policy="spherical_cps"
 )
 
 # 3. 元の参照周期モデルを、対象周期20秒に補正
@@ -369,9 +370,29 @@ corrected_layers = d26_lowlevel.apply_mineos_physical_dispersion_model(
 )
 ```
 
+両方の変換関数で、既存の `flattening_exponent` の後に `wave_type` と `grid_policy` を指定できます。
+明示的な EFT の既定は `spherical_ba97` です。次の表の設定では、$x=r/R$ とすると固体の弾性定数の倍率は $x^p$、
+密度の倍率は $x^q$ であり、`flattening_exponent` を $e$ として $p=-e$、$q=2-e$ となります。
+
+| `grid_policy` | Rayleigh 波 $(p,q,e)$ | Love 波 $(p,q,e)$ |
+|---|---|---|
+| `spherical_ba97` | 0, 2, 0 | 3, 5, −3 |
+| `spherical_cps` | 0.275, 2.275, −0.275 | 3, 5, −3 |
+| `spherical_ba97_legacy` | 2, 4, −2 | 2, 4, −2 |
+
+明示した指数を優先します。波種依存の変換で `wave_type` も固定指数も指定しない場合、
+`debug_refined_grid_layers` を含めエラーになります。順計算・微分は計算対象の波種を使います。
+上記 3 設定では流体の密度を保存し、$C$ を $x^{-2}$ 倍します。
+`spherical_experimental_density` では引数が直接 $q$（既定 $-2.275$）です。
+専用の `*_experimental_density` 変換関数は従来の `density_exponent=2.275` を維持します。
+
+生の配列には履歴が残らないので、平坦化後は波種ごとに管理し、二重変換を避けてください。
+低水準 API の根は平面系です。速度と微分に CPS の追加補正を適用する場合は
+[共通 API](public_api.md#eft-policies) を使います。
+
 Layer-cakeの平坦化関数は渡した有限層だけを変換し、`half_space` を自動変換しません。上の出力だけでは半無限媒質まで平坦化した一式にはなりません。GRID関数は最深ノードも変換します。
 
-上の GRID 変換で得たノードは `grid_policy="flat"` で使います。球面深さで補間する場合は、元の球面ノードを渡し、順計算と微分の両方に同じ `grid_policy="spherical_ba97"` または `"spherical_experimental_density"` を指定します。使い分けは[弾性定数補間 GRID の深さ座標](public_api.md#grid-depth-coordinates)を参照してください。
+上の GRID 変換で得たノードは `grid_policy="flat"` で使います。球面深さで補間する場合は、元の球面ノードを渡し、順計算と微分の両方に同じ球面の `grid_policy`、半径、指数を指定します。使い分けは[弾性定数補間 GRID の深さ座標](public_api.md#grid-depth-coordinates)を参照してください。
 
 `compute_kernels_ad_grid` は既定で界面ごとに `Depth` 成分を返します。重力を無視した全層固体の球面 GRID で弾性定数を補間する場合は、要求した位相速度・群速度・Rayleigh 波の H/V の球面深さ微分が入ります。物性成分だけを求めるには `include_interface_depths=False` を指定します。固定レベルの `compute_interface_hessian_row_ad_grid` には順計算と同じ `grid_policy`、`planet_radius`、`flattening_exponent` を渡し、そのレベルの位相速度の深さ微分を `dc_dz` に指定します。
 

@@ -73,6 +73,28 @@ python -m pip install matplotlib
 python -m examples.plot_layered_model docs/figures/examples
 ```
 
+### One spherical Layer-cake model for both waves
+
+This example prints the solid density exponent and two phase speeds in km/s.
+The solver uses one flat layer per input layer. For each wave the direct and
+explicit calculations give the same speed. Use the original spherical model
+for derivatives with respect to spherical inputs. See [EFT settings and the
+optional CPS correction](../docs/public_api.md#eft-policies).
+
+```python
+import disper26 as d26
+
+earth = d26.create_model(
+    [0., 20., 70.], kind="layer_cake", geometry=d26.Geometry("spherical_ba97"),
+    vs=[3.2, 3.7, 4.6], vp=[5.8, 6.5, 8.1], rho=[2.6, 2.9, 3.4],
+)
+for wave in ("Rayleigh", "Love"):
+    direct = d26.compute_dispersion(earth, wave=wave, period=100.)
+    flat = d26.earth_flattening_transformation(earth, wave=wave)
+    explicit = d26.compute_dispersion(flat, wave=wave, period=100.)
+    print(wave, direct.eft.q, direct.phase_velocity, explicit.phase_velocity)
+```
+
 ## 2. Gradient model and convergence diagnostics
 
 ```sh

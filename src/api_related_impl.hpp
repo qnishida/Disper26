@@ -37,7 +37,7 @@ Eigenfunctions compute_eigenfunctions(const ModeSolution& solution, int num_sub_
     detail::require(num_sub_layers > 0, "num_sub_layers must be positive");
     const auto& data = Access::solution(solution);
     const int level = detail::related_level(solution);
-    const auto stack = detail::mesh(data.model, level);
+    const auto stack = detail::mesh(data.solver, level);
     const double root = detail::trace_roots(solution, level).at(level);
     const double omega = 2.0 * M_PI / data.period;
     Eigenfunctions out;
@@ -81,7 +81,7 @@ EnergyIntegrals compute_energy_integrals(const ModeSolution& solution,
     detail::related_require_method(options, "energy");
     const auto& data = Access::solution(solution);
     const int level = detail::related_level(solution);
-    const auto stack = detail::mesh(data.model, level);
+    const auto stack = detail::mesh(data.solver, level);
     const double root = detail::trace_roots(solution, level).at(level);
     const double omega = 2.0 * M_PI / data.period;
     const bool fluid = detail::related_has_fluid(stack);
@@ -133,6 +133,11 @@ EnergyIntegrals compute_energy_integrals(const ModeSolution& solution,
     out.I1 = integral.I1; out.I2 = integral.I2; out.I3 = integral.I3;
     out.phase_velocity = root;
     out.group_velocity = integral.I3 / (root * integral.I1);
+    if (data.eft.cps_corrected) {
+        const double factor = detail::CpsScaling(data, root).factor;
+        out.phase_velocity /= factor;
+        out.group_velocity *= factor;
+    }
     out.diagnostics = detail::related_diagnostic(solution,
         analytical ? "analytical" : "trapezoidal", options, level);
     if (!std::isfinite(out.I1) || !std::isfinite(out.I2) ||
@@ -155,7 +160,7 @@ FrequencyCurvature compute_frequency_curvature(const ModeSolution& solution,
     out.diagnostics.mode_verified = true;
     const double omega = 2.0 * M_PI / data.period;
     if (detail::is_layer_cake_kind(data.model.data().kind)) {
-        const auto stack = detail::mesh(data.model, 0);
+        const auto stack = detail::mesh(data.solver, 0);
         const auto result = compute_frequency_curvature_ad_level(stack.layers,
             stack.thicknesses, stack.halfspace, omega, data.c, type);
         out.phase_velocity = data.c;
@@ -166,7 +171,7 @@ FrequencyCurvature compute_frequency_curvature(const ModeSolution& solution,
             (result.group_velocity * result.group_velocity);
     } else {
         const auto roots = detail::trace_roots(solution, options.max_steps);
-        auto refiner = [&](int level) { return detail::mesh(data.model, level); };
+        auto refiner = [&](int level) { return detail::mesh(data.solver, level); };
         auto find_root = [&](const VelocityGridRefinement&, double, double,
                              const std::vector<double>& history) {
             return roots.at(history.size());
@@ -199,6 +204,18 @@ FrequencyCurvature compute_frequency_curvature(const ModeSolution& solution,
         out.diagnostics.messages.push_back("Derivative extrapolation absolute step: " +
             std::to_string(result.group_velocity_omega_derivative_error));
     }
+    if (data.eft.cps_corrected) {
+        // k_s^2 = k_f^2 + a^2. This calculation has its own accepted c and U.
+        const detail::CpsScaling f(data, out.phase_velocity);
+        out.phase_velocity /= f.factor;
+        const double k = omega / out.phase_velocity;
+        const double u = out.group_velocity;
+        out.wavenumber_omega_second_derivative =
+            out.wavenumber_omega_second_derivative/f.factor + f.a*f.a/(k*k*k*u*u);
+        out.group_velocity *= f.factor;
+        out.group_velocity_omega_derivative =
+            -out.group_velocity*out.group_velocity*out.wavenumber_omega_second_derivative;
+    }
     if (!std::isfinite(out.phase_velocity) || !std::isfinite(out.group_velocity) ||
         !std::isfinite(out.group_velocity_omega_derivative) ||
         !std::isfinite(out.wavenumber_omega_second_derivative))
@@ -211,12 +228,20 @@ FrequencyCurvature compute_frequency_curvature(const ModeSolution& solution,
 }
 
 Model earth_flattening_transformation(const Model& model) {
+    return earth_flattening_transformation(model, {});
+}
+
+Model earth_flattening_transformation(const Model& model, const std::string& wave) {
     ModelData out = model.data();
     detail::require(!out.flattened, "The model has already been earth-flattened.");
     detail::require(out.geometry.kind != "flat",
         "EFT requires a spherical model with an explicit flattening policy.");
+    out.eft = resolve_eft(out.geometry, wave);
+    detail::require(std::isfinite(out.eft.flattening_exponent),
+        "Specify wave or a fixed flattening_exponent for EFT");
+    out.eft.flattened = true;
     const auto policy = make_grid_refinement_policy(out.geometry.kind,
-        out.geometry.planet_radius, out.geometry.flattening_exponent);
+        out.geometry.planet_radius, out.eft.flattening_exponent);
     const bool experimental = policy.kind == GridRefinementPolicyKind::SphericalExperimentalDensity;
     std::vector<PhysicalParameters<double>> materials;
     for (const auto& material : out.materials) materials.push_back(detail::unpack(material));
@@ -369,6 +394,8 @@ GravityCorrection compute_gravity_correction(const ModeSolution& solution,
     double gravity, const std::string& region, int num_sub_layers,
     double domega_relative) {
     const auto& data = Access::solution(solution);
+    if (data.eft.cps_corrected)
+        detail::unsupported("Use the uncorrected flat solution for the separate gravity correction.");
     if (data.wave != "Rayleigh")
         detail::unsupported("The gravity correction is applicable to Rayleigh waves only.");
     if (!detail::is_layer_cake_kind(data.model.data().kind) || data.model.data().geometry.kind != "flat")
@@ -380,7 +407,7 @@ GravityCorrection compute_gravity_correction(const ModeSolution& solution,
     detail::require(num_sub_layers > 0, "num_sub_layers must be positive");
     detail::require(std::isfinite(domega_relative) && domega_relative > 0.0 &&
         domega_relative < 1.0, "domega_relative must lie strictly between zero and one");
-    const auto stack = detail::mesh(data.model, 0);
+    const auto stack = detail::mesh(data.solver, 0);
     detail::require(stack.halfspace.gravity == 0.0,
         "Gravity correction requires a non-gravitating reference model.");
     for (const auto& material : stack.layers)

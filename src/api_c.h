@@ -31,10 +31,11 @@ typedef struct {
     double gravity, gravity_internal_scale, gravity_surface_scale;
 } d26_api_material;
 enum { D26_API_FLAT=0, D26_API_SPHERICAL_BA97=1,
-       D26_API_SPHERICAL_EXPERIMENTAL_DENSITY=2 };
+       D26_API_SPHERICAL_EXPERIMENTAL_DENSITY=2, D26_API_SPHERICAL_CPS=3,
+       D26_API_SPHERICAL_BA97_LEGACY=4 };
 typedef struct {
     int kind; /* One of D26_API_FLAT / D26_API_SPHERICAL_* above. */
-    double planet_radius, flattening_exponent; /* NaN: use backend default. */
+    double planet_radius, flattening_exponent; /* NaN selects the preset. Zero is explicit. */
 } d26_api_geometry;
 typedef struct {
     int max_steps, max_levels, num_sub_layers;
@@ -152,6 +153,14 @@ int d26_api_compute_frequency_curvature(const d26_api_solution* solution,const d
     d26_api_result** out,char* message,size_t message_capacity);
 int d26_api_compute_gravity_correction(const d26_api_solution* solution,double gravity,const char* region,
     int num_sub_layers,double domega_relative,d26_api_result** out,char* message,size_t message_capacity);
+/* The original entry point requires a fixed exponent or a wave-independent
+ * policy. The wave-aware variant binds the returned flat model to that wave. */
+int d26_api_earth_flattening_transformation_for_wave(const d26_api_model* model,const char* wave,
+    d26_api_model** out,char* message,size_t message_capacity);
+int d26_api_apply_cps_spherical_correction(const d26_api_solution* solution,
+    d26_api_solution** out,char* message,size_t message_capacity);
+int d26_api_apply_cps_spherical_correction_curve(const d26_api_result* curve,
+    d26_api_result** out,char* message,size_t message_capacity);
 int d26_api_earth_flattening_transformation(const d26_api_model* model,
     d26_api_model** out,char* message,size_t message_capacity);
 int d26_api_apply_mineos_physical_dispersion(const d26_api_model* model,size_t count,

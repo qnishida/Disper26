@@ -70,6 +70,27 @@ python -m pip install matplotlib
 python -m examples.plot_layered_model docs/figures/examples
 ```
 
+### 同じ球面 Layer-cake モデルから両波種を計算する
+
+固体の密度指数と位相速度（km/s）を出力します。入力の各層から平面の 1 層を作るため、
+波種ごとに自動変換と明示的な変換の位相速度は一致します。球面での物性や界面深さに対する
+微分が必要な場合は元の球面モデルを渡してください。[EFT の設定と CPS の追加補正](../docs_jp/public_api.md#eft-policies)
+も参照してください。
+
+```python
+import disper26 as d26
+
+earth = d26.create_model(
+    [0., 20., 70.], kind="layer_cake", geometry=d26.Geometry("spherical_ba97"),
+    vs=[3.2, 3.7, 4.6], vp=[5.8, 6.5, 8.1], rho=[2.6, 2.9, 3.4],
+)
+for wave in ("Rayleigh", "Love"):
+    direct = d26.compute_dispersion(earth, wave=wave, period=100.)
+    flat = d26.earth_flattening_transformation(earth, wave=wave)
+    explicit = d26.compute_dispersion(flat, wave=wave, period=100.)
+    print(wave, direct.eft.q, direct.phase_velocity, explicit.phase_velocity)
+```
+
 ## 2. 勾配モデルと収束診断
 
 ```sh

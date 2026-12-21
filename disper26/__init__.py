@@ -6,7 +6,7 @@ The low-level, backwards-compatible functions remain in ``disper26py``.
 """
 from __future__ import annotations
 
-from typing import Optional, Sequence
+from typing import Optional, Sequence, Union
 import warnings
 
 import numpy as np
@@ -14,6 +14,7 @@ from disper26py import __version__, _api
 
 Material = _api.Material
 Geometry = _api.Geometry
+EftInfo = _api.EftInfo
 Options = _api.Options
 DispersionContext = _api.DispersionContext
 create_dispersion_context = _api.create_dispersion_context
@@ -73,6 +74,8 @@ def create_model(depths: Sequence[float], *, kind: str,
     GRID requires interpolation='stiffness' or 'velocity'; layer-cake forbids it.
     Use kind="layer_cake" for new code. Legacy kind="pancake" remains accepted
     and retains that spelling in Model.kind, including after transformations.
+    Geometry defaults to flat. An unflattened spherical model may serve both
+    waves. The solver selects the effective EFT at each solve.
     """
     fields = {}
     for key, value in (("vs", vs), ("vp", vp), ("rho", rho), ("vph", vph),
@@ -147,7 +150,10 @@ def compute_dispersion(model: Model, *, period: float, wave: str = "Rayleigh",
                         context: Optional[DispersionContext] = None) -> ModeSolution:
     """Solve one mode at a period in seconds; optional values are otherwise None.
 
-    A context reuses scratch capacity; it does not reuse model values or roots.
+    With spherical_ba97, the default solid density exponent is 2 for Rayleigh
+    and 5 for Love. See solution.eft for the applied exponents. A spherical
+    Layer-cake is flattened once per solve without GRID refinement.
+    A context reuses scratch capacity across calls.
     Select phase_velocity, group_velocity and/or hv_ratio (signed y3/y1;
     negative retrograde for k>0, z upward, ux=i*y3*exp(i(kx-omega*t))). All computation is
     explicit; accessing a result property performs no further calculation.
@@ -250,6 +256,8 @@ def compute_interface_kernels(solution: ModeSolution, *,
                               options: Optional[Options] = None) -> DerivativeResult:
     """Return the phase-velocity gradient for each interface depth (km, positive down).
 
+    In a spherical Layer-cake the gradient includes the motion of adjacent
+    material sampling points and the halfspace top.
     In a stiffness GRID the two interface nodes move together at fixed input
     node properties. Spherical geometry differentiates through internal EFT
     in physical depth. A flat model, including one flattened explicitly,
@@ -295,14 +303,30 @@ def compute_gravity_correction(solution: ModeSolution, *, gravity: float = 9.806
         solution, gravity, region, num_sub_layers, domega_relative))
 
 
-def earth_flattening_transformation(model: Model) -> Model:
+def earth_flattening_transformation(model: Model, *, wave: Optional[str] = None) -> Model:
     """Flatten a spherical model once and retain its transformation metadata.
 
+    Specify Rayleigh or Love for a wave-dependent policy. A supplied wave
+    binds the returned model to that wave. A fixed exponent needs no wave.
+    Layer-cake uses the spherical midpoint and the top of the halfspace.
     For a stiffness GRID the returned model interpolates the transformed
     nodes linearly in flat depth. Pass the original spherical model to the
     solver to interpolate in physical depth and apply EFT inside each interval.
     """
-    return _api.earth_flattening_transformation(model)
+    return _api.earth_flattening_transformation(model, wave)
+
+
+def apply_cps_spherical_correction(
+    solution: Union[ModeSolution, DispersionCurve],
+) -> Union[ModeSolution, DispersionCurve]:
+    """Return a new CPS-corrected solution or curve with consistent derivatives.
+
+    Requires spherical_cps provenance. Phase and group speeds become c/F and
+    U*F with F = sqrt(1 + (alpha*c/(omega*R))**2), alpha = 0.5 for Rayleigh
+    and 1.5 for Love. Kernels and phase Hessians follow the same map.
+    Roots, eigenfunctions, H/V and energy integrals I1, I2, I3 remain flat.
+    """
+    return _api.apply_cps_spherical_correction(solution)
 
 
 def apply_mineos_physical_dispersion(reference_model: Model, qkappa: Sequence[float],
@@ -321,7 +345,7 @@ def get_capabilities(model: Model, *, wave: str = "Rayleigh") -> Sequence[Capabi
 from ._prem import load_prem_flat, load_prem_spherical
 
 __all__ = [
-    "Material", "Geometry", "Options", "Model", "ModeSolution", "DispersionCurve",
+    "Material", "EftInfo", "Geometry", "Options", "Model", "ModeSolution", "DispersionCurve",
     "Parameter", "DerivativeResult", "Diagnostics", "Eigenfunctions", "EnergyIntegrals",
     "LoveNormalizationDiagnostics", "compute_love_normalization_diagnostics",
     "FrequencyCurvature", "GravityCorrection", "Capability", "Error", "ConvergenceWarning",
@@ -331,5 +355,6 @@ __all__ = [
     "compute_kernels", "compute_hessian", "compute_hessian_reduced", "compute_interface_kernels",
     "compute_interface_hessian_row", "compute_eigenfunctions", "compute_energy_integrals",
     "compute_frequency_curvature", "compute_gravity_correction", "earth_flattening_transformation",
-    "apply_mineos_physical_dispersion", "get_capabilities", "load_prem_flat", "load_prem_spherical",
+    "apply_cps_spherical_correction", "apply_mineos_physical_dispersion", "get_capabilities",
+    "load_prem_flat", "load_prem_spherical",
 ]

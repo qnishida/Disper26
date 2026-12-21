@@ -6,7 +6,8 @@ ordered from the Earth's center outward. Ocean (Vs=0) nodes are dropped, so the
 returned model is the ocean-free PREM used as reference/prior center.
 
 Flattening follows the convention implemented by the loaders below:
-flat depth R*ln(R/r), velocity scale R/r, density scale (r/R)^-2.275; eta is a
+flat depth R*ln(R/r), velocity scale R/r, density scale (r/R)^q. The default q is 2 for
+Rayleigh and 5 for Love. The historical q is -2.275. The eta parameter is a
 dimensionless stiffness ratio and is left unscaled.
 
 Ocean handling (ocean_mode):
@@ -28,7 +29,7 @@ from disper26._prem import mantle_records
 from .model import VELOCITY_FIELDS, ForwardGridModel, GridRefinementPolicy
 
 EARTH_RADIUS_KM = 6371.0
-DENSITY_EXPONENT = -2.275
+DENSITY_EXPONENT = -2.275  # Historical direct q used by shallow_reference.
 DEFAULT_PREM_CSV = Path(__import__("disper26.data", fromlist=["__file__"]).__file__).parent / "model_PREM_aniso.csv"
 
 
@@ -36,11 +37,24 @@ def load_prem_flat(
     csv_path: Path = DEFAULT_PREM_CSV,
     max_depth_km: float = 500.0,
     name: str = "prem_noocean_flat",
-    density_exponent: float = DENSITY_EXPONENT,
+    density_exponent: float | None = None,
     max_spacing_km: float = 10.0,
     ocean_mode: str = "crust_fill",
     _model_space: str = "flat",
+    *,
+    wave: str | None = None,
+    refinement_policy: GridRefinementPolicy | None = None,
 ) -> ForwardGridModel:
+    """Flatten PREM nodes for one wave, or supply a fixed direct density exponent."""
+    if density_exponent is not None:
+        if refinement_policy is not None:
+            raise ValueError("Specify either refinement_policy or density_exponent")
+        refinement_policy = GridRefinementPolicy("spherical_experimental_density",
+                                                 flattening_exponent=density_exponent)
+    if refinement_policy is None:
+        refinement_policy = GridRefinementPolicy("spherical_ba97")
+    if refinement_policy.kind == "flat" or refinement_policy.planet_radius_km != EARTH_RADIUS_KM:
+        raise ValueError("PREM requires spherical geometry with radius 6371 km")
     if ocean_mode not in ("crust_fill", "drop"):
         raise ValueError("ocean_mode must be 'crust_fill' or 'drop'")
     rows = []
@@ -118,13 +132,12 @@ def load_prem_flat(
             eta=np.asarray([r["eta"] for r in trimmed], dtype=float),
             is_discontinuity=is_disc,
             name=name,
-            refinement_policy=GridRefinementPolicy(
-                kind="spherical_experimental_density",
-                planet_radius_km=EARTH_RADIUS_KM,
-                flattening_exponent=density_exponent,
-            ),
+            refinement_policy=refinement_policy,
         )
 
+    info = refinement_policy.resolve(wave)
+    if not math.isfinite(info.q):
+        raise ValueError("Specify wave or a fixed exponent for PREM EFT")
     flat_abs = [EARTH_RADIUS_KM * math.log(EARTH_RADIUS_KM / r["radius_km"]) for r in trimmed]
     origin = flat_abs[0]
     depths = np.asarray([d - origin for d in flat_abs], dtype=float)
@@ -135,7 +148,7 @@ def load_prem_flat(
             if kind == "velocity":
                 values.append(r[key] * EARTH_RADIUS_KM / r["radius_km"])
             elif kind == "density":
-                values.append(r[key] * (r["radius_km"] / EARTH_RADIUS_KM) ** density_exponent)
+                values.append(r[key] * (r["radius_km"] / EARTH_RADIUS_KM) ** info.q)
             else:
                 values.append(r[key])
         return np.asarray(values, dtype=float)
@@ -155,7 +168,11 @@ def load_prem_flat(
         eta=scaled("eta", "plain"),
         is_discontinuity=is_disc,
         name=name,
-        refinement_policy=GridRefinementPolicy(kind="flat"),
+        refinement_policy=GridRefinementPolicy(
+            kind="flat", flattened_from=refinement_policy.kind,
+            flattening_exponent=refinement_policy.flattening_exponent,
+            wave=info.wave or None,
+        ),
     )
 
 
@@ -163,15 +180,16 @@ def load_prem_spherical(
     csv_path: Path = DEFAULT_PREM_CSV,
     max_depth_km: float = 500.0,
     name: str = "prem_noocean_spherical",
-    density_exponent: float = DENSITY_EXPONENT,
+    density_exponent: float | None = None,
     max_spacing_km: float = 10.0,
     ocean_mode: str = "crust_fill",
+    *, refinement_policy: GridRefinementPolicy | None = None,
 ) -> ForwardGridModel:
     """Load PREM as spherical-depth, unflattened node values.
 
     The forward Grid binding applies the selected flattening convention at
-    each refined sublayer midpoint.  The default density exponent matches the
-    historical PREM loader and is recorded in the model metadata.
+    each refined sublayer midpoint. The default selects q=2 for Rayleigh
+    and q=5 for Love at evaluation. Use density_exponent=-2.275 for old PREM.
     """
     return load_prem_flat(
         csv_path=csv_path,
@@ -180,7 +198,7 @@ def load_prem_spherical(
         density_exponent=density_exponent,
         max_spacing_km=max_spacing_km,
         ocean_mode=ocean_mode,
-        _model_space="spherical",
+        _model_space="spherical", refinement_policy=refinement_policy,
     )
 
 

@@ -44,7 +44,7 @@ def _config_hash(model: ForwardGridModel, basis: InversionBasis, dataset: Datase
     for arr in (model.depths, model.rho, model.vph, model.vpv, model.vsh, model.vsv, model.eta,
                 model.is_discontinuity):
         h.update(np.ascontiguousarray(arr).tobytes())
-    h.update(json.dumps(model.refinement_policy.describe(), sort_keys=True).encode())
+    h.update(json.dumps(model.refinement_policy.cache_description(), sort_keys=True).encode())
     h.update(np.ascontiguousarray(basis.inv_depths).tobytes())
     h.update(",".join(basis.param_names).encode())
     basis_description = basis.describe() if hasattr(basis, "describe") else {

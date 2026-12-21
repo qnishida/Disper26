@@ -19,42 +19,64 @@ enum class GridRefinementPolicyKind {
 struct GridRefinementPolicy {
     GridRefinementPolicyKind kind = GridRefinementPolicyKind::Flat;
     double planet_radius = 6371.0;
-    double flattening_exponent = -2.275;
+    double flattening_exponent = std::numeric_limits<double>::quiet_NaN();
+
+    double modulus_exponent() const {
+        return kind == GridRefinementPolicyKind::SphericalExperimentalDensity
+            ? flattening_exponent - 2.0 : -flattening_exponent;
+    }
+    double density_exponent() const {
+        return kind == GridRefinementPolicyKind::SphericalExperimentalDensity
+            ? flattening_exponent : 2.0 - flattening_exponent;
+    }
 
     bool is_flat() const { return kind == GridRefinementPolicyKind::Flat; }
 };
 
+// Keep the requested preset on the input model. Only a resolved policy
+// (with an actual wave or a fixed exponent) may enter a mesh or AD evaluation.
+inline bool wave_dependent_eft(const std::string& name) {
+    return name == "spherical_ba97" || name == "spherical-ba97" ||
+           name == "BA97" || name == "spherical_cps";
+}
+
 inline GridRefinementPolicy make_grid_refinement_policy(
     const std::string& name,
     double planet_radius = 6371.0,
-    double flattening_exponent = std::numeric_limits<double>::quiet_NaN())
+    double flattening_exponent = std::numeric_limits<double>::quiet_NaN(),
+    const std::string& wave = {})
 {
     GridRefinementPolicy policy;
     policy.planet_radius = planet_radius;
-    if (name == "flat" || name == "Flat") {
-        policy.kind = GridRefinementPolicyKind::Flat;
-        policy.flattening_exponent = -2.275;
-        return policy;
-    }
-    if (name == "spherical_ba97" || name == "spherical-ba97" || name == "BA97") {
+    if (name == "flat" || name == "Flat") return policy;
+    const bool love = wave == "Love" || wave == "love";
+    if (!wave.empty() && !love && wave != "Rayleigh" && wave != "rayleigh")
+        throw std::invalid_argument("wave must be Rayleigh or Love");
+    if (!std::isfinite(planet_radius) || planet_radius <= 0.0)
+        throw std::invalid_argument("planet_radius must be finite and positive");
+    const bool automatic = std::isnan(flattening_exponent);
+    policy.flattening_exponent = flattening_exponent;
+    if (wave_dependent_eft(name) || name == "spherical_ba97_legacy") {
         policy.kind = GridRefinementPolicyKind::SphericalBA97;
-        policy.flattening_exponent = std::isfinite(flattening_exponent)
-            ? flattening_exponent : -2.0;
+        // x = r/R. For solids M_f = x^p M_s and rho_f = x^(p+2) rho_s.
+        // The historical API accepts e = -p, including explicit zero.
+        if (automatic) {
+            if (name == "spherical_ba97_legacy") policy.flattening_exponent = -2.0;
+            else {
+                if (wave.empty())
+                    throw std::invalid_argument("Specify wave or a fixed flattening_exponent for EFT");
+                policy.flattening_exponent = love ? -3.0 : (name == "spherical_cps" ? -0.275 : 0.0);
+            }
+        }
     } else if (name == "spherical_experimental_density" ||
-               name == "spherical-experimental-density" ||
-               name == "experimental_density") {
+               name == "spherical-experimental-density" || name == "experimental_density") {
         policy.kind = GridRefinementPolicyKind::SphericalExperimentalDensity;
-        policy.flattening_exponent = std::isfinite(flattening_exponent)
-            ? flattening_exponent : -2.275;
+        if (automatic) policy.flattening_exponent = -2.275; // Direct density exponent.
     } else {
         throw std::invalid_argument("unknown grid refinement policy: " + name);
     }
-    if (!std::isfinite(policy.planet_radius) || policy.planet_radius <= 0.0) {
-        throw std::invalid_argument("planet_radius must be finite and positive");
-    }
-    if (!std::isfinite(policy.flattening_exponent)) {
+    if (!std::isfinite(policy.flattening_exponent))
         throw std::invalid_argument("flattening_exponent must be finite");
-    }
     return policy;
 }
 
@@ -114,10 +136,10 @@ inline void grid_fill_flattening_scales(
     g.velocity_scale = 1.0 / q;
     if (policy.kind == GridRefinementPolicyKind::SphericalBA97) {
         g.density_scale = g.fluid ? T(1.0)
-                                  : grid_power(q, 2.0 - policy.flattening_exponent);
+                                  : grid_power(q, policy.density_exponent());
         g.elastic_scale = g.fluid
             ? grid_power(q, -2.0)
-            : grid_power(q, -policy.flattening_exponent);
+            : grid_power(q, policy.modulus_exponent());
     } else {
         g.density_scale = grid_power(q, policy.flattening_exponent);
         g.elastic_scale = g.density_scale * g.velocity_scale * g.velocity_scale;

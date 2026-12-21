@@ -491,9 +491,9 @@ class PublicAPI(unittest.TestCase):
 
     def test_packaged_prem_and_transformation_metadata(self):
         spherical = dp.load_prem_spherical(max_depth_km=40., max_spacing_km=None)
-        flat = dp.load_prem_flat(max_depth_km=40., max_spacing_km=None)
+        flat = dp.load_prem_flat(wave="Rayleigh", max_depth_km=40., max_spacing_km=None)
         self.assertEqual(spherical.depths[0], 0.)
-        self.assertEqual(spherical.geometry.kind, "spherical_experimental_density")
+        self.assertEqual(spherical.geometry.kind, "spherical_ba97")
         self.assertTrue(flat.flattened)
         self.assertEqual(flat.flattening_policy, spherical.geometry.kind)
         np.testing.assert_allclose(flat.depths, 6371.0 * np.log(6371.0 / (6371.0 - spherical.depths)),
@@ -506,7 +506,7 @@ class PublicAPI(unittest.TestCase):
         subprocess.run([sys.executable, "-c", "import sys, disper26; "
                         "assert 'scipy' not in sys.modules; "
                         "assert 'disper26_inv' not in sys.modules; "
-                        "assert len(disper26.load_prem_flat(max_depth_km=40).materials) > 0"], check=True)
+                        "assert len(disper26.load_prem_flat(wave='Love', max_depth_km=40).materials) > 0"], check=True)
 
 
 if __name__ == "__main__":

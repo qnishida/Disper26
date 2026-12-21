@@ -80,9 +80,10 @@ def test_spherical_interface_derivatives(wave, scheme, radius, exponent):
             np.testing.assert_allclose(h[0, column], mixed, rtol=3e-5, atol=1e-7)
 
 
-def test_spherical_phase1_taylor_prediction():
+@pytest.mark.parametrize("kind", ["spherical_ba97", "spherical_cps"])
+def test_spherical_phase1_taylor_prediction(kind):
     depths = [0., 18., 18., 43., 43.]
-    policy = GridRefinementPolicy("spherical_ba97")
+    policy = GridRefinementPolicy(kind)
     model = ForwardGridModel(depths, RHO, VP, VP, VS, VS, np.ones(5), FLAGS,
                              refinement_policy=policy)
     basis = InterfaceShiftBasis(InversionBasis(model, [0., 43.], ("vsv",)), 1)

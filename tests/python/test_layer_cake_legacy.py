@@ -50,7 +50,7 @@ def test_legacy_constructors_and_transforms(kind, case):
     layers, h = ([], []) if case == 'halfspace' else ([upper], [10.])
     create = getattr(api, 'create_' + kind + '_model')
     model = create(layers, h, half, geometry=api.Geometry('spherical_ba97'), name='legacy test')
-    flat = api.earth_flattening_transformation(model)
+    flat = api.earth_flattening_transformation(model, wave="Rayleigh")
     assert model.kind == flat.kind == kind
     corrected = api.apply_mineos_physical_dispersion(flat, [1000.]*(len(h)+1),
                     [500.]*(len(h)+1), reference_period=1., period=10.)

@@ -432,6 +432,91 @@ program test_api_fortran
   call info%scalar('q_period',u,status)
   call success()
   if(u/=20.0_c_double) error stop 'Q target period missing'
+  block
+    type(model_geometry) :: preset
+    type(model) :: earth,flat
+    type(mode_solution) :: raw,mapped
+    type(result_data) :: original,adjusted
+    real(c_double) :: q,cf,cs,uf,us,factor
+    real(c_double), allocatable :: flat_gradient(:),mapped_gradient(:)
+    preset%kind='spherical_ba97'
+    call create_layer_cake_model([layer],[10.0_c_double],halfspace,earth,status,geometry=preset)
+    call success()
+    call earth_flattening_transformation(earth,flat,status)
+    if(status%code/=API_INVALID_ARGUMENT) error stop 'Ambiguous EFT accepted'
+    call earth_flattening_transformation(earth,flat,status,wave='Love')
+    call success()
+    call flat%info(info,status)
+    call success()
+    call info%scalar('eft.q',q,status)
+    call success()
+    if(q/=5.0_c_double) error stop 'Wrong paper Love exponent'
+    call compute_dispersion(flat,20.0_c_double,raw,status,wave='Rayleigh')
+    if(status%code/=API_INVALID_ARGUMENT) error stop 'Wrong EFT wave accepted'
+    preset%kind='spherical_cps'
+    call create_layer_cake_model([layer],[10.0_c_double],halfspace,earth,status,geometry=preset)
+    call success()
+    call compute_dispersion(earth,20.0_c_double,raw,status,outputs='phase_velocity,group_velocity')
+    call success()
+    call raw%info(info,status)
+    call success()
+    call info%scalar('eft.q',q,status)
+    call success()
+    if(q/=2.275_c_double) error stop 'Wrong CPS Rayleigh exponent'
+    call apply_cps_spherical_correction(raw,mapped,status)
+    call success()
+    call raw%phase_velocity(cf,status)
+    call success()
+    call mapped%phase_velocity(cs,status)
+    call success()
+    if(cs>=cf) error stop 'CPS correction absent'
+    factor=cf/cs
+    call raw%group_velocity(uf,status)
+    call success()
+    call mapped%group_velocity(us,status)
+    call success()
+    ! Compare two evaluations of the same map, allowing for division roundoff.
+    if(abs(us-uf*factor)>8*epsilon(us)*us) error stop 'Wrong corrected group velocity'
+    call compute_kernels(raw,'isotropic',derivatives,status)
+    call success()
+    call derivatives%vector('gradient.phase_velocity',flat_gradient,status)
+    call success()
+    call compute_kernels(mapped,'isotropic',derivatives,status)
+    call success()
+    call derivatives%vector('gradient.phase_velocity',mapped_gradient,status)
+    call success()
+    if(maxval(abs(mapped_gradient-flat_gradient/factor**3))>8*epsilon(cs)*maxval(abs(flat_gradient))) &
+        error stop 'Wrong corrected phase gradient'
+    call compute_dispersion_curve(earth,[20.0_c_double],original,status)
+    call success()
+    call apply_cps_spherical_correction(original,adjusted,status)
+    call success()
+    call adjusted%get_solution(1,mapped,status)
+    call success()
+    call mapped%phase_velocity(c_repeat,status)
+    call success()
+    if(c_repeat/=cs) error stop 'CPS curve mismatch'
+    preset%kind='spherical_ba97_legacy'
+    call create_layer_cake_model([layer],[10.0_c_double],halfspace,earth,status,geometry=preset)
+    call success()
+    call earth_flattening_transformation(earth,flat,status)
+    call success()
+    call flat%info(info,status)
+    call success()
+    call info%scalar('eft.q',q,status)
+    call success()
+    if(q/=4.0_c_double) error stop 'Wrong legacy exponent'
+    preset%flattening_exponent=0.0_c_double
+    call create_layer_cake_model([layer],[10.0_c_double],halfspace,earth,status,geometry=preset)
+    call success()
+    call compute_dispersion(earth,20.0_c_double,raw,status,wave='Love')
+    call success()
+    call raw%info(info,status)
+    call success()
+    call info%scalar('eft.q',q,status)
+    call success()
+    if(q/=2.0_c_double) error stop 'Explicit zero lost'
+  end block
   do policy=1,2
     geometry%kind='spherical_ba97'
     if(policy==2) geometry%kind='spherical_experimental_density'

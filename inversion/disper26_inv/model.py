@@ -24,6 +24,8 @@ class GridRefinementPolicy:
     kind: str = "flat"
     planet_radius_km: float = 6371.0
     flattening_exponent: Optional[float] = None
+    flattened_from: Optional[str] = None
+    wave: Optional[str] = None
 
     def __post_init__(self):
         aliases = {
@@ -34,31 +36,59 @@ class GridRefinementPolicy:
             "experimental_density": "spherical_experimental_density",
         }
         canonical = aliases.get(self.kind, self.kind)
-        if canonical not in {"flat", "spherical_ba97", "spherical_experimental_density"}:
+        if canonical not in {"flat", "spherical_ba97", "spherical_cps",
+                             "spherical_ba97_legacy", "spherical_experimental_density"}:
             raise ValueError(f"unknown grid refinement policy: {self.kind}")
         object.__setattr__(self, "kind", canonical)
         if not np.isfinite(self.planet_radius_km) or self.planet_radius_km <= 0.0:
             raise ValueError("planet_radius_km must be finite and positive")
-        exponent = self.flattening_exponent
-        if exponent is None:
-            exponent = -2.0 if canonical == "spherical_ba97" else -2.275
-        if not np.isfinite(exponent):
-            raise ValueError("flattening_exponent must be finite")
-        object.__setattr__(self, "flattening_exponent", float(exponent))
+        if self.flattening_exponent is not None:
+            if not np.isfinite(self.flattening_exponent):
+                raise ValueError("flattening_exponent must be finite")
+            object.__setattr__(self, "flattening_exponent", float(self.flattening_exponent))
+        if self.wave is not None and self.wave not in ("Love", "Rayleigh"):
+            raise ValueError("wave must be Love or Rayleigh")
+        if self.flattened_from is not None:
+            if canonical != "flat" or self.flattened_from == "flat" or not np.isfinite(self.resolve().q):
+                raise ValueError("Expected a resolved spherical source for flattened nodes")
+        elif self.wave is not None:
+            raise ValueError("Only flattened nodes can be bound to a wave")
 
-    def to_binding_kwargs(self) -> dict:
+    def resolve(self, wave: Optional[str] = None):
+        """Use the shared C++ exponent convention, including preflattened provenance."""
+        if self.wave and wave is not None and self.wave.lower() != wave.lower():
+            raise ValueError("The earth-flattened model is bound to a different wave")
+        geometry = dp._api.Geometry(self.flattened_from or self.kind, self.planet_radius_km,
+                                    np.nan if self.flattening_exponent is None else self.flattening_exponent)
+        return dp._api._resolve_eft(geometry, wave or self.wave or "")
+
+    def to_binding_kwargs(self, wave: Optional[str] = None) -> dict:
+        info = self.resolve(wave)
         return {
             "grid_policy": self.kind,
             "planet_radius": float(self.planet_radius_km),
-            "flattening_exponent": float(self.flattening_exponent),
+            "flattening_exponent": info.flattening_exponent,
         }
 
     def describe(self) -> dict:
-        return {
+        result = {
             "kind": self.kind,
             "planet_radius_km": float(self.planet_radius_km),
-            "flattening_exponent": float(self.flattening_exponent),
+            "flattening_exponent": self.flattening_exponent,
         }
+        if self.flattened_from:
+            result.update(flattened_from=self.flattened_from, wave=self.wave)
+        return result
+
+    def cache_description(self) -> dict:
+        result = self.describe()
+        if self.kind != "flat" or self.flattened_from:
+            waves = (self.wave,) if self.wave else ("Rayleigh", "Love")
+            result["q_by_wave"] = {w: self.resolve(w).q for w in waves}
+        elif self.flattening_exponent is None:
+            # Retain the historical placeholder in plain flat-model cache keys.
+            result["flattening_exponent"] = -2.275
+        return result
 
 
 @dataclass
@@ -143,9 +173,9 @@ class ForwardGridModel:
             list(bool(b) for b in self.is_discontinuity),
         )
 
-    def refinement_kwargs(self) -> dict:
+    def refinement_kwargs(self, wave: Optional[str] = None) -> dict:
         """Keyword metadata forwarded to every policy-aware Grid binding."""
-        return self.refinement_policy.to_binding_kwargs()
+        return self.refinement_policy.to_binding_kwargs(wave)
 
     def to_params(self):
         """(depths, params, is_discontinuity) for the grid Hessian entry points."""
@@ -162,7 +192,7 @@ class ForwardGridModel:
             params.append(p)
         return list(self.depths), params, list(bool(b) for b in self.is_discontinuity)
 
-    def refined_layers(self, level: int = 2):
+    def refined_layers(self, level: int = 2, *, wave: Optional[str] = None):
         """(layers, thicknesses, halfspace) via the solver's own Mesher refinement.
 
         Used for root scanning, mode counting and eigenfunctions so that branch
@@ -171,7 +201,7 @@ class ForwardGridModel:
         """
         depths, params, is_disc = self.to_params()
         out = dp.debug_refined_grid_layers(
-            depths, params, is_disc, int(level), **self.refinement_kwargs())
+            depths, params, is_disc, int(level), **self.refinement_kwargs(wave))
         return out["layers"], out["thicknesses"], out["halfspace"]
 
     def copy(self, name: str = None) -> "ForwardGridModel":

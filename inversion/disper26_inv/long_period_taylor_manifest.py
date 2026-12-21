@@ -587,7 +587,7 @@ def radial_neighbor_pairs(cohort: RadialPriorCohort) -> tuple[tuple[int, int], .
 
 
 def reference_fingerprint(model) -> str:
-    return array_fingerprint(
+    arrays = array_fingerprint(
         model.depths,
         model.rho,
         model.vph,
@@ -597,6 +597,10 @@ def reference_fingerprint(model) -> str:
         model.eta,
         model.is_discontinuity,
     )
+    policy = model.refinement_policy
+    if policy.kind == "flat" and not policy.flattened_from:
+        return arrays
+    return json_sha256({"arrays": arrays, "eft": policy.cache_description()})
 
 
 def basis_fingerprint(basis) -> str:

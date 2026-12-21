@@ -36,6 +36,17 @@ struct Geometry {
     double planet_radius = 6371.0;
     double flattening_exponent = missing_value;
 };
+// The exponent supplied to BA97 is -p. Experimental density takes q directly.
+// For automatic presets p and q remain NaN until the wave is known.
+struct EftInfo {
+    std::string policy = "flat", wave;
+    double planet_radius = 6371.0, flattening_exponent = missing_value;
+    double p = missing_value, q = missing_value;
+    bool explicit_exponent = false, flattened = false, cps_corrected = false;
+    double correction_factor = 1.0;
+};
+EftInfo resolve_eft(const Geometry& geometry, const std::string& wave = {});
+
 struct ModelData {
     std::string kind, interpolation, name;
     std::vector<Material> materials;
@@ -48,6 +59,7 @@ struct ModelData {
     std::optional<double> q_period, q_reference_period;
     // One entry per parameter node, including the halfspace, for velocity-array input.
     std::vector<double> velocity_eta;
+    EftInfo eft;
 };
 struct Access;
 // Exactly one complete material representation; absent and empty are distinct.
@@ -139,6 +151,7 @@ public:
     const std::string& wave() const;
     int mode() const;
     const Model& model() const;
+    const EftInfo& eft() const;
     const Options& options() const;
     const Diagnostics& diagnostics() const;
 };
@@ -241,7 +254,11 @@ struct GravityCorrection {
 GravityCorrection compute_gravity_correction(const ModeSolution& solution,
     double gravity = 9.80665e-3, const std::string& region = "solid",
     int num_sub_layers = 40, double domega_relative = 5e-3);
+// The one-argument overload requires a wave-independent exponent.
 Model earth_flattening_transformation(const Model& model);
+Model earth_flattening_transformation(const Model& model, const std::string& wave);
+ModeSolution apply_cps_spherical_correction(const ModeSolution& solution);
+DispersionCurve apply_cps_spherical_correction(const DispersionCurve& curve);
 Model apply_mineos_physical_dispersion(const Model& reference_model,
     const std::vector<double>& qkappa, const std::vector<double>& qmu,
     double reference_period, double period);

@@ -12,7 +12,7 @@ module disper26_api
   public :: create_isotropic_parameters, create_fluid_parameters, create_velocity_vti_parameters
   public :: create_layer_cake_model, create_pancake_model, create_grid_model
   public :: compute_dispersion, compute_dispersion_curve
-  public :: compute_mode_count
+  public :: compute_mode_count, apply_cps_spherical_correction
   public :: create_model, dispersion_context, create_dispersion_context
   public :: compute_kernels, compute_hessian, compute_hessian_reduced, compute_interface_kernels
   public :: compute_interface_hessian_row, compute_eigenfunctions, compute_energy_integrals
@@ -125,6 +125,9 @@ module disper26_api
   end type
   ! Keep explicit USE, ONLY: assignment(=) imports source-compatible.
   ! The owning types now supply the assignments, including for components.
+  interface apply_cps_spherical_correction
+    module procedure correct_cps_solution, correct_cps_curve
+  end interface
   interface assignment(=)
   end interface
   interface
@@ -507,6 +510,37 @@ module disper26_api
 
       integer(c_size_t), value :: cap
 
+    end function
+
+    function c_eft_for_wave(handle,wave,out,msg,cap) &
+        bind(C,name="d26_api_earth_flattening_transformation_for_wave") result(code)
+      import
+      integer(c_int) :: code
+      type(c_ptr), value :: handle
+      character(kind=c_char), intent(in) :: wave(*)
+      type(c_ptr), intent(out) :: out
+      character(kind=c_char), intent(out) :: msg(*)
+      integer(c_size_t), value :: cap
+    end function
+
+    function c_cps_solution(handle,out,msg,cap) &
+        bind(C,name="d26_api_apply_cps_spherical_correction") result(code)
+      import
+      integer(c_int) :: code
+      type(c_ptr), value :: handle
+      type(c_ptr), intent(out) :: out
+      character(kind=c_char), intent(out) :: msg(*)
+      integer(c_size_t), value :: cap
+    end function
+
+    function c_cps_curve(handle,out,msg,cap) &
+        bind(C,name="d26_api_apply_cps_spherical_correction_curve") result(code)
+      import
+      integer(c_int) :: code
+      type(c_ptr), value :: handle
+      type(c_ptr), intent(out) :: out
+      character(kind=c_char), intent(out) :: msg(*)
+      integer(c_size_t), value :: cap
     end function
 
     function c_earth_flattening_transformation(handle,out,msg,cap) &
@@ -918,10 +952,14 @@ contains
       out%kind_code=0
     case('spherical_ba97')
       out%kind_code=1
+    case('spherical_cps')
+      out%kind_code=3
+    case('spherical_ba97_legacy')
+      out%kind_code=4
     case('spherical_experimental_density')
       out%kind_code=2
     case default
-      call invalid(status,'Geometry must be flat, spherical_ba97 or spherical_experimental_density')
+      call invalid(status,'Unknown geometry kind')
       return
     end select
     out%planet_radius=input%planet_radius
@@ -1575,14 +1613,43 @@ contains
     call finish_status(status,code,msg)
     call adopt_result(out,handle,status)
   end subroutine
-  subroutine earth_flattening_transformation(input_model,out,status)
+  subroutine correct_cps_solution(input,out,status)
+    type(mode_solution), intent(in) :: input
+    type(mode_solution), intent(inout) :: out
+    type(api_status), intent(out) :: status
+    type(c_ptr) :: handle
+    character(kind=c_char) :: msg(message_capacity)
+    integer(c_int) :: code
+    code=c_cps_solution(input%handle,handle,msg,message_capacity)
+    call finish_status(status,code,msg)
+    call adopt_solution(out,handle,status)
+  end subroutine
+
+  subroutine correct_cps_curve(input,out,status)
+    type(result_data), intent(in) :: input
+    type(result_data), intent(inout) :: out
+    type(api_status), intent(out) :: status
+    type(c_ptr) :: handle
+    character(kind=c_char) :: msg(message_capacity)
+    integer(c_int) :: code
+    code=c_cps_curve(input%handle,handle,msg,message_capacity)
+    call finish_status(status,code,msg)
+    call adopt_result(out,handle,status)
+  end subroutine
+
+  subroutine earth_flattening_transformation(input_model,out,status,wave)
+    character(*), optional, intent(in) :: wave
     type(model), intent(in) :: input_model
     type(model), intent(inout) :: out
     type(api_status), intent(out) :: status
     type(c_ptr) :: handle
     character(kind=c_char) :: msg(message_capacity)
     integer(c_int) :: code
-    code=c_earth_flattening_transformation(input_model%handle,handle,msg,message_capacity)
+    if(present(wave)) then
+      code=c_eft_for_wave(input_model%handle,trim(wave)//c_null_char,handle,msg,message_capacity)
+    else
+      code=c_earth_flattening_transformation(input_model%handle,handle,msg,message_capacity)
+    end if
     call finish_status(status,code,msg)
     call adopt_model(out,handle,status)
   end subroutine

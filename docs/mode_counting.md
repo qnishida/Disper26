@@ -507,7 +507,8 @@ from disper26_inv.prem import load_prem_flat
 import disper26py as d26_lowlevel
 
 models = [x for x in comparison_models() if x[0] in {"halfspace", "solid", "ocean", "vti"}]
-prem = load_prem_flat(max_depth_km=400., max_spacing_km=20.)
+# Keep the original common density exponent for this mixed-wave reference.
+prem = load_prem_flat(max_depth_km=400., max_spacing_km=20., density_exponent=-2.275)
 models.append(("prem", *prem.refined_layers(level=1)))
 for name, layers, thicknesses, halfspace in models:
     omega = 2*math.pi*(0.05 if name == "prem" else 0.5)

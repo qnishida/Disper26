@@ -48,11 +48,19 @@ def test_eft_default_ba97_exponent():
     radius = 6371.0
     layers = [dp.create_isotropic_parameters(3.2, 5.8, 2.6)]
     thicknesses = [20.0]
-    default_layers, default_thick = dp.earth_flattening_transformation_layers(layers, thicknesses, radius)
-    explicit_layers, explicit_thick = dp.earth_flattening_transformation_layers(layers, thicknesses, radius, -2.0)
-    close(default_thick[0], explicit_thick[0])
-    close(default_layers[0].rho, explicit_layers[0].rho)
-    close(default_layers[0].c44, explicit_layers[0].c44)
+    for policy, wave, exponent in (
+        ("spherical_ba97_legacy", "", -2.0),
+        ("spherical_ba97", "Love", -3.0),
+        ("spherical_ba97", "Rayleigh", 0.0),
+        ("spherical_cps", "Rayleigh", -0.275),
+    ):
+        automatic, h = dp.earth_flattening_transformation_layers(
+            layers, thicknesses, radius, wave_type=wave, grid_policy=policy)
+        explicit, h_ref = dp.earth_flattening_transformation_layers(
+            layers, thicknesses, radius, exponent)
+        close(h[0], h_ref[0])
+        close(automatic[0].rho, explicit[0].rho)
+        close(automatic[0].c44, explicit[0].c44)
 
 
 def test_grid_eft_matches_node_scaling():

@@ -6,15 +6,16 @@ import numpy as np
 
 from .data import DatasetSpec
 from .model import InversionBasis, ScaledShearBasis
-from .prem import load_prem_flat
+from .prem import DENSITY_EXPONENT, load_prem_flat
 
 
 SHALLOW_INV_DEPTHS_KM = np.asarray([0.0, 5.0, 10.0, 15.0, 20.0, 30.0, 40.0, 50.0, 60.0])
 
 
 def shallow_reference(max_spacing_km: float = 15.0, max_depth_km: float = 1000.0):
-    """Ocean-free PREM forward model for the shallow inversion tests."""
-    return load_prem_flat(max_depth_km=max_depth_km, max_spacing_km=max_spacing_km)
+    """Historical mixed-wave validation model, with its original direct q."""
+    return load_prem_flat(max_depth_km=max_depth_km, max_spacing_km=max_spacing_km,
+                          density_exponent=DENSITY_EXPONENT)
 
 
 def shallow_basis(reference, rho_beta: float = 0.4, vp_beta: float = 0.6) -> ScaledShearBasis:

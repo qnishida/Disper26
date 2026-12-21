@@ -367,7 +367,7 @@ flat の界面 Hessian 行にも同じ判定を適用する。元のメッシュ
 | 分散、曲線、カーネル | Layer-cake、弾性定数補間 GRID、速度補間 GRID |
 | 物性のフルHessian | Layer-cake、弾性定数補間 GRID |
 | 物性の縮約Hessian | 弾性定数補間 GRID |
-| `compute_interface_kernels` | 全層が固体の flat Layer-cake または全層が固体の弾性定数補間 GRID（flat・球面） |
+| `compute_interface_kernels` | 全層が固体の Layer-cake または弾性定数補間 GRID（flat・球面） |
 | `compute_interface_hessian_row` | 全層が固体の弾性定数補間 GRID（flat・球面） |
 | `compute_eigenfunctions`、`compute_energy_integrals`、`compute_frequency_curvature` | 解を保持する各モデル。GRIDの波動場と積分は採用メッシュ上の量 |
 | `compute_gravity_correction` | 非Cowling、flat LayerCakeのRayleigh。`region="fluid"/"solid"/"all"` |
@@ -393,6 +393,89 @@ GRIDの周波数曲率は固有のRomberg停止条件を使うため、戻り値
 
 ## 変換とPREM
 
+<a id="eft-policies"></a>
+
+### 地球平坦化変換（EFT）の選択
+
+`Geometry()` の既定は従来どおり平面である。球面の `Geometry("spherical_ba97")` には
+[Disper26 論文の 2.3 節と 7.1 節](https://arxiv.org/abs/2612.05744)で採用した波種別の指数を用いる。
+長周期の波が感度を持つ深部ほど、密度の変換方法によるインピーダンスの差が大きくなる。
+以前の共通指数では長周期 Rayleigh 波の位相速度が系統的に低くなることがある。
+この変更は群速度、感度、Hessian、逆解析結果にも影響しうる。
+
+球面深さを $d$、半径を $r=R-d$、半径比を $x=r/R$ とする。
+API での平坦化深さは下向き正の $z_f=R\ln(R/r)$ で、式 (10) の鉛直座標とは符号が逆である。
+式 (11) に従い、固体の弾性定数 $M=A,C,F,L,N$ は $M_f=x^p M_s$、
+密度は $\rho_f=x^q\rho_s$、$q=p+2$ と変換する。速度の倍率は $1/x$ になる。
+次の 3 設定では `flattening_exponent` は $e=-p$ を表し、$q=2-e$ となる。
+**ゼロを含む有限値**を明示するとどちらの波種でもその値を優先する。
+流体は密度を保存し、$C_f=x^{-2}C_s$ とする。
+
+| Geometry | Rayleigh 波 $(p,q,e)$ | Love 波 $(p,q,e)$ |
+|---|---|---|
+| `spherical_ba97` | 0, 2, 0 | 3, 5, −3 |
+| `spherical_cps` | 0.275, 2.275, −0.275 | 3, 5, −3 |
+| `spherical_ba97_legacy` | 2, 4, −2 | 2, 4, −2 |
+
+旧 BA97 の既定値は `spherical_ba97_legacy` または `flattening_exponent=-2.0` で再現できる。
+従来の `spherical_experimental_density` は指定値を直接 $q$ と解釈し、流体を含め従来の変換を維持する。
+
+球面モデルは同じものを両波種の `compute_dispersion` や `compute_dispersion_curve` に渡せる。
+入力の `model.eft` は指定した設定を保持し、波種に依存する未確定の指数は NaN となる。
+解の `solution.eft` で適用した設定、波種、半径、$e,p,q$、明示指定の有無 `explicit_exponent`、
+入力の明示的平坦化の有無 `flattened`、速度補正の有無 `cps_corrected` と係数 `correction_factor` を確認できる。
+
+明示的変換は `earth_flattening_transformation(model, wave="Love")` と書く。
+波種依存の設定で波種も固定指数も省略するとエラーになる。固定指数または Legacy では波種を省略でき、
+その場合は両波種に使える。波種を指定して平坦化したモデルの別波種への使用と、二重変換は共通 API が拒否する。
+
+### CPS の追加速度補正
+
+`spherical_cps` では [CPS の固体の密度指数](https://www.eas.slu.edu/eqc/eqc_cps/TUTORIAL/SPHERICITY/)
+を使う（[Biswas, 1972](https://doi.org/10.1007/BF00875629) も参照）。
+どの設定でも、既定の位相速度は平面の分散方程式の根から求める。
+CPS の設定を使った解または分散曲線には、速度補正を明示的に一度だけ適用できる。元の解は変化しない。
+
+```python
+import disper26 as d26
+
+earth = d26.load_prem_spherical(geometry=d26.Geometry("spherical_cps"))
+solution = d26.compute_dispersion(
+    earth, period=100., wave="Rayleigh", outputs=("phase_velocity", "group_velocity")
+)
+corrected = d26.apply_cps_spherical_correction(solution)
+print(solution.eft.q, solution.phase_velocity, corrected.phase_velocity)
+print(corrected.eft.correction_factor, corrected.group_velocity)
+kernels = d26.compute_kernels(corrected, basis="stiffness", options=d26.Options(max_levels=8))
+```
+
+[CPS 3.30 の配布ソース](https://rbherrmann.github.io/ComputerProgramsSeismology/NP330.Oct-12-2026.tgz)の
+`sdisp96.f`（`sphere`）が密度を変換する。速度補正は `sregn96.f`（`sprayl`）で
+Rayleigh 波に $\alpha=0.5$、`slegn96.f`（`splove`）で Love 波に $\alpha=1.5$ を使う。
+互換性の範囲は固体の指数と選択式の速度補正である。CPS では流体密度の扱いが異なり、
+半無限媒質を一時的に厚さ 1 km の層として扱うため、数値に差が生じうる。
+
+角周波数 $\omega$ と半径 $R$ を固定した場合の速度と、物性・界面深さに関する微分は次式で与えられる。
+
+$$
+b=\left(\frac{\alpha}{\omega R}\right)^2,\quad F=\sqrt{1+bc_f^2},\qquad
+c_s=c_f/F,\qquad U_s=F U_f.
+$$
+
+$$
+\begin{aligned}
+g_{c_s}&=F^{-3}g_{c_f},\\
+g_{U_s}&=F g_{U_f}+(b c_f U_f/F)g_{c_f},\\
+H_{c_s}&=F^{-3}H_{c_f}-3 b c_f F^{-5}g_{c_f}g_{c_f}^{\mathsf T}.
+\end{aligned}
+$$
+
+位相速度の式はフル・縮約 Hessian と GRID の界面 Hessian 行にも適用する。
+周波数微分には $k_s^2=k_f^2+(\alpha/R)^2$ を使う。根の初期値、モード追跡・計数、固有関数、
+H/V、エネルギー積分 $I_1,I_2,I_3$、収束診断は平面系に保つ。
+エネルギー積分と周波数曲率の API が返す速度には、それぞれの計算で使った根に対応する補正を施す。
+重力補正は対応する未補正の解から別途求める。低水準 API と逆解析は平面系の根を使う。
+
 <a id="grid-depth-coordinates"></a>
 
 ### 弾性定数補間 GRID の深さ座標を選ぶ
@@ -402,7 +485,7 @@ GRIDの周波数曲率は固有のRomberg停止条件を使うため、戻り値
 | 目的 | モデルの渡し方 | 順計算・逆解析で使う座標 |
 |---|---|---|
 | Flat で閉じる | Flat のノードをそのまま渡す。`Geometry("flat")` が既定 | 弾性定数と密度は $z$ で区分線形。界面勾配は $\partial c/\partial z$ |
-| 球面で閉じる（内部で EFT） | 球面ノードを `Geometry("spherical_ba97")` または `Geometry("spherical_experimental_density", flattening_exponent=...)` で渡す | 弾性定数と密度は $d$ で区分線形。MCMC の提案、界面勾配 $\partial c/\partial d$、Hessian を球面のモデル変数で扱う |
+| 球面で閉じる（内部で EFT） | 球面ノードを `Geometry("spherical_ba97")` などの[球面設定](#eft-policies)で渡す | 弾性定数と密度は $d$ で区分線形。MCMC の提案、界面勾配 $\partial c/\partial d$、Hessian を球面のモデル変数で扱う |
 | Flat で計算し、入出力を球面で扱う | 球面の参照ノードを最初に一度だけ `earth_flattening_transformation` で変換し、返された Flat モデルを使う | 1 行目と同じく、提案・勾配・Hessian は Flat 座標。推定したノードや各事後サンプルを、表示時に球面座標へ戻す |
 
 たとえば「球面でのノード物性を固定し、不連続面を実深さで 1 km 下げたときの位相速度」を求めるなら、球面モデルをそのまま渡す。
@@ -421,7 +504,7 @@ spherical = d26.create_grid_model(
     vp=[5.4, 6.3, 7.2, 8.22], rho=[2.55, 2.75, 3.05, 3.35],
     interpolation="stiffness", geometry=d26.Geometry("spherical_ba97"),
 )
-flat = d26.earth_flattening_transformation(spherical)
+flat = d26.earth_flattening_transformation(spherical, wave="Rayleigh")
 for model in (spherical, flat):
     solution = d26.compute_dispersion(model, period=26., options=d26.Options(max_steps=8))
     gradient = d26.compute_interface_kernels(solution)
@@ -429,7 +512,7 @@ for model in (spherical, flat):
     print(model.geometry.kind, solution.phase_velocity, gradient.gradient[0], row.hessian[0, -1])
 ```
 
-出力の最終列は、それぞれ $\partial^2 c/\partial d^2$ と $\partial^2 c/\partial z^2$ である。2 列目の位相速度は、球面モデルで 3.865760 km/s、先に平坦化したモデルで 3.865075 km/s となる。後者は変換済みのノード間を $z$ で線形補間する。$z=R\log(R/(R-d))$ は $d$ に対して非線形で、物性の変換係数も半径に依存するため、両モデルでは一般にノード間の物性分布が異なる。
+出力の最終列は、それぞれ $\partial^2 c/\partial d^2$ と $\partial^2 c/\partial z^2$ である。2 列目の位相速度は、球面モデルで 3.872741 km/s、先に平坦化したモデルで 3.872796 km/s となる。後者は変換済みのノード間を $z$ で線形補間する。$z=R\log(R/(R-d))$ は $d$ に対して非線形で、物性の変換係数も半径に依存するため、両モデルでは一般にノード間の物性分布が異なる。
 
 **結果表示だけなら**、推定深さを $d=R(1-e^{-z/R})$ で戻す。ノード物性も表示する場合は、その推定半径 $R-d$ で元と同じ EFT の係数を使い、物性の変換を逆にたどる。位相速度 $c$ は順計算の値をそのまま使う。
 `earth_flattening_transformation` は球面から Flat への変換で、返されたモデルには変換履歴が残り、二重変換を拒否する。
@@ -440,7 +523,14 @@ $J=\partial y/\partial x$ とすると、$g_x=J^\top g_y$、$H_x=J^\top H_yJ+\su
 
 ### Layer-cake・減衰補正・PREM
 
-球面 Layer-cake は順計算前に明示的に平坦化する。均質な半無限媒質の物性は上端深度で平坦化する。
+球面 Layer-cake を直接渡すと、各層を平面の 1 層に変換して解く。界面深さを平坦化し、有限層の物性は
+球面深さの中点、半無限媒質は上端で変換する。この近似では層の細分化や Romberg 外挿を行わない。
+明示的に平坦化した場合と速度は同じになる。球面入力では物性感度と Hessian は元の物性に対する微分を返す。
+界面勾配は平坦化深さ、隣接する層の中点、最深界面では半無限媒質上端の半径の変化も含む。
+明示的に平坦化したモデルの微分は平面座標で返す。界面 Hessian 行は従来どおり弾性定数補間 GRID が対象である。
+
+Q 補正は媒質の非弾性による物理分散を表し、座標と物性を写す EFT とは独立である。
+球面モデルを直接解く場合は元の球面モデルに対象周期の Q 補正を適用してから解く。
 
 `apply_mineos_physical_dispersion` は半無限媒質を含むQ配列を受け取り、補正周期と
 基準周期を保存する。LayerCakeでは層数+1、GRIDではノード数。補正済みモデルの
@@ -449,14 +539,45 @@ $J=\partial y/\partial x$ とすると、$g_x=J^\top g_y$、$H_x=J^\top H_yJ+\su
 
 同梱 PREM を使う場合、`load_prem_spherical` は内部で EFT を行うための球面ノードを、`load_prem_flat` は一度平坦化した Flat 計算用のノードを返す。
 いずれも Python 専用で、上部地殻を地表まで延長する。キーワード専用引数 `max_depth_km=500.0`、
-`max_spacing_km=10.0`、`density_exponent=-2.275` で深さ・間隔・密度指数を指定する。同梱PREMでは深さ2,891 kmまで指定でき、
+`max_spacing_km=10.0` で深さと間隔を指定する。球面の既定値は論文方式で、
+平坦化する場合は `load_prem_flat(wave="Rayleigh")` のように指定する。
+別の球面設定を選ぶには半径 6371 km の `geometry=` を指定する。
+**旧 PREM ローダー**は `density_exponent=-2.275` で再現する。これは直接指定する $q$ で、
+Legacy BA97 や CPS の指数と異なる。両引数は併用できない。同梱PREMでは深さ2,891 kmまで指定でき、
 境界上ではマントル側の物性を半無限媒質に使う。それより深い指定では `ValueError` が発生する。
+
+逆解析の PREM ローダーでは `geometry=` に相当する指定が `refinement_policy=GridRefinementPolicy("spherical_cps")` となる。
+両波種の同時逆解析には球面ノードを用いる。検証用の `shallow_reference` は従来の $q=-2.275$ を維持する。
+EFT を変更したときは球面モデルの逆解析キャッシュを再生成する。
+
+### 重力補正
 
 補正量は `delta_c = c(g) − c(0)`、`delta_u = U(g) − U(0)` で、観測値から引く。既定は `gravity=9.80665e-3` km/s²、`region="solid"`。既定は層内40分割、角周波数の相対差分幅
 0.005で、これらの値を変える場合は対象モデルで収束を確認する。結果は元の解を
 変更せず、補正前の速度と `delta_c` / `delta_u` を別フィールドで返す。
 
 ## C++・C・Fortran
+
+### 各言語からの EFT の利用
+
+- C++ では `Geometry{"spherical_cps"}`、`earth_flattening_transformation(model, "Love")`、
+  `apply_cps_spherical_correction(solution)` を使う。補正には `DispersionCurve` も渡せる。
+  `model.data().eft` と `solution.eft()` で設定を確認する。
+- C は `d26_api_default_geometry(&g)` で `d26_api_geometry g` を初期化し、`g.kind` に
+  `D26_API_SPHERICAL_BA97`、`D26_API_SPHERICAL_CPS`、`D26_API_SPHERICAL_BA97_LEGACY` のいずれかを指定する。
+  自動選択には `g.flattening_exponent` の NaN を維持する。ゼロ初期化すると $e=0$ に固定される。
+  波種を渡す場合は `d26_api_earth_flattening_transformation_for_wave` を使う。従来の関数は波種非依存の指定で使える。
+  `d26_api_apply_cps_spherical_correction` と `d26_api_apply_cps_spherical_correction_curve` は
+  新しいハンドルを返す。`d26_api_model_info` と `d26_api_solution_info` では
+  `eft.policy` と `eft.wave` は文字列、残りの `eft.*` はスカラーで取得する。
+- Fortran は `model_geometry` の `geometry%kind='spherical_cps'` を指定し、自動選択には
+  `geometry%flattening_exponent` を未割り付けのままにする。
+  `call earth_flattening_transformation(earth,flat,status,wave='Love')` で変換し、
+  解または曲線を `call apply_cps_spherical_correction(input,output,status)` で補正する。
+  `call solution%info(info,status)` の後に `call info%scalar('eft.q',q,status)` で密度指数を取得する。
+  呼び出しごとにステータスを確認する。
+
+### 各言語の例
 
 C11 と Fortran の二層モデル計算は[インストールガイド](../docs/install.md#install-and-use-the-native-libraries)のコマンドで実行できます。
 

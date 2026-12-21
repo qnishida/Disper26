@@ -423,6 +423,58 @@ int main() {
     d26_api_result_release(info);
     d26_api_solution_release(solution);
     d26_api_model_release(model);
+    // C and C++ resolve the same input independently for the two waves.
+    for (int preset : {D26_API_SPHERICAL_BA97, D26_API_SPHERICAL_CPS, D26_API_SPHERICAL_BA97_LEGACY}) {
+        d26_api_default_geometry(&geo);
+        geo.kind = preset;
+        const bool cps = preset == D26_API_SPHERICAL_CPS;
+        const bool legacy = preset == D26_API_SPHERICAL_BA97_LEGACY;
+        const char* name = cps ? "spherical_cps" : legacy ? "spherical_ba97_legacy" : "spherical_ba97";
+        success(d26_api_create_grid_model(2,depths,nodes,"stiffness",&geo,nullptr,&model,message,sizeof message));
+        if (!legacy) {
+            check(d26_api_earth_flattening_transformation(model,&corrected,message,sizeof message)
+                  == D26_API_INVALID_ARGUMENT, "Ambiguous EFT was accepted");
+        }
+        const auto input = api::create_grid_model({0,10},grid_reference.data().materials,"stiffness",{name});
+        for (const std::string wave : {"Love","Rayleigh"}) {
+            const double q = legacy ? 4. : wave == "Love" ? 5. : cps ? 2.275 : 2.;
+            const auto cpp = api::compute_dispersion(input,20,wave);
+            success(d26_api_compute_dispersion(model,20,wave.c_str(),0,nullptr,nullptr,&solution,message,sizeof message));
+            success(d26_api_solution_info(solution,&info,message,sizeof message));
+            check(text(info,"eft.policy")==name && numeric(info,"eft.q")[0]==q && cpp.eft().q==q,
+                  "Preset resolved incorrectly");
+            check(phase_velocity(solution)==cpp.phase_velocity(),"EFT velocity differs from C++");
+            d26_api_result_release(info);
+            success(d26_api_earth_flattening_transformation_for_wave(model,wave.c_str(),&corrected,message,sizeof message));
+            success(d26_api_model_info(corrected,&info,message,sizeof message));
+            check(text(info,"eft.wave")==wave && numeric(info,"eft.q")[0]==q,"Missing explicit EFT history");
+            d26_api_result_release(info);
+            d26_api_model_release(corrected);
+            if (cps) {
+                d26_api_solution* mapped=nullptr;
+                success(d26_api_apply_cps_spherical_correction(solution,&mapped,message,sizeof message));
+                const auto ref=api::apply_cps_spherical_correction(cpp);
+                check(phase_velocity(mapped)==ref.phase_velocity() && ref.phase_velocity()<cpp.phase_velocity(),
+                      "CPS scaling mismatch");
+                success(d26_api_compute_kernels(mapped,"stiffness",nullptr,nullptr,&info,message,sizeof message));
+                check(numeric(info,"gradient.phase_velocity")==api::compute_kernels(ref,"stiffness").gradients.at("phase_velocity"),
+                      "Incorrect corrected gradient");
+                d26_api_result_release(info);
+                d26_api_solution_release(mapped);
+                double times[]={20.,20.};
+                d26_api_result *original=nullptr, *curve_out=nullptr;
+                success(d26_api_compute_dispersion_curve(model,2,times,wave.c_str(),0,nullptr,nullptr,&original,message,sizeof message));
+                success(d26_api_apply_cps_spherical_correction_curve(original,&curve_out,message,sizeof message));
+                success(d26_api_curve_solution(curve_out,1,&mapped,message,sizeof message));
+                check(phase_velocity(mapped)==ref.phase_velocity(),"Curve lost corrected solution");
+                d26_api_solution_release(mapped);
+                d26_api_result_release(original);
+                d26_api_result_release(curve_out);
+            }
+            d26_api_solution_release(solution);
+        }
+        d26_api_model_release(model);
+    }
     // Both explicit spherical policies round-trip and flatten exactly once.
     for(int policy:{D26_API_SPHERICAL_BA97,D26_API_SPHERICAL_EXPERIMENTAL_DENSITY}) {
         geo.kind=policy;

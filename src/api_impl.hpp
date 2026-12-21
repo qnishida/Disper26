@@ -14,7 +14,8 @@ struct RootTraceCache {
     bool mode_verified = false;
 };
 struct SolutionData {
-    Model model;
+    Model model, solver;
+    EftInfo eft;
     double period = 0, c = 0;
     std::optional<double> u, hv;
     std::string wave;
@@ -53,8 +54,9 @@ inline void positive(double x, const std::string& name) {
     require(std::isfinite(x) && x > 0, name + " must be finite and positive");
 }
 inline void check_geometry(const Geometry& g) {
-    require(g.kind=="flat" || g.kind=="spherical_ba97" || g.kind=="spherical_experimental_density",
-        "geometry kind must be flat, spherical_ba97 or spherical_experimental_density");
+    require(g.kind=="flat" || g.kind=="spherical_ba97" || g.kind=="spherical_cps" ||
+            g.kind=="spherical_ba97_legacy" || g.kind=="spherical_experimental_density",
+            "Unknown geometry kind: "+g.kind);
     positive(g.planet_radius,"planet_radius");
     require(std::isnan(g.flattening_exponent) || std::isfinite(g.flattening_exponent),
         "flattening_exponent must be finite or unspecified");
@@ -175,7 +177,7 @@ inline VelocityFields velocities(const Model& m) {
 inline VelocityGridRefinement mesh(const Model& model, int level) {
     const auto& d=model.data();
     if (detail::is_layer_cake_kind(d.kind)) {
-        if (d.geometry.kind != "flat") unsupported("Layer-cake spherical input needs explicit earth_flattening_transformation");
+        if (d.geometry.kind != "flat") unsupported("Expected a prepared flat Layer-cake solver model");
         VelocityGridRefinement out; out.layers=unpack(d.materials); out.thicknesses=d.thicknesses; out.halfspace=unpack(d.halfspace); return out;
     }
     if (d.interpolation == "stiffness") {
@@ -204,7 +206,7 @@ inline void ensure_mode_verified(const ModeSolution& s) {
     if(cache.mode_verified) return;
     std::vector<double> prefix;
     for(size_t level=0;level<a.roots.size();++level) {
-        const auto refined=mesh(a.model,static_cast<int>(level));
+        const auto refined=mesh(a.solver,static_cast<int>(level));
         const double stored=a.roots[level];
         const double checked=find_dispersion_root_by_mode_order(refined,2*M_PI/a.period,
             parseWaveType(a.wave),a.mode,a.options.root_tolerance,stored,prefix);
@@ -240,7 +242,7 @@ inline std::vector<double> trace_roots(const ModeSolution& s, int level) {
     // The accepted prefix is immutable. Derivative requests append only new
     // mesh roots, sharing them across all handles/copies of this solution.
     while (static_cast<int>(cache.roots.size()) <= level) {
-        const auto refined = mesh(a.model, static_cast<int>(cache.roots.size()));
+        const auto refined = mesh(a.solver, static_cast<int>(cache.roots.size()));
         const double root = find_dispersion_root_by_mode_order(refined, omega,
             type, a.mode, a.options.root_tolerance, cache.roots.back(), cache.roots);
         const double residual = std::abs(calculateDispersionPhaseValueDouble(
@@ -462,7 +464,7 @@ struct DispersionContextData {
         if(ready.at(level)) return out;
         const auto& d=model.data();
         if(detail::is_layer_cake_kind(d.kind)) {
-            if(d.geometry.kind!="flat") detail::unsupported("Layer-cake spherical input needs explicit earth_flattening_transformation");
+            if(d.geometry.kind!="flat") detail::unsupported("Expected a prepared flat Layer-cake solver model");
             out.layers.reserve(d.materials.size());
             for(const auto& p:d.materials) out.layers.push_back(detail::unpack(p));
             out.thicknesses.assign(d.thicknesses.begin(),d.thicknesses.end());
@@ -495,8 +497,16 @@ DispersionContextData& Access::context(DispersionContext& context) {
 Model::Model(ModelData data):data_(std::make_shared<const ModelData>(std::move(data))) {}
 const ModelData& Model::data() const {detail::require(bool(data_),"Empty model"); return *data_;}
 ModeSolution::ModeSolution(std::shared_ptr<const SolutionData> d):data_(std::move(d)) {}
-double ModeSolution::phase_velocity() const {return Access::solution(*this).c;}
-std::optional<double> ModeSolution::group_velocity() const {return Access::solution(*this).u;}
+const EftInfo& ModeSolution::eft() const {return Access::solution(*this).eft;}
+double ModeSolution::phase_velocity() const {
+    const auto& d = Access::solution(*this);
+    return d.c / d.eft.correction_factor;
+}
+std::optional<double> ModeSolution::group_velocity() const {
+    const auto& d = Access::solution(*this);
+    if (!d.u) return std::nullopt;
+    return *d.u * d.eft.correction_factor;
+}
 std::optional<double> ModeSolution::hv_ratio() const {return Access::solution(*this).hv;}
 double ModeSolution::period() const {return Access::solution(*this).period;}
 const std::string& ModeSolution::wave() const {return Access::solution(*this).wave;}
@@ -504,6 +514,23 @@ int ModeSolution::mode() const {return Access::solution(*this).mode;}
 const Model& ModeSolution::model() const {return Access::solution(*this).model;}
 const Options& ModeSolution::options() const {return Access::solution(*this).options;}
 const Diagnostics& ModeSolution::diagnostics() const {return Access::solution(*this).diagnostics;}
+EftInfo resolve_eft(const Geometry& g, const std::string& wave) {
+    detail::check_geometry(g);
+    EftInfo info;
+    info.policy = g.kind;
+    info.planet_radius = g.planet_radius;
+    if (!wave.empty()) info.wave = detail::wave_name(wave);
+    if (g.kind == "flat") return info;
+    info.explicit_exponent = std::isfinite(g.flattening_exponent);
+    if (info.wave.empty() && !info.explicit_exponent && wave_dependent_eft(g.kind)) return info;
+    const auto policy = make_grid_refinement_policy(g.kind, g.planet_radius,
+        g.flattening_exponent, info.wave);
+    info.flattening_exponent = policy.flattening_exponent;
+    info.p = policy.modulus_exponent();
+    info.q = policy.density_exponent();
+    return info;
+}
+
 Material create_isotropic_parameters(double vs,double vp,double rho) {
     detail::positive(vp,"vp"); detail::positive(rho,"rho"); detail::require(std::isfinite(vs)&&vs>=0,"vs must be finite and nonnegative");
     return detail::pack(::createIsotropicParameters<double>(vs,vp,rho));
@@ -516,14 +543,14 @@ Material create_velocity_vti_parameters(double rho,double ph,double pv,double sh
     detail::check_material(p); return p;
 }
 static Model create_layer_cake_model_impl(const std::vector<Material>& layers,const std::vector<double>& h,const Material& hs,const Geometry& geo,const std::string& name,const std::string& kind,std::vector<double> eta={}) {
-    detail::check_geometry(geo);
+    const auto eft=resolve_eft(geo);
     detail::require(layers.size()==h.size(),"layers and thicknesses differ in length");
     detail::check_material(hs); for(const auto& p:layers) detail::check_material(p);
     for(double v:h) detail::positive(v,"thickness");
-    (void)make_grid_refinement_policy(geo.kind,geo.planet_radius,geo.flattening_exponent);
     if(geo.kind!="flat") detail::require(std::accumulate(h.begin(),h.end(),0.0)<geo.planet_radius,
         "Layer-cake extends to planet centre");
     ModelData d;d.kind=kind;d.interpolation="constant";d.materials=layers;d.thicknesses=h;d.halfspace=hs;d.geometry=geo;d.name=name;
+    d.eft=eft;
     d.velocity_eta=std::move(eta);
     return Access::model(std::move(d));
 }
@@ -535,6 +562,7 @@ Model create_pancake_model(const std::vector<Material>& layers,const std::vector
     return create_layer_cake_model_impl(layers,h,hs,geo,name,"pancake");
 }
 static Model create_grid_model_impl(const std::vector<double>& z,const std::vector<Material>& ps,const std::string& interpolation,const Geometry& geo,const std::string& name,std::vector<double> eta) {
+    const auto eft=resolve_eft(geo);
     detail::require(z.size()==ps.size() && z.size()>=2,"Grid needs equally sized depth/material arrays with at least two nodes");
     detail::require(interpolation=="stiffness" || interpolation=="velocity","Specify interpolation='stiffness' or 'velocity'");
     std::vector<bool> flags(z.size(),false);
@@ -548,10 +576,9 @@ static Model create_grid_model_impl(const std::vector<double>& z,const std::vect
         }}
     }
     detail::require(z.front()==0,"Grid surface depth must be zero");
-    detail::check_geometry(geo);
-    (void)make_grid_refinement_policy(geo.kind,geo.planet_radius,geo.flattening_exponent);
     if(geo.kind!="flat") detail::require(z.back()<geo.planet_radius,"Grid extends to planet centre");
     ModelData d;d.kind="grid";d.interpolation=interpolation;d.materials=ps;d.depths=z;d.discontinuities=flags;d.halfspace=ps.back();d.geometry=geo;d.name=name;
+    d.eft=eft;
     d.velocity_eta=std::move(eta);
     auto model=Access::model(std::move(d));
     if(interpolation=="velocity") (void)detail::velocities(model);
@@ -629,8 +656,39 @@ inline ModeSolution missing_solution(SolutionData d, const std::string& reason,
     return Access::solution(std::move(d));
 }
 
+// A curve and its saved solutions share the same immutable, wave-specific
+// solver input. The caller's model remains the basis for parameter derivatives.
+struct PreparedModel {
+    Model input, solver;
+    EftInfo eft;
+
+    PreparedModel(const Model& source, const std::string& wave)
+        : input(source), solver(source), eft(source.data().eft) {
+        const auto& d = input.data();
+        const auto w = wave_name(wave);
+        require(eft.wave.empty() || eft.wave == w,
+                "The earth-flattened model is bound to a different wave");
+        eft.wave = w;
+        if (d.geometry.kind == "flat") return;
+        if (is_layer_cake_kind(d.kind)) {
+            solver = earth_flattening_transformation(input, w);
+            eft = solver.data().eft;
+            eft.flattened = false;  // The input still uses spherical coordinates.
+            return;
+        }
+        eft = resolve_eft(d.geometry, w);
+        if (!eft.explicit_exponent) {
+            ModelData resolved = d;
+            resolved.geometry.flattening_exponent = eft.flattening_exponent;
+            resolved.eft = eft;
+            solver = Access::model(std::move(resolved));
+        }
+    }
+};
+
 template<class Refiner>
-ModeSolution compute_dispersion_in_context(const Model& model,double period,const std::string& wave,int mode,const std::vector<std::string>& requested,const Options& o,Refiner& refiner,DispersionTracking& tracking,RombergWorkspace* workspace=nullptr) {
+ModeSolution compute_dispersion_in_context(const PreparedModel& prepared,double period,const std::string& wave,int mode,const std::vector<std::string>& requested,const Options& o,Refiner& refiner,DispersionTracking& tracking,RombergWorkspace* workspace=nullptr) {
+    const Model& model = prepared.input;
     detail::positive(period,"period");detail::require(mode>=0,"mode must be nonnegative");detail::check_options(o);
     if(model.data().q_period) detail::require(period==*model.data().q_period,
         "Q-corrected models can only be evaluated at their correction period");
@@ -640,7 +698,9 @@ ModeSolution compute_dispersion_in_context(const Model& model,double period,cons
     const auto out=detail::outputs(requested); const auto w=detail::wave_name(wave); const auto type=parseWaveType(w);
     if(detail::fluid(model.data().halfspace)) detail::unsupported("Mode counting requires a solid halfspace");
     if(w=="Love"&&detail::has_fluid(model)) detail::unsupported("Love mode counting with fluids is not supported");
-    SolutionData d;d.model=model;d.period=period;d.wave=w;d.mode=mode;d.options=o;
+    SolutionData d;
+    d.solver=prepared.solver;d.eft=prepared.eft;d.model=model;
+    d.period=period;d.wave=w;d.mode=mode;d.options=o;
     d.diagnostics=detail::diagnostic(o.method=="standard"?"mode_order":o.method,o);
     const size_t root_levels = model.data().kind=="grid" ? o.max_steps+1 : 1;
     d.diagnostics.level_mode_verified.reserve(root_levels);
@@ -725,7 +785,7 @@ ModeSolution compute_dispersion_in_context(const Model& model,double period,cons
 }
 
 template<class Refiner>
-void finish_tracking_segment(const Model& model,const std::string& wave,int mode,
+void finish_tracking_segment(const PreparedModel& model,const std::string& wave,int mode,
         const std::vector<std::string>& outputs,const Options& options,Refiner& refiner,
         RombergWorkspace* workspace,std::map<double,ModeSolution>& cache,
         const std::vector<double>& segment) {
@@ -788,7 +848,7 @@ void finish_tracking_segment(const Model& model,const std::string& wave,int mode
 }
 
 template<class Refiner>
-DispersionCurve compute_curve_in_context(const Model& model,
+DispersionCurve compute_curve_in_context(const PreparedModel& model,
         const std::vector<double>& periods,const std::string& wave,int mode,
         const std::vector<std::string>& outputs,const Options& options,
         Refiner& refiner,RombergWorkspace* workspace=nullptr) {
@@ -845,7 +905,7 @@ int compute_mode_count(const ModeSolution& solution, int level) {
     const auto& d=Access::solution(solution);
     if(!std::isfinite(d.c)) throw Error("missing_solution","Cannot count a missing dispersion solution");
     level=detail::saved_level(d,level);
-    const auto stack=detail::mesh(d.model,level);
+    const auto stack=detail::mesh(d.solver,level);
     return calculateAdModeCount(stack.layers,stack.thicknesses,stack.halfspace,
         2*M_PI/d.period,d.roots[level],parseWaveType(d.wave));
 }
@@ -858,7 +918,7 @@ LoveNormalizationDiagnostics compute_love_normalization_diagnostics(
         throw Error("missing_solution", "Cannot inspect a missing dispersion solution");
     LoveNormalizationDiagnostics out;
     out.level = detail::saved_level(d, level);
-    const auto stack = detail::mesh(d.model, out.level);
+    const auto stack = detail::mesh(d.solver, out.level);
     const double omega = 2*M_PI/d.period, k = omega/d.roots[out.level];
     double run = 0;
     bool first_guide = true;
@@ -888,44 +948,53 @@ LoveNormalizationDiagnostics compute_love_normalization_diagnostics(
 }
 
 ModeSolution compute_dispersion(const Model& model,double period,const std::string& wave,int mode,const std::vector<std::string>& requested,const Options& o) {
+    const detail::PreparedModel prepared(model,wave);
     auto refiner=disper26::detail::make_dispersion_mesh_cache<VelocityGridRefinement>(
-        12,[&](int level){return detail::mesh(model,level);});
+        12,[&](int level){return detail::mesh(prepared.solver,level);});
     detail::DispersionTracking tracking;
-    return detail::compute_dispersion_in_context(model,period,wave,mode,requested,o,refiner,tracking);
+    return detail::compute_dispersion_in_context(prepared,period,wave,mode,requested,o,refiner,tracking);
 }
 ModeSolution compute_dispersion(const Model& model,double period,const std::string& wave,int mode,const std::vector<std::string>& requested,const Options& o,DispersionContext& context) {
+    const detail::PreparedModel prepared(model,wave);
     auto& scratch=Access::context(context);
     std::lock_guard<std::mutex> lock(scratch.mutex);
     scratch.begin_call();
-    auto refiner=[&](int level)->const VelocityGridRefinement& {return scratch.mesh(model,level);};
+    auto refiner=[&](int level)->const VelocityGridRefinement& {return scratch.mesh(prepared.solver,level);};
     detail::DispersionTracking tracking;
-    return detail::compute_dispersion_in_context(model,period,wave,mode,requested,o,refiner,tracking,&scratch.romberg);
+    return detail::compute_dispersion_in_context(prepared,period,wave,mode,requested,o,refiner,tracking,&scratch.romberg);
 }
 DispersionCurve compute_dispersion_curve(const Model& m,const std::vector<double>& periods,const std::string& wave,int mode,const std::vector<std::string>& out,const Options& options) {
+    const detail::PreparedModel prepared(m,wave);
     auto refiner=disper26::detail::make_dispersion_mesh_cache<VelocityGridRefinement>(
-        12,[&](int level){return detail::mesh(m,level);});
-    return detail::compute_curve_in_context(m,periods,wave,mode,out,options,refiner);
+        12,[&](int level){return detail::mesh(prepared.solver,level);});
+    return detail::compute_curve_in_context(prepared,periods,wave,mode,out,options,refiner);
 }
 DispersionCurve compute_dispersion_curve(const Model& m,const std::vector<double>& periods,const std::string& wave,int mode,const std::vector<std::string>& out,const Options& options,DispersionContext& context) {
+    const detail::PreparedModel prepared(m,wave);
     auto& scratch=Access::context(context);
     std::lock_guard<std::mutex> lock(scratch.mutex);
     scratch.begin_call();
-    auto refiner=[&](int level)->const VelocityGridRefinement& {return scratch.mesh(m,level);};
-    return detail::compute_curve_in_context(m,periods,wave,mode,out,options,refiner,&scratch.romberg);
+    auto refiner=[&](int level)->const VelocityGridRefinement& {return scratch.mesh(prepared.solver,level);};
+    return detail::compute_curve_in_context(prepared,periods,wave,mode,out,options,refiner,&scratch.romberg);
 }
 
+}} // namespace disper26::api
+#include "api_eft_impl.hpp"
+
+namespace disper26 { namespace api {
 namespace detail {
 // The public material-only API needs no interface or H/V derivatives.
 // Keep the solution's entire accepted trace, including its coarsest meshes.
 inline bool try_variational_grid_materials(const ModeSolution& s,
         const std::vector<double>& roots,bool group,const Options& o,DerivativeResult& r) {
+    const auto& saved=Access::solution(s);
     const auto& d=s.model().data();
     const int last=s.diagnostics().accepted_level;
-    (void)validate_trace_phase_identity(roots,last,s.phase_velocity());
+    (void)validate_trace_phase_identity(roots,last,saved.c);
     const auto type=parseWaveType(s.wave());
     const double omega=2*M_PI/s.period();
     const bool velocity=d.interpolation=="velocity";
-    const auto model=grid(s.model());
+    const auto model=grid(saved.solver);
     if(!velocity) require_non_gravitating_derivatives(model.params);
     Mesher mesher(model);
     const auto v=velocity?velocities(s.model()):VelocityFields{};
@@ -1002,20 +1071,25 @@ inline bool try_variational_grid_materials(const ModeSolution& s,
 } // detail
 
 DerivativeResult compute_kernels(const ModeSolution& s,const std::string& basis,const std::vector<std::string>& requested,const Options& o) {
+    const auto& saved=Access::solution(s);
     detail::check_options(o);detail::derivative_wave(s); const auto out=detail::outputs(requested);
     detail::check_basis(s.model(),basis);
     const auto& m=s.model();const auto& d=m.data();const int nn=static_cast<int>(detail::parameter_materials(m).size());
-    const bool cu=out.count("group_velocity"),ch=out.count("hv_ratio")&&s.wave()=="Rayleigh",cc=out.count("phase_velocity");
+    const bool cu=out.count("group_velocity"),ch=out.count("hv_ratio")&&s.wave()=="Rayleigh";
+    const auto& geometry=saved.solver.data().geometry;
+    const bool hidden_phase=cu && s.eft().cps_corrected && !out.count("phase_velocity");
+    const bool cc=out.count("phase_velocity") || hidden_phase;
     detail::require(o.method=="standard"||o.method=="variational"||o.method=="ad", "Kernel method must be standard, variational or ad");
     DerivativeResult r;r.diagnostics=detail::diagnostic(o.method,o);
     for(const auto& n:{"phase_velocity","group_velocity","hv_ratio"}) r.diagnostics.availability[n]=out.count(n)?"computed":"not_requested";
     if(s.wave()=="Love")r.diagnostics.availability["hv_ratio"]="not_applicable";
     for(const auto& n:out) if(n!="hv_ratio"||s.wave()=="Rayleigh") r.gradients[n]=std::vector<double>(nn*6,0);
+    if(hidden_phase) r.gradients["phase_velocity"].resize(nn*6);
     std::vector<SensitivityKernel> raw;
     auto check=detail::ConvergenceCheck::Refinement;
     if(d.kind=="grid"&&d.interpolation=="stiffness"&&!cu&&!ch&&o.method!="ad") {
         const auto roots=detail::trace_roots(s,o.max_levels);
-        const auto v=computeKernelsVariationalGrid(detail::grid(m),1/s.period(),s.phase_velocity(),parseWaveType(s.wave()),
+        const auto v=computeKernelsVariationalGrid(detail::grid(saved.solver),1/s.period(),saved.c,parseWaveType(s.wave()),
             o.max_levels,o.derivative_tolerance,0,&roots);
         if(cc) for(int i=0;i<nn;++i) for(int j=0;j<6;++j) r.gradients["phase_velocity"][i*6+j]=v.gradient_node(i*6+(j==5?0:j+1));
         r.diagnostics.method="variational";r.diagnostics.relative_error=v.relative_step;
@@ -1033,15 +1107,15 @@ DerivativeResult compute_kernels(const ModeSolution& s,const std::string& basis,
         } else {
             if(eligible) r.diagnostics.messages.push_back("Using the established AD path for this material gradient");
             if(d.interpolation=="stiffness") {
-                auto k=py_computeDispersionRombergWithKernels(d.depths,detail::unpack(d.materials),d.discontinuities,s.period(),s.wave(),s.phase_velocity(),"VTI",
+                auto k=py_computeDispersionRombergWithKernels(d.depths,detail::unpack(d.materials),d.discontinuities,s.period(),s.wave(),saved.c,"VTI",
                     s.options().max_steps,s.options().tolerance,cc,cu,ch,!cu&&!ch,cu||ch,cu||ch,true,0,
-                    o.method=="ad"?"full_ad":"variational_frequency_ad",true,d.geometry.kind,d.geometry.planet_radius,d.geometry.flattening_exponent,roots,s.diagnostics().accepted_level,d.geometry.kind=="flat");
+                    o.method=="ad"?"full_ad":"variational_frequency_ad",true,geometry.kind,geometry.planet_radius,geometry.flattening_exponent,roots,s.diagnostics().accepted_level,d.geometry.kind=="flat");
                 raw=std::move(std::get<5>(k));
             } else {
                 auto v=detail::velocities(m);
-                auto k=py_computeDispersionRombergVelocityVtiWithKernels(d.depths,v.rho,v.ph,v.pv,v.sh,v.sv,v.eta,d.discontinuities,s.period(),s.wave(),s.phase_velocity(),
+                auto k=py_computeDispersionRombergVelocityVtiWithKernels(d.depths,v.rho,v.ph,v.pv,v.sh,v.sv,v.eta,d.discontinuities,s.period(),s.wave(),saved.c,
                     s.options().max_steps,s.options().tolerance,cc,cu,ch,!cu&&!ch,cu||ch,cu||ch,true,0,
-                    o.method=="ad"?"full_ad":"variational_frequency_ad",true,d.geometry.kind,d.geometry.planet_radius,d.geometry.flattening_exponent,roots,s.diagnostics().accepted_level);
+                    o.method=="ad"?"full_ad":"variational_frequency_ad",true,geometry.kind,geometry.planet_radius,geometry.flattening_exponent,roots,s.diagnostics().accepted_level);
                 raw=std::move(std::get<5>(k));
             }
             r.diagnostics.method=cu&&o.method!="ad"?"ad+variational_frequency_ad":"ad";
@@ -1049,12 +1123,12 @@ DerivativeResult compute_kernels(const ModeSolution& s,const std::string& basis,
             r.diagnostics.messages.push_back("Kernel convergence is not independently estimated by this AD path");
         }
     } else {
-        const auto mesh=detail::mesh(m,0);
+        const auto mesh=detail::mesh(saved.solver,0);
         if(o.method=="ad" || (o.method=="standard" && ch)) {
-            raw=py_computeSensitivityFullAD(mesh.layers,mesh.thicknesses,mesh.halfspace,2*M_PI/s.period(),s.phase_velocity(),s.wave(),"VTI",false);
+            raw=py_computeSensitivityFullAD(mesh.layers,mesh.thicknesses,mesh.halfspace,2*M_PI/s.period(),saved.c,s.wave(),"VTI",false);
             r.diagnostics.method="ad";
         } else {
-            raw=py_computeSensitivityWeakForm(mesh.layers,mesh.thicknesses,mesh.halfspace,2*M_PI/s.period(),s.phase_velocity(),s.wave(),"VTI",false,
+            raw=py_computeSensitivityWeakForm(mesh.layers,mesh.thicknesses,mesh.halfspace,2*M_PI/s.period(),saved.c,s.wave(),"VTI",false,
                 o.num_sub_layers,detail::analytical(m,o),"variational_frequency_ad",cc,cu,ch);
             r.diagnostics.method=cu?"variational_frequency_ad":"variational";
             if(detail::has_fluid(m)&&cu)r.diagnostics.messages.push_back("Fluid Rayleigh group kernels use the established variational fallback");
@@ -1104,11 +1178,17 @@ DerivativeResult compute_kernels(const ModeSolution& s,const std::string& basis,
             }
         }
         r.gradients=std::move(gradients); r.parameters=detail::axes(m,basis,true); r.basis=basis;
-    } else detail::transform(r,m,basis,d.kind=="grid");
+    } else {
+        detail::pull_back_layer_materials(s,r);
+        detail::transform(r,m,basis,d.kind=="grid");
+    }
+    detail::correct_derivatives(s,r);
+    if(hidden_phase) r.gradients.erase("phase_velocity");
     r.diagnostics.mode_verified=true;detail::ensure_finite(r);detail::finish(r.diagnostics,o.strict,check);return r;
 }
 
 DerivativeResult compute_hessian(const ModeSolution& s,const std::string& basis,const Options& o) {
+    const auto& saved=Access::solution(s);
     detail::check_options(o);detail::derivative_wave(s);const auto& m=s.model();const auto& d=m.data();
     detail::check_basis(m,basis);
     detail::require(o.method=="standard"||o.method=="variational_ad"||o.method=="ad", "Hessian method must be standard, variational_ad or ad");
@@ -1122,24 +1202,28 @@ DerivativeResult compute_hessian(const ModeSolution& s,const std::string& basis,
     if(d.kind=="grid") {
         if(d.interpolation!="stiffness")detail::unsupported("GRID Hessians require stiffness interpolation; the model is not converted automatically");
         if(o.method=="ad")detail::unsupported("Full AD GRID is a fixed-level validation path, not a standard extrapolated Hessian");
-        auto roots=detail::trace_roots(s,o.max_levels);auto g=detail::grid(m);
+        auto roots=detail::trace_roots(s,o.max_levels);auto g=detail::grid(saved.solver);
         raw=s.wave()=="Rayleigh"?
-            computePhaseVelocityHessianWeakFormRayleigh_Grid(g,1/s.period(),s.phase_velocity(),SensitivityMode::VTI,o.max_levels,o.derivative_tolerance,parseWFHessianBackend(o.backend),&roots):
-            computePhaseVelocityHessianWeakFormLove_Grid(g,1/s.period(),s.phase_velocity(),SensitivityMode::VTI,o.max_levels,o.derivative_tolerance,0,parseWFHessianBackend(o.backend),&roots);
+            computePhaseVelocityHessianWeakFormRayleigh_Grid(g,1/s.period(),saved.c,SensitivityMode::VTI,o.max_levels,o.derivative_tolerance,parseWFHessianBackend(o.backend),&roots):
+            computePhaseVelocityHessianWeakFormLove_Grid(g,1/s.period(),saved.c,SensitivityMode::VTI,o.max_levels,o.derivative_tolerance,0,parseWFHessianBackend(o.backend),&roots);
     } else {
-        auto mesh=detail::mesh(m,0);
-        if(o.method=="ad") raw=computePhaseVelocityHessianFullAD(mesh.layers,mesh.thicknesses,mesh.halfspace,1/s.period(),s.phase_velocity(),parseWaveType(s.wave()),SensitivityMode::VTI,false);
-        else if(s.wave()=="Rayleigh") raw=computePhaseVelocityHessianWeakFormRayleigh(mesh.layers,mesh.thicknesses,mesh.halfspace,1/s.period(),s.phase_velocity(),SensitivityMode::VTI,false,o.num_sub_layers,detail::analytical(m,o),parseWFHessianBackend(o.backend));
-        else raw=computePhaseVelocityHessianWeakFormLove(mesh.layers,mesh.thicknesses,mesh.halfspace,1/s.period(),s.phase_velocity(),SensitivityMode::VTI,false,o.num_sub_layers,detail::analytical(m,o),LoveBranchPolicy::Auto,1.0,parseWFHessianBackend(o.backend));
+        auto mesh=detail::mesh(saved.solver,0);
+        if(o.method=="ad") raw=computePhaseVelocityHessianFullAD(mesh.layers,mesh.thicknesses,mesh.halfspace,1/s.period(),saved.c,parseWaveType(s.wave()),SensitivityMode::VTI,false);
+        else if(s.wave()=="Rayleigh") raw=computePhaseVelocityHessianWeakFormRayleigh(mesh.layers,mesh.thicknesses,mesh.halfspace,1/s.period(),saved.c,SensitivityMode::VTI,false,o.num_sub_layers,detail::analytical(m,o),parseWFHessianBackend(o.backend));
+        else raw=computePhaseVelocityHessianWeakFormLove(mesh.layers,mesh.thicknesses,mesh.halfspace,1/s.period(),saved.c,SensitivityMode::VTI,false,o.num_sub_layers,detail::analytical(m,o),LoveBranchPolicy::Auto,1.0,parseWFHessianBackend(o.backend));
     }
-    auto r=detail::from_hessian(raw,m);detail::transform(r,m,basis,d.kind=="grid");
+    auto r=detail::from_hessian(raw,m);
+    detail::pull_back_layer_materials(s,r);
+    detail::transform(r,m,basis,d.kind=="grid");
     r.diagnostics=detail::diagnostic(o.method=="ad"?"ad":"variational_ad",o);
     r.diagnostics.availability["phase_velocity"]="computed";r.diagnostics.availability["hessian"]="computed";
     r.diagnostics.messages.push_back("Backend does not expose an independent Hessian error estimate");
+    detail::correct_derivatives(s,r);
     r.diagnostics.mode_verified=true;detail::ensure_finite(r);detail::finish(r.diagnostics,o.strict);return r;
 }
 
 DerivativeResult compute_hessian_reduced(const ModeSolution& s,const std::vector<double>& projection,int columns,const Options& o) {
+    const auto& saved=Access::solution(s);
     detail::check_options(o);detail::derivative_wave(s);const auto& m=s.model();
     if(m.data().kind!="grid"||m.data().interpolation!="stiffness")detail::unsupported("Reduced Hessian requires stiffness GRID; no full-matrix fallback is performed");
     detail::require(o.method=="standard"||o.method=="variational_ad","Reduced Hessian requires variational_ad");
@@ -1148,10 +1232,10 @@ DerivativeResult compute_hessian_reduced(const ModeSolution& s,const std::vector
     Eigen::Map<const Eigen::MatrixXd> canonical(projection.data(),n,columns);detail::require(canonical.allFinite(),"Projection must be finite");
     Eigen::MatrixXd J(n,columns);
     for(int i=0;i<n/6;++i)for(int j=0;j<6;++j)J.row(i*6+(j==5?0:j+1))=canonical.row(i*6+j);
-    auto roots=detail::trace_roots(s,o.max_levels);auto g=detail::grid(m);
+    auto roots=detail::trace_roots(s,o.max_levels);auto g=detail::grid(saved.solver);
     GridHessianReducedResult raw=s.wave()=="Rayleigh"?
-        computePhaseVelocityHessianWeakFormRayleigh_Grid_Reduced(g,1/s.period(),s.phase_velocity(),J,o.max_levels,o.derivative_tolerance,parseWFHessianBackend(o.backend),&roots):
-        computePhaseVelocityHessianWeakFormLove_Grid_Reduced(g,1/s.period(),s.phase_velocity(),J,o.max_levels,o.derivative_tolerance,true,1,0,parseWFHessianBackend(o.backend),&roots);
+        computePhaseVelocityHessianWeakFormRayleigh_Grid_Reduced(g,1/s.period(),saved.c,J,o.max_levels,o.derivative_tolerance,parseWFHessianBackend(o.backend),&roots):
+        computePhaseVelocityHessianWeakFormLove_Grid_Reduced(g,1/s.period(),saved.c,J,o.max_levels,o.derivative_tolerance,true,1,0,parseWFHessianBackend(o.backend),&roots);
     DerivativeResult r;r.basis="linear_projection";r.rows=r.cols=columns;
     Eigen::VectorXd grad=J.transpose()*raw.gradient_node;
     r.gradients["phase_velocity"]={grad.data(),grad.data()+grad.size()};
@@ -1166,10 +1250,12 @@ DerivativeResult compute_hessian_reduced(const ModeSolution& s,const std::vector
     r.diagnostics.availability["phase_velocity"]="computed";
     r.diagnostics.availability["hessian"]="computed";
     r.diagnostics.messages.push_back("Projection is linear in node stiffness; nonlinear parameterizations require their map curvature term");
+    detail::correct_derivatives(s,r);
     r.diagnostics.mode_verified=true;detail::ensure_finite(r);detail::finish(r.diagnostics,o.strict);return r;
 }
 
 DerivativeResult compute_interface_kernels(const ModeSolution& s,const Options& o) {
+    const auto& saved=Access::solution(s);
     detail::check_options(o);detail::derivative_wave(s);const auto& m=s.model();const auto& d=m.data();
     const bool spherical = d.kind=="grid" && d.geometry.kind!="flat";
     const std::string method = spherical ? "ad" : "variational";
@@ -1185,23 +1271,26 @@ DerivativeResult compute_interface_kernels(const ModeSolution& s,const Options& 
         if(d.interpolation!="stiffness")detail::unsupported("GRID interface derivatives require stiffness interpolation");
         auto roots=detail::trace_roots(s,o.max_levels);int j=0;
         if(spherical)
-            r.gradients["phase_velocity"]=spherical_interface_ad_grid(detail::grid(m),s.period(),s.wave(),
-                s.phase_velocity(),o.max_levels,roots,s.diagnostics().accepted_level,std::nullopt);
+            r.gradients["phase_velocity"]=spherical_interface_ad_grid(detail::grid(saved.solver),s.period(),s.wave(),
+                saved.c,o.max_levels,roots,s.diagnostics().accepted_level,std::nullopt);
         for(size_t i=0;i<d.discontinuities.size();++i)if(d.discontinuities[i]) {
-            if(!spherical) r.gradients["phase_velocity"].push_back(py_computeInterfaceGradientVariationalExtrapolated(d.depths,detail::unpack(d.materials),d.discontinuities,s.period(),s.wave(),s.phase_velocity(),j,o.max_levels,roots,s.diagnostics().accepted_level));
+            if(!spherical) r.gradients["phase_velocity"].push_back(py_computeInterfaceGradientVariationalExtrapolated(d.depths,detail::unpack(d.materials),d.discontinuities,s.period(),s.wave(),saved.c,j,o.max_levels,roots,s.diagnostics().accepted_level));
             r.parameters.push_back({"Depth","interface","km",j++,true});
         }
     } else {
-        auto mesh=detail::mesh(m,0);
-        auto v=s.wave()=="Rayleigh"?py_computeBoundaryKernelsRayleigh(mesh.layers,mesh.thicknesses,mesh.halfspace,2*M_PI/s.period(),s.phase_velocity(),detail::analytical(m,o)):
-            py_computeBoundaryKernelsLove(mesh.layers,mesh.thicknesses,mesh.halfspace,2*M_PI/s.period(),s.phase_velocity());
+        auto mesh=detail::mesh(saved.solver,0);
+        auto v=s.wave()=="Rayleigh"?py_computeBoundaryKernelsRayleigh(mesh.layers,mesh.thicknesses,mesh.halfspace,2*M_PI/s.period(),saved.c,detail::analytical(m,o)):
+            py_computeBoundaryKernelsLove(mesh.layers,mesh.thicknesses,mesh.halfspace,2*M_PI/s.period(),saved.c);
+        detail::pull_back_layer_interfaces(s,o,v);
         r.gradients["phase_velocity"]=v;
         for(int j=0;j<static_cast<int>(v.size());++j)r.parameters.push_back({"Depth","interface","km",j,true});
         r.diagnostics.messages.push_back("Boundary jumps represent isolated boundary shifts; layer-thickness derivatives require sums over every displaced boundary");
     }
+    detail::correct_derivatives(s,r);
     r.diagnostics.mode_verified=true;detail::ensure_finite(r);detail::finish(r.diagnostics,o.strict);return r;
 }
 DerivativeResult compute_interface_hessian_row(const ModeSolution& s,int interface_index,const std::string& basis,const Options& o) {
+    const auto& saved=Access::solution(s);
     detail::check_options(o);detail::derivative_wave(s);const auto& d=s.model().data();
     detail::check_basis(s.model(),basis);
     const bool spherical = d.kind=="grid" && d.geometry.kind!="flat";
@@ -1213,9 +1302,9 @@ DerivativeResult compute_interface_hessian_row(const ModeSolution& s,int interfa
     const int ndisc=static_cast<int>(std::count(d.discontinuities.begin(),d.discontinuities.end(),true));
     detail::require(interface_index>=0&&interface_index<ndisc,"Interface index out of range");
     auto roots=detail::trace_roots(s,o.max_levels);
-    auto raw=spherical ? spherical_interface_ad_grid(detail::grid(s.model()),s.period(),s.wave(),
-        s.phase_velocity(),o.max_levels,roots,s.diagnostics().accepted_level,interface_index)
-        : py_computeInterfaceHessianRowVariationalExtrapolated(d.depths,detail::unpack(d.materials),d.discontinuities,s.period(),s.wave(),s.phase_velocity(),interface_index,o.max_levels,"VTI",roots,s.diagnostics().accepted_level);
+    auto raw=spherical ? spherical_interface_ad_grid(detail::grid(saved.solver),s.period(),s.wave(),
+        saved.c,o.max_levels,roots,s.diagnostics().accepted_level,interface_index)
+        : py_computeInterfaceHessianRowVariationalExtrapolated(d.depths,detail::unpack(d.materials),d.discontinuities,s.period(),s.wave(),saved.c,interface_index,o.max_levels,"VTI",roots,s.diagnostics().accepted_level);
     const int nn=static_cast<int>(d.materials.size()),q=detail::iso_basis(basis)?3:6;
     DerivativeResult r;r.basis=basis;r.rows=1;r.cols=nn*q+ndisc;r.hessian.assign(r.cols,0);r.parameters=detail::axes(s.model(),basis,true);
     // Interface wrapper VTI rows are A,C,F,L,N,Rho, followed by depths.
@@ -1228,6 +1317,7 @@ DerivativeResult compute_interface_hessian_row(const ModeSolution& s,int interfa
     for(int j=0;j<ndisc;++j){r.hessian[nn*q+j]=raw[nn*6+j];r.parameters.push_back({"Depth","interface","km",j,true});}
     r.diagnostics=detail::diagnostic(method,o);
     r.diagnostics.availability["hessian"]="computed";
+    detail::correct_interface_row(s,o,interface_index,r);
     r.diagnostics.mode_verified=true;detail::ensure_finite(r);detail::finish(r.diagnostics,o.strict);return r;
 }
 
@@ -1237,21 +1327,19 @@ std::vector<Capability> get_capabilities(const Model& m,const std::string& wave)
     const bool layer_cake=detail::is_layer_cake_kind(d.kind);
     const bool stiffness=layer_cake||d.interpolation=="stiffness";
     std::string base_reason;
-    if(layer_cake && d.geometry.kind!="flat")
-        base_reason="Layer-cake spherical geometry requires explicit earth flattening";
-    else if(detail::fluid(d.halfspace))
+    if(detail::fluid(d.halfspace))
         base_reason="A fluid halfspace is not supported by the mode solver";
     else if(w=="Love" && detail::has_fluid(m))
         base_reason="Love mode counting with fluid materials is not supported";
     else {
         try {
-            const auto stack=detail::mesh(m,0);
+            const auto stack=detail::mesh(detail::PreparedModel(m,w).solver,0);
             if(w=="Rayleigh") (void)countTopLiquidLayersOrThrow(stack.layers);
         } catch(const std::exception& error) {base_reason=error.what();}
     }
     std::string grid_variational_reason;
     if(!layer_cake && stiffness && w=="Rayleigh") {
-        try {validate_rayleigh_grid_fixed_fluid_model(detail::grid(m));}
+        try {validate_rayleigh_grid_fixed_fluid_model(detail::grid(detail::PreparedModel(m,w).solver));}
         catch(const std::exception& error) {grid_variational_reason=error.what();}
     }
     const bool cowling=std::any_of(d.materials.begin(),d.materials.end(),
@@ -1300,8 +1388,8 @@ std::vector<Capability> get_capabilities(const Model& m,const std::string& wave)
     add("hessian_reduced","linear_projection","variational_ad",first_reason(first_reason(base_reason,derivative_reason),
         !layer_cake && stiffness?grid_variational_reason:"Reduced Hessians require stiffness GRID"));
     const auto interface_reason=first_reason(first_reason(first_reason(base_reason,derivative_reason),
-        stiffness && d.geometry.kind=="flat"?std::string{}:
-            "Interface derivatives require flat stiffness GRID or flat Layer-cake"),
+        stiffness && (layer_cake || d.geometry.kind=="flat")?std::string{}:
+            "Interface derivatives require flat stiffness GRID or Layer-cake"),
         detail::has_fluid(m)?"Interface derivatives with fluid layers are not supported":std::string{});
     const bool spherical_grid = !layer_cake && d.geometry.kind!="flat";
     const auto spherical_reason=first_reason(first_reason(base_reason,derivative_reason),
@@ -1326,10 +1414,12 @@ std::vector<Capability> get_capabilities(const Model& m,const std::string& wave)
     add("energy_integrals","","standard",base_reason);
     add("frequency_curvature","","ad",base_reason);
     add("gravity_correction","","kg",first_reason(base_reason,
-        !layer_cake || w!="Rayleigh"?"Kg correction requires flat Rayleigh Layer-cake":
+        !layer_cake || d.geometry.kind!="flat" || w!="Rayleigh"?"Kg correction requires flat Rayleigh Layer-cake":
         (cowling?"Kg correction requires a non-gravitating reference model":std::string{})));
     add("earth_flattening_transformation","","",!d.flattened && d.geometry.kind!="flat"?
         std::string{}:"EFT requires an unflattened spherical model");
+    add("cps_spherical_correction","","",first_reason(base_reason,
+        d.eft.policy=="spherical_cps" ? std::string{} : "Requires spherical_cps geometry or provenance"));
     add("mineos_physical_dispersion","","",!d.q_period?std::string{}:"Q correction cannot be applied twice");
     return result;
 }

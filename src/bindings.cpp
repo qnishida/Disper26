@@ -151,7 +151,7 @@ py::dict py_computeFrequencyCurvatureAdGrid(
     model.params = params;
     model.is_discontinuity = is_discontinuity;
     model.refinement_policy = make_grid_refinement_policy(
-        grid_policy, planet_radius, flattening_exponent);
+        grid_policy, planet_radius, flattening_exponent, wave_type_str);
     model.require_valid();
 
     Mesher mesher(model);
@@ -244,7 +244,7 @@ py::dict py_computeDispersionRombergLevels(
     model.params = params;
     model.is_discontinuity = is_discontinuity;
     model.refinement_policy = make_grid_refinement_policy(
-        grid_policy, planet_radius, flattening_exponent);
+        grid_policy, planet_radius, flattening_exponent, wave_type_str);
     model.require_valid();
 
     Mesher mesher(model);
@@ -338,7 +338,7 @@ py::dict py_computeDispersionCurveRombergGridVelocityVti(
     std::optional<int> branch
 ) {
     const GridRefinementPolicy refinement_policy = make_grid_refinement_policy(
-        grid_policy, planet_radius, flattening_exponent);
+        grid_policy, planet_radius, flattening_exponent, wave_type_str);
     PhaseVelocityCurveResult result;
     {
         py::gil_scoped_release release;
@@ -887,7 +887,7 @@ py::dict py_computePhaseVelocityHessianGridFullAD(
     model.params = params;
     model.is_discontinuity = is_discontinuity;
     model.refinement_policy = make_grid_refinement_policy(
-        grid_policy, planet_radius, flattening_exponent);
+        grid_policy, planet_radius, flattening_exponent, wave_type_str);
     model.require_valid();
     if (!model.refinement_policy.is_flat()) {
         throw std::invalid_argument(
@@ -966,13 +966,14 @@ py::dict py_debugGetRefinedGridLayers(
     int level,
     const std::string& grid_policy = "flat",
     double planet_radius = 6371.0,
-    double flattening_exponent = std::numeric_limits<double>::quiet_NaN()
+    double flattening_exponent = std::numeric_limits<double>::quiet_NaN(),
+    const std::string& wave_type_str = ""
 ) {
     GridModel model;
     model.depths = depths;
     model.params = params;
     model.is_discontinuity = is_discontinuity;
-    model.refinement_policy = make_grid_refinement_policy(grid_policy, planet_radius, flattening_exponent);
+    model.refinement_policy = make_grid_refinement_policy(grid_policy, planet_radius, flattening_exponent, wave_type_str);
     model.require_valid();
 
     Mesher mesher(model);
@@ -1004,7 +1005,7 @@ py::dict py_debugGridLoveLevelGradientPieces(
     model.depths = depths;
     model.params = params;
     model.is_discontinuity = is_discontinuity;
-    model.refinement_policy = make_grid_refinement_policy(grid_policy, planet_radius, flattening_exponent);
+    model.refinement_policy = make_grid_refinement_policy(grid_policy, planet_radius, flattening_exponent, "Love");
     model.require_valid();
 
     Mesher mesher(model);
@@ -1315,7 +1316,7 @@ py::dict py_computePhaseVelocityHessianWeakFormRayleigh_Grid(
     model.depths = depths;
     model.params = params;
     model.is_discontinuity = is_discontinuity;
-    model.refinement_policy = make_grid_refinement_policy(grid_policy, planet_radius, flattening_exponent);
+    model.refinement_policy = make_grid_refinement_policy(grid_policy, planet_radius, flattening_exponent, "Rayleigh");
     model.require_valid();
 
     SensitivityMode mode = (mode_str == "VTI" || mode_str == "vti") ?
@@ -1359,7 +1360,7 @@ py::dict py_computePhaseVelocityHessianWeakFormLove_Grid(
     model.depths = depths;
     model.params = params;
     model.is_discontinuity = is_discontinuity;
-    model.refinement_policy = make_grid_refinement_policy(grid_policy, planet_radius, flattening_exponent);
+    model.refinement_policy = make_grid_refinement_policy(grid_policy, planet_radius, flattening_exponent, "Love");
     model.require_valid();
 
     SensitivityMode mode = (mode_str == "VTI" || mode_str == "vti") ?
@@ -1408,7 +1409,7 @@ py::dict py_computePhaseVelocityHessianWeakFormRayleigh_Grid_Reduced(
     model.depths = depths;
     model.params = params;
     model.is_discontinuity = is_discontinuity;
-    model.refinement_policy = make_grid_refinement_policy(grid_policy, planet_radius, flattening_exponent);
+    model.refinement_policy = make_grid_refinement_policy(grid_policy, planet_radius, flattening_exponent, "Rayleigh");
     model.require_valid();
     if (phase_velocity_roots) {
         (void)validate_trace_phase_identity(
@@ -1447,7 +1448,7 @@ py::dict py_computePhaseVelocityHessianWeakFormLove_Grid_Reduced(
     model.depths = depths;
     model.params = params;
     model.is_discontinuity = is_discontinuity;
-    model.refinement_policy = make_grid_refinement_policy(grid_policy, planet_radius, flattening_exponent);
+    model.refinement_policy = make_grid_refinement_policy(grid_policy, planet_radius, flattening_exponent, "Love");
     model.require_valid();
     if (phase_velocity_roots) {
         (void)validate_trace_phase_identity(
@@ -1562,7 +1563,7 @@ py::dict py_computeKernelsVariationalGrid(
     model.depths = depths;
     model.params = params;
     model.is_discontinuity = is_discontinuity;
-    model.refinement_policy = make_grid_refinement_policy(grid_policy, planet_radius, flattening_exponent);
+    model.refinement_policy = make_grid_refinement_policy(grid_policy, planet_radius, flattening_exponent, wave_type_str);
     model.require_valid();
     if (phase_velocity_roots) {
         (void)validate_trace_phase_identity(
@@ -1606,7 +1607,7 @@ py::dict py_debugPhaseVelocityHessianWeakFormLove_Grid(
     model.depths = depths;
     model.params = params;
     model.is_discontinuity = is_discontinuity;
-    model.refinement_policy = make_grid_refinement_policy(grid_policy, planet_radius, flattening_exponent);
+    model.refinement_policy = make_grid_refinement_policy(grid_policy, planet_radius, flattening_exponent, "Love");
     model.require_valid();
 
     SensitivityMode mode = (mode_str == "VTI" || mode_str == "vti") ?
@@ -1802,22 +1803,39 @@ PYBIND11_MODULE(disper26py, m) {
     m.def("apply_mineos_physical_dispersion_model", &py_applyMineosPhysicalDispersionModel,
           py::arg("params"), py::arg("qkappas"), py::arg("qmus"), py::arg("tref_s"), py::arg("period_s"),
           "Apply Mineos-style Q physical dispersion to a list of PhysicalParameters.");
-    m.def("earth_flattening_transformation_layers", &py_earthFlatteningLayers,
-          py::arg("layers_spherical"), py::arg("spherical_thicknesses"),
-          py::arg("planet_radius"), py::arg("flattening_exponent") = -2.0,
-          "Transform a spherical layer/layer_cake model to a flat layer model using inverse Bhattacharya-Arora P-SV scaling: solid elastic moduli scale as (r/R)^(-p), solid density as (r/R)^(2-p); fluid density is fixed and fluid C scales as (r/R)^(-2).");
-    m.def("earth_flattening_transformation_grid", &py_earthFlatteningGrid,
-          py::arg("depths_spherical"), py::arg("params_spherical"), py::arg("is_discontinuity"),
-          py::arg("planet_radius"), py::arg("flattening_exponent") = -2.0,
-          "Transform a spherical node/grid model to a flat grid model using inverse Bhattacharya-Arora P-SV scaling: solid elastic moduli scale as (r/R)^(-p), solid density as (r/R)^(2-p); fluid density is fixed and fluid C scales as (r/R)^(-2).");
+    m.def("earth_flattening_transformation_layers",
+          [](const std::vector<PhysicalParameters<double>>& layers, const std::vector<double>& h,
+             double radius, double exponent, const std::string& wave, const std::string& scheme) {
+              const auto policy = make_grid_refinement_policy(scheme, radius, exponent, wave);
+              if (policy.is_flat()) throw std::invalid_argument("EFT requires a spherical policy");
+              return policy.kind == GridRefinementPolicyKind::SphericalBA97
+                  ? py_earthFlatteningLayers(layers, h, radius, policy.flattening_exponent)
+                  : py_earthFlatteningLayersExperimentalDensity(layers, h, radius, policy.flattening_exponent);
+          }, py::arg("layers_spherical"), py::arg("spherical_thicknesses"),
+          py::arg("planet_radius"), py::arg("flattening_exponent") = std::numeric_limits<double>::quiet_NaN(),
+          py::arg("wave_type") = "", py::arg("grid_policy") = "spherical_ba97",
+          "Flatten at spherical layer midpoints. Specify wave_type or a fixed exponent (BA97 e=-p, experimental q).");
+    m.def("earth_flattening_transformation_grid",
+          [](const std::vector<double>& depths, const std::vector<PhysicalParameters<double>>& params,
+             const std::vector<bool>& flags, double radius, double exponent,
+             const std::string& wave, const std::string& scheme) {
+              const auto policy = make_grid_refinement_policy(scheme, radius, exponent, wave);
+              if (policy.is_flat()) throw std::invalid_argument("EFT requires a spherical policy");
+              return policy.kind == GridRefinementPolicyKind::SphericalBA97
+                  ? py_earthFlatteningGrid(depths, params, flags, radius, policy.flattening_exponent)
+                  : py_earthFlatteningGridExperimentalDensity(depths, params, flags, radius, policy.flattening_exponent);
+          }, py::arg("depths_spherical"), py::arg("params_spherical"), py::arg("is_discontinuity"),
+          py::arg("planet_radius"), py::arg("flattening_exponent") = std::numeric_limits<double>::quiet_NaN(),
+          py::arg("wave_type") = "", py::arg("grid_policy") = "spherical_ba97",
+          "Flatten GRID nodes once. Specify wave_type or a fixed exponent (BA97 e=-p, experimental q).");
     m.def("earth_flattening_transformation_layers_experimental_density", &py_earthFlatteningLayersExperimentalDensity,
           py::arg("layers_spherical"), py::arg("spherical_thicknesses"),
           py::arg("planet_radius"), py::arg("density_exponent") = 2.275,
-          "Experimental legacy EFT: velocity scales as R/r, density as (r/R)^p, and elastic moduli follow rho*v^2.");
+          "Experimental legacy EFT: velocity scales as R/r, density as (r/R)^q, and elastic moduli follow rho*v^2.");
     m.def("earth_flattening_transformation_grid_experimental_density", &py_earthFlatteningGridExperimentalDensity,
           py::arg("depths_spherical"), py::arg("params_spherical"), py::arg("is_discontinuity"),
           py::arg("planet_radius"), py::arg("density_exponent") = 2.275,
-          "Experimental legacy EFT for grid models: velocity scales as R/r, density as (r/R)^p, and elastic moduli follow rho*v^2.");
+          "Experimental legacy EFT for grid models: velocity scales as R/r, density as (r/R)^q, and elastic moduli follow rho*v^2.");
     m.def("compute_kernels_ad_layer_cake", &py_computeSensitivityFullAD,
           py::arg("layers"), py::arg("thicknesses"), py::arg("half_space"),
           py::arg("omega"), py::arg("phase_velocity"),
@@ -2154,7 +2172,7 @@ PYBIND11_MODULE(disper26py, m) {
             const std::vector<bool>& flags, double period, const std::string& wave, double phase,
             int level, const std::vector<double>& roots, int accepted, std::optional<int> row,
             const std::string& scheme, double radius, double exponent) {
-        GridModel model{depths, params, flags, make_grid_refinement_policy(scheme, radius, exponent)};
+        GridModel model{depths, params, flags, make_grid_refinement_policy(scheme, radius, exponent, wave)};
         return spherical_interface_ad_grid(model, period, wave, phase, level, roots, accepted, row);
     }, py::arg("depths"), py::arg("params"), py::arg("is_discontinuity"), py::arg("period"),
        py::arg("wave"), py::arg("phase"), py::arg("max_level"), py::arg("phase_velocity_roots"),
@@ -2668,13 +2686,15 @@ PYBIND11_MODULE(disper26py, m) {
           py::arg("depths"), py::arg("params"), py::arg("is_discontinuity"),
           py::arg("level"), py::arg("grid_policy") = "flat",
           py::arg("planet_radius") = 6371.0,
-          py::arg("flattening_exponent") = std::numeric_limits<double>::quiet_NaN());
+          py::arg("flattening_exponent") = std::numeric_limits<double>::quiet_NaN(),
+          py::arg("wave_type") = "");
     m.def("debug_get_refined_grid_layers",
           &py_debugGetRefinedGridLayers,
           py::arg("depths"), py::arg("params"), py::arg("is_discontinuity"),
           py::arg("level"),
           py::arg("grid_policy") = "flat", py::arg("planet_radius") = 6371.0,
           py::arg("flattening_exponent") = std::numeric_limits<double>::quiet_NaN(),
+          py::arg("wave_type") = "",
           "Deprecated alias. Use debug_refined_grid_layers.");
 
     m.def("debug_gradient_variational_love_grid",

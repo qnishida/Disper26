@@ -2,6 +2,13 @@
 
 [Japanese edition](../docs_jp/sensitivity_implementation_map.md)
 
+The [shared EFT API](public_api.md#eft-policies) resolves the wave before
+constructing the solver mesh. For a spherical Layer-cake, `api_eft_impl.hpp`
+maps flat material derivatives back through the diagonal stiffness/density
+scales before the basis change. Boundary motion also changes sampling radii.
+The optional CPS output map acts on the resulting gradients and phase
+Hessians. Explicitly flattened models use flat parameter coordinates.
+
 Disper26 has several implementations of phase velocity c, group velocity U,
 H/V, their derivatives dc/dp, dU/dp and d(H/V)/dp, and the phase-velocity
 Hessian d²c/dp². This guide identifies the methods used for forward modelling,

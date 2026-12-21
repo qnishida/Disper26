@@ -170,7 +170,7 @@ class ForwardEngine:
         self, model: ForwardGridModel, wave: str, period: float, scan_level: int = None
     ):
         level = self.scan_level if scan_level is None else int(scan_level)
-        layers, thicknesses, halfspace = model.refined_layers(level)
+        layers, thicknesses, halfspace = model.refined_layers(level, wave=wave)
         omega = period_to_omega(period)
         c_min, c_max = self._scan_bounds(layers, halfspace, wave)
 
@@ -323,7 +323,7 @@ class ForwardEngine:
             ),
             minimum_trace_level=minimum_trace_level,
             root_tolerance=self.root_tolerance,
-            **model.refinement_kwargs(),
+            **model.refinement_kwargs(datum.wave),
         )
         return ModeSolution(
             c=float(result["phase_velocity"]),
@@ -619,7 +619,7 @@ class ForwardEngine:
             phase_velocity_roots=direct_solution.romberg_roots,
             phase_accepted_level=direct_solution.level,
             include_interface_depths=include_interface_depths,
-            **model.refinement_kwargs(),
+            **model.refinement_kwargs(datum.wave),
         )
         # The trace-bearing direct solve above owns the branch label and value
         # tuple.  The binding has independently reconstructed the same values
@@ -661,7 +661,7 @@ class ForwardEngine:
                 self.initial_root_window_frac, self.hessian_backend,
                 phase_velocity_roots=phase_velocity_roots,
                 phase_accepted_level=phase_accepted_level,
-                **model.refinement_kwargs(),
+                **model.refinement_kwargs(datum.wave),
             )
         else:
             result = dp.compute_hessian_variational_ad_rayleigh_grid(
@@ -670,7 +670,7 @@ class ForwardEngine:
                 self.hessian_backend,
                 phase_velocity_roots=phase_velocity_roots,
                 phase_accepted_level=phase_accepted_level,
-                **model.refinement_kwargs(),
+                **model.refinement_kwargs(datum.wave),
             )
         hessian = np.asarray(result["hessian"], dtype=float)
         asym = float(np.linalg.norm(hessian - hessian.T) / max(np.linalg.norm(hessian), 1e-300))
@@ -715,7 +715,7 @@ class ForwardEngine:
                 self.initial_root_window_frac, self.hessian_backend,
                 phase_velocity_roots=phase_velocity_roots,
                 phase_accepted_level=phase_accepted_level,
-                **model.refinement_kwargs(),
+                **model.refinement_kwargs(datum.wave),
             )
         else:
             result = dp.compute_hessian_variational_ad_rayleigh_grid_reduced(
@@ -724,7 +724,7 @@ class ForwardEngine:
                 self.hessian_backend,
                 phase_velocity_roots=phase_velocity_roots,
                 phase_accepted_level=phase_accepted_level,
-                **model.refinement_kwargs(),
+                **model.refinement_kwargs(datum.wave),
             )
         hessian_reduced = np.asarray(result["hessian_reduced"], dtype=float)
         asym = float(np.linalg.norm(hessian_reduced - hessian_reduced.T)
@@ -736,7 +736,7 @@ class ForwardEngine:
         }
 
     def eigenfunctions(self, model: ForwardGridModel, datum: Datum, c: float) -> dict:
-        layers, thicknesses, halfspace = model.refined_layers(self.scan_level)
+        layers, thicknesses, halfspace = model.refined_layers(self.scan_level, wave=datum.wave)
         omega = period_to_omega(datum.period)
         self.counters["eigen"] += 1
         if datum.wave == "Love":

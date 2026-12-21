@@ -2,6 +2,11 @@
 
 [English edition](../docs/sensitivity_implementation_map.md)
 
+[共通 API の EFT](public_api.md#eft-policies) はメッシュ作成前に波種から指数を決める。
+球面 Layer-cake の物性微分は `api_eft_impl.hpp` で弾性定数と密度の倍率を用いて球面物性の微分に戻してから基底変換する。
+界面移動に伴う物性評価点の半径変化も含める。CPS の追加補正を指定した場合は、得られた勾配と
+位相速度 Hessian に連鎖律を適用する。明示的平坦化後の微分の座標は平面となる。
+
 同じ量 (位相速度 c、群速度 U、H/V、それらの感度 dc/dp・dU/dp・d(H/V)/dp、
 Hessian d²c/dp²) を計算する経路が複数ある。互いをクロスチェックしながら開発した
 経緯でこうなっており、どれが本番でどれが検算かが名前から読めない。その対応表。

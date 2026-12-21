@@ -442,7 +442,7 @@ error estimate.
 | Dispersion, curves, kernels | Layer-cake, stiffness GRID, velocity GRID |
 | Full material Hessian | Layer-cake, stiffness GRID |
 | Reduced material Hessian | Stiffness GRID |
-| `compute_interface_kernels` | All-solid flat layer-cake or all-solid stiffness GRID (flat or spherical) |
+| `compute_interface_kernels` | All-solid layer-cake or stiffness GRID, flat or spherical |
 | `compute_interface_hessian_row` | All-solid stiffness GRID (flat or spherical) |
 | `compute_eigenfunctions`, `compute_energy_integrals`, `compute_frequency_curvature` | Models with a stored solution. GRID wavefields and integrals use the accepted mesh. |
 | `compute_gravity_correction` | Rayleigh in a flat, non-Cowling layer-cake model, with `region="fluid"`, `"solid"` or `"all"` |
@@ -453,7 +453,7 @@ each node's **material values in the input coordinates** fixed.
 each interface depth. The columns of `compute_interface_hessian_row` correspond
 to the requested node-material coordinates followed by every interface depth.
 Flat GRID defaults to `variational` for the gradient and `variational_ad` for
-the Hessian row. Both spherical policies default to `ad` for both operations.
+the Hessian row. All spherical GRID policies default to `ad` for both operations.
 See [choosing depth coordinates for a stiffness GRID](#grid-depth-coordinates).
 
 For a contiguous surface fluid stack over solid material, `compute_energy_integrals` with Rayleigh `integration="auto"` uses analytical integrals. The low-level point-based `compute_energy_integrals_analytical_rayleigh` accepts solid models only.
@@ -472,6 +472,101 @@ API for checks such as fixed-level full AD on a GRID.
 
 ## Transformations and PREM
 
+<a id="eft-policies"></a>
+
+### Selecting an Earth flattening transformation
+
+`Geometry()` still means flat Earth. For spherical inputs, `Geometry("spherical_ba97")`
+selects the wave-dependent prescription in the [Disper26 paper, Sections 2.3
+and 7.1](https://arxiv.org/abs/2612.05744). Long-period waves sample greater
+depths, where the choice of density scaling has a larger effect on impedance.
+The former common exponent can bias long-period Rayleigh speeds low. Changing
+the preset can also change group speeds, kernels, Hessians and inversion results.
+
+For radius $r=R-d$ use $x=r/R$. The API uses positive downward flat depth
+$z_f=R\ln(R/r)$, reversing the vertical sign in Eq. (10). In solids, Eq. (11)
+gives $M_f=x^p M_s$ for each of $A,C,F,L,N$ and $\rho_f=x^q\rho_s$, with
+$q=p+2$. Thus velocities scale by $1/x$. In the three presets below,
+`flattening_exponent` is $e=-p$, so $q=2-e$. A finite override, **including
+zero**, wins for either wave. In fluids these presets preserve density and
+use $C_f=x^{-2}C_s$.
+
+| Geometry | Rayleigh $(p,q,e)$ | Love $(p,q,e)$ |
+|---|---|---|
+| `spherical_ba97` | 0, 2, 0 | 3, 5, −3 |
+| `spherical_cps` | 0.275, 2.275, −0.275 | 3, 5, −3 |
+| `spherical_ba97_legacy` | 2, 4, −2 | 2, 4, −2 |
+
+Use `spherical_ba97_legacy` or set `flattening_exponent=-2.0` to reproduce
+the former BA97 default. The separate `spherical_experimental_density`
+convention reads the exponent directly as $q$ and retains its original scaling,
+including its treatment of fluids.
+
+Pass the same spherical model to `compute_dispersion` or
+`compute_dispersion_curve` for either wave. The model keeps the requested
+policy. Each solution records the resolved policy, wave, radius, $e,p,q$,
+`explicit_exponent`, `flattened`, `cps_corrected` and `correction_factor`
+in `solution.eft`. On `model.eft`, unresolved exponents are NaN.
+`flattened` indicates that the input nodes or layers were explicitly flattened.
+
+For explicit conversion, use `earth_flattening_transformation(model, wave="Love")`.
+Omitting the wave on a wave-dependent preset without an override is an error.
+A fixed exponent or Legacy allows omission, producing a model for either wave.
+Specifying a wave binds the result to that wave. The shared API rejects a
+different wave or a second EFT.
+
+### Optional CPS velocity correction
+
+`spherical_cps` selects the [CPS solid density scaling](https://www.eas.slu.edu/eqc/eqc_cps/TUTORIAL/SPHERICITY/)
+(see also [Biswas, 1972](https://doi.org/10.1007/BF00875629)).
+All presets return the flat dispersion root by default. For a CPS solution
+or curve, explicitly request the additional output correction once.
+The original object stays unchanged.
+
+```python
+import disper26 as d26
+
+earth = d26.load_prem_spherical(geometry=d26.Geometry("spherical_cps"))
+solution = d26.compute_dispersion(
+    earth, period=100., wave="Rayleigh", outputs=("phase_velocity", "group_velocity")
+)
+corrected = d26.apply_cps_spherical_correction(solution)
+print(solution.eft.q, solution.phase_velocity, corrected.phase_velocity)
+print(corrected.eft.correction_factor, corrected.group_velocity)
+kernels = d26.compute_kernels(corrected, basis="stiffness", options=d26.Options(max_levels=8))
+```
+
+In the [CPS 3.30 source archive](https://rbherrmann.github.io/ComputerProgramsSeismology/NP330.Oct-12-2026.tgz),
+`sdisp96.f` (`sphere`) maps the density. The velocity conversion in
+`sregn96.f` (`sprayl`) and `slegn96.f` (`splove`) uses $\alpha=0.5$
+for Rayleigh and $1.5$ for Love. Compatibility covers these solid exponents
+and the optional velocity map. CPS uses different fluid scaling and samples
+its half-space as a temporary 1 km layer. Those differences can affect comparisons.
+
+At fixed angular frequency $\omega$ and radius $R$, the speed map and
+its material and interface derivatives are
+
+$$
+b=\left(\frac{\alpha}{\omega R}\right)^2,\quad F=\sqrt{1+bc_f^2},\qquad
+c_s=c_f/F,\qquad U_s=F U_f.
+$$
+
+$$
+\begin{aligned}
+g_{c_s}&=F^{-3}g_{c_f},\\
+g_{U_s}&=F g_{U_f}+(b c_f U_f/F)g_{c_f},\\
+H_{c_s}&=F^{-3}H_{c_f}-3 b c_f F^{-5}g_{c_f}g_{c_f}^{\mathsf T}.
+\end{aligned}
+$$
+
+The phase rule applies to full and reduced Hessians and GRID interface rows.
+Frequency derivatives follow $k_s^2=k_f^2+(\alpha/R)^2$. Tracking, root guesses,
+mode counts, eigenfunctions, H/V, integrals $I_1,I_2,I_3$ and refinement
+diagnostics stay in the flat system. Energy and curvature results map their
+own reported speeds at their respective roots. Use the original solution for
+the separate gravity correction where supported. Low-level routines and
+inversion use flat roots throughout.
+
 <a id="grid-depth-coordinates"></a>
 
 ### Choosing depth coordinates for a stiffness GRID
@@ -482,7 +577,7 @@ Write $d$ for physical depth below the spherical surface and $z$ for flattened d
 | Intended use | Model input | Coordinates for forward modelling and inversion |
 |---|---|---|
 | Work entirely in flat coordinates | Supply flat nodes. `Geometry("flat")` is the default. | Stiffness and density are piecewise linear in $z$. The interface gradient is $\partial c/\partial z$. |
-| Work entirely in spherical model coordinates, with internal Earth flattening (EFT) | Supply spherical nodes with `Geometry("spherical_ba97")` or `Geometry("spherical_experimental_density", flattening_exponent=...)`. | Stiffness and density are piecewise linear in $d$. MCMC proposals, the interface gradient $\partial c/\partial d$ and the Hessian use spherical model variables. |
+| Work entirely in spherical model coordinates, with internal Earth flattening (EFT) | Supply spherical nodes with a [spherical geometry](#eft-policies) such as `Geometry("spherical_ba97")`. | Stiffness and density are piecewise linear in $d$. MCMC proposals, the interface gradient $\partial c/\partial d$ and the Hessian use spherical model variables. |
 | Compute in flat coordinates and use spherical coordinates for input and reporting | Apply `earth_flattening_transformation` once to the spherical reference nodes and use the returned flat model. | As in the first row, proposals, gradients and Hessians use flat variables. Convert inferred nodes or individual posterior samples back to spherical coordinates for display. |
 
 For example, to predict the effect of moving an interface 1 km deeper at fixed spherical node properties, pass the spherical model directly.
@@ -501,7 +596,7 @@ spherical = d26.create_grid_model(
     vp=[5.4, 6.3, 7.2, 8.22], rho=[2.55, 2.75, 3.05, 3.35],
     interpolation="stiffness", geometry=d26.Geometry("spherical_ba97"),
 )
-flat = d26.earth_flattening_transformation(spherical)
+flat = d26.earth_flattening_transformation(spherical, wave="Rayleigh")
 for model in (spherical, flat):
     solution = d26.compute_dispersion(model, period=26., options=d26.Options(max_steps=8))
     gradient = d26.compute_interface_kernels(solution)
@@ -509,7 +604,7 @@ for model in (spherical, flat):
     print(model.geometry.kind, solution.phase_velocity, gradient.gradient[0], row.hessian[0, -1])
 ```
 
-The last column gives $\partial^2 c/\partial d^2$ and $\partial^2 c/\partial z^2$, respectively. The phase velocities in the second column are 3.865760 and 3.865075 km/s. The flat model interpolates linearly in $z$ between transformed nodes. Because $z=R\log(R/(R-d))$ is nonlinear in $d$ and material scaling depends on radius, the two models generally have different profiles between nodes.
+The last column gives $\partial^2 c/\partial d^2$ and $\partial^2 c/\partial z^2$, respectively. The phase velocities in the second column are 3.872741 and 3.872796 km/s. The flat model interpolates linearly in $z$ between transformed nodes. Because $z=R\log(R/(R-d))$ is nonlinear in $d$ and material scaling depends on radius, the two models generally have different profiles between nodes.
 
 **To report a flat result in spherical coordinates**, convert each inferred depth with $d=R(1-e^{-z/R})$. To report node properties, undo the original EFT material scaling at each inferred radius $R-d$. Use the computed phase velocity $c$ directly.
 `earth_flattening_transformation` maps spherical models to flat models, records the transformation history and rejects a second application.
@@ -520,7 +615,19 @@ This chain rule gives derivatives of the preflattened model. For a surrogate wit
 
 ### Layer-cake, Q correction and PREM
 
-Flatten spherical layer-cake models explicitly before solving. The homogeneous half-space uses properties flattened at its top depth.
+The solver automatically builds one flat layer per spherical layer. It maps
+the boundary depths, samples the material scales at each spherical midpoint
+and uses the top of the homogeneous half-space. There is no subdivision or
+Romberg extrapolation in this Layer-cake approximation. An explicit EFT gives
+the same speeds. Direct spherical inputs return material kernels and Hessians
+in the original coordinates. The interface gradient includes changes in flat
+depth, both adjacent sampling radii and the half-space radius where applicable.
+Explicitly flattened inputs give derivatives in flat coordinates.
+The existing restriction of interface Hessian rows to stiffness GRID remains.
+
+Q describes physical dispersion of the material. EFT is a geometric mapping
+independent of Q. For a direct spherical solve, apply Q to the spherical
+reference model at the desired period before solving.
 
 `apply_mineos_physical_dispersion` accepts Q arrays including the half-space
 (layer count + 1 for layer-cake, node count for GRID). It stores the target
@@ -531,8 +638,20 @@ independently at each period.
 In Python, for the bundled PREM data, `load_prem_spherical` returns spherical nodes for
 internal EFT and `load_prem_flat` returns nodes flattened once for a flat solve.
 Both extend the upper crust to the surface. Their keyword-only controls include
-`max_depth_km=500.0`, `max_spacing_km=10.0` and `density_exponent=-2.275`. The mantle-side node at the core boundary (2,891 km in bundled PREM)
+`max_depth_km=500.0` and `max_spacing_km=10.0`. The spherical loader
+defaults to the paper policy. Use `load_prem_flat(wave="Rayleigh")` for
+a single wave. Set `geometry=` for a different spherical policy at radius
+6371 km, or `density_exponent=-2.275` to reproduce the **old PREM loader**.
+This historical direct $q$ is distinct from both Legacy BA97 and CPS.
+Specifying both options is an error. The mantle-side node at the core boundary (2,891 km in bundled PREM)
 can supply the halfspace. A deeper cutoff raises `ValueError`.
+
+The inversion PREM loaders accept `refinement_policy=GridRefinementPolicy("spherical_cps")`
+in place of `geometry=`. Use spherical nodes for joint Rayleigh and Love
+inversion. The `shallow_reference` validation fixture retains its historical
+direct $q=-2.275$. Rebuild spherical inversion caches after changing the EFT.
+
+### Gravity correction
 
 The first-order corrections are `delta_c = c(g) − c(0)` and `delta_u = U(g) − U(0)`. Subtract them from the observations for comparison with the reference model. The defaults are `gravity=9.80665e-3` km/s² and `region="solid"`.
 
@@ -542,6 +661,30 @@ Check convergence on the target model when changing these values. The result
 reports the original velocities and `delta_c` and `delta_u` separately.
 
 ## C++, C and Fortran
+
+### Native EFT calls
+
+- C++ uses `Geometry{"spherical_cps"}`, `earth_flattening_transformation(model, "Love")`
+  and `apply_cps_spherical_correction(solution)`. The last function also takes
+  a `DispersionCurve`. Inspect `model.data().eft` and `solution.eft()`.
+- In C, initialize `d26_api_geometry g` with `d26_api_default_geometry(&g)`.
+  Set `g.kind` to `D26_API_SPHERICAL_BA97`, `D26_API_SPHERICAL_CPS` or
+  `D26_API_SPHERICAL_BA97_LEGACY`. Keep `g.flattening_exponent` at NaN for the
+  preset. A zero-initialized field fixes $e=0$. Use
+  `d26_api_earth_flattening_transformation_for_wave` for wave-specific nodes
+  or layers. The original function accepts wave-independent settings.
+  `d26_api_apply_cps_spherical_correction` and
+  `d26_api_apply_cps_spherical_correction_curve` return new handles.
+  `d26_api_model_info` and `d26_api_solution_info` expose `eft.policy` and
+  `eft.wave` as strings and the remaining `eft.*` fields as scalars.
+- In Fortran, set `geometry%kind='spherical_cps'` on a `model_geometry`
+  and leave `geometry%flattening_exponent` unallocated for the preset.
+  Use `call earth_flattening_transformation(earth,flat,status,wave='Love')`
+  and `call apply_cps_spherical_correction(input,output,status)` for a solution
+  or curve. Obtain `eft.q` with `call solution%info(info,status)` followed
+  by `call info%scalar('eft.q',q,status)`. Check the status after each call.
+
+### Native examples
 
 Build and run the two-layer C11 and Fortran examples using the [installation guide](install.md#install-and-use-the-native-libraries).
 

@@ -45,24 +45,35 @@ def mantle_records(stream, max_depth_km, *, seafloor_origin=False):
 
 def load_prem_spherical(*, interpolation: str = "stiffness", max_depth_km: float = 500.0,
                         max_spacing_km: Optional[float] = 10.0,
-                        density_exponent: float = -2.275,
+                        density_exponent: Optional[float] = None,
                         csv_path: Optional[Union[str, Path]] = None,
-                        name: str = "prem_noocean_spherical") -> _api.Model:
+                        name: str = "prem_noocean_spherical",
+                        geometry: Optional[_api.Geometry] = None) -> _api.Model:
     """Load unflattened solid PREM, with the ocean replaced by upper crust.
 
     Interpolate raw radial velocity fields to max_spacing_km before constructing
     the model. The final retained source node at or above max_depth_km supplies
     the halfspace; the function does not interpolate an extra bottom node.
     Depths beyond the top of the outer core (2891 km for bundled PREM) raise ValueError.
-    density_exponent selects the spherical refinement/EFT convention explicitly.
+    The default spherical_ba97 selects its exponent at solve time. Supply a
+    spherical geometry or a historical direct density exponent q for (r/R)^q.
+    Use density_exponent=-2.275 for the previous PREM loader.
     The default CSV is an installed package resource, independent of cwd.
     """
     if not math.isfinite(max_depth_km) or max_depth_km <= 0 or max_depth_km >= 6371:
         raise ValueError("max_depth_km must be finite and between 0 and 6371")
     if max_spacing_km is not None and (not math.isfinite(max_spacing_km) or max_spacing_km <= 0):
         raise ValueError("max_spacing_km must be positive and finite, or None")
-    if not math.isfinite(density_exponent):
-        raise ValueError("density_exponent must be finite")
+    if density_exponent is not None:
+        if geometry is not None:
+            raise ValueError("Specify either geometry or density_exponent")
+        if not math.isfinite(density_exponent):
+            raise ValueError("density_exponent must be finite")
+        geometry = _api.Geometry("spherical_experimental_density", 6371.0, density_exponent)
+    if geometry is None:
+        geometry = _api.Geometry("spherical_ba97")
+    if geometry.kind == "flat" or geometry.planet_radius != 6371.0:
+        raise ValueError("PREM requires spherical geometry with radius 6371 km")
     rows = []
     # open_text is available on every supported Python (>=3.8).
     stream = (Path(csv_path).open(encoding="utf-8") if csv_path is not None
@@ -92,21 +103,23 @@ def load_prem_spherical(*, interpolation: str = "stiffness", max_depth_km: float
     depths, *values = zip(*rows)
     fields = dict(zip(("rho", "vph", "vpv", "vsh", "vsv", "eta"), values))
     return _api.create_model(depths, "grid", fields, interpolation,
-                             _api.Geometry("spherical_experimental_density", 6371.0, density_exponent), name)
+                             geometry, name)
 
 
 def load_prem_flat(*, interpolation: str = "stiffness", max_depth_km: float = 500.0,
                    max_spacing_km: Optional[float] = 10.0,
-                   density_exponent: float = -2.275,
+                   density_exponent: Optional[float] = None,
                    csv_path: Optional[Union[str, Path]] = None,
-                   name: str = "prem_noocean_flat") -> _api.Model:
+                   name: str = "prem_noocean_flat", wave: Optional[str] = None,
+                   geometry: Optional[_api.Geometry] = None) -> _api.Model:
     """Load ocean-free PREM and apply EFT to the nodes, retaining metadata.
 
+    Specify wave for the default and CPS policies, or use a fixed exponent.
     This differs from load_prem_spherical, which lets the solver apply the
     selected spherical convention inside refined intervals.
     """
     spherical = load_prem_spherical(
         interpolation=interpolation, max_depth_km=max_depth_km,
         max_spacing_km=max_spacing_km, density_exponent=density_exponent,
-        csv_path=csv_path, name=name)
-    return _api.earth_flattening_transformation(spherical)
+        csv_path=csv_path, name=name, geometry=geometry)
+    return _api.earth_flattening_transformation(spherical, wave)

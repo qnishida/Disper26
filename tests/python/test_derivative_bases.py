@@ -124,7 +124,7 @@ def test_transformed_velocity_coordinates_match_corrected_stiffness():
                   vsv=[3., 4.5], eta=[.9, 1.1])
     source = dp.create_model([0., 15.], kind="grid", interpolation="velocity",
                              geometry=dp.Geometry("spherical_ba97"), **fields)
-    flat = dp.earth_flattening_transformation(source)
+    flat = dp.earth_flattening_transformation(source, wave="Rayleigh")
     corrected = dp.apply_mineos_physical_dispersion(flat, [400., 550.], [300., 480.],
                                                      reference_period=1., period=5.)
     for m in (flat, corrected):

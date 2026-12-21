@@ -100,7 +100,11 @@ inline void register_api(py::module_& parent) {
         .def_readonly("gravity", &Material::gravity)
         .def_readonly("gravity_internal_scale", &Material::gravity_internal_scale)
         .def_readonly("gravity_surface_scale", &Material::gravity_surface_scale);
-    py::class_<Geometry>(m, "Geometry", "Model coordinates, planet radius in km and density flattening exponent.")
+    py::class_<Geometry>(m, "Geometry",
+        "Flat by default. For spherical_ba97, spherical_cps and spherical_ba97_legacy, "
+        "solid density exponents (Rayleigh, Love) are (2, 5), (2.275, 5) and (4, 4). "
+        "A finite flattening_exponent e overrides the preset with p=-e, q=2-e. "
+        "spherical_experimental_density takes q directly. Radius is in km.")
         .def("__repr__", [](const Geometry& x) {
             return py::str("Geometry(kind={!r}, planet_radius={})").format(
                 x.kind, x.planet_radius);
@@ -112,6 +116,15 @@ inline void register_api(py::module_& parent) {
         .def_readonly("kind", &Geometry::kind)
         .def_readonly("planet_radius", &Geometry::planet_radius)
         .def_readonly("flattening_exponent", &Geometry::flattening_exponent);
+    py::class_<EftInfo>(m, "EftInfo", "EFT provenance and solid exponents. Unresolved exponents are NaN.")
+#define DISPER26_EFT_FIELD(field) .def_readonly(#field, &EftInfo::field)
+        DISPER26_EFT_FIELD(policy) DISPER26_EFT_FIELD(wave) DISPER26_EFT_FIELD(planet_radius)
+        DISPER26_EFT_FIELD(flattening_exponent) DISPER26_EFT_FIELD(p) DISPER26_EFT_FIELD(q)
+        DISPER26_EFT_FIELD(explicit_exponent) DISPER26_EFT_FIELD(flattened)
+        DISPER26_EFT_FIELD(cps_corrected) DISPER26_EFT_FIELD(correction_factor)
+#undef DISPER26_EFT_FIELD
+        ;
+    m.def("_resolve_eft", &resolve_eft, py::arg("geometry"), py::arg("wave") = "");
     py::class_<Options>(m, "Options", "Keyword-only numerical, mode tracking and accuracy options.")
         .def("__repr__", [](const Options& x) {
             return py::str("Options(method={!r}, tolerance={}, strict={})").format(
@@ -150,6 +163,7 @@ requested quantity needs verified accuracy. The default is strict=False.
         .def_property_readonly("thicknesses", [](const Model& x) { return array_copy(x.data().thicknesses); })
         .def_property_readonly("discontinuities", [](const Model& x) { return array_copy(x.data().discontinuities); })
         .def_property_readonly("halfspace", [](const Model& x) { return x.data().halfspace; })
+        .def_property_readonly("eft", [](const Model& x) { return x.data().eft; })
         .def_property_readonly("geometry", [](const Model& x) { return x.data().geometry; })
         .def_property_readonly("flattened", [](const Model& x) { return x.data().flattened; })
         .def_property_readonly("flattening_policy", [](const Model& x) { return x.data().flattening_policy; })
@@ -183,6 +197,7 @@ requested quantity needs verified accuracy. The default is strict=False.
         .def_property_readonly("period", &ModeSolution::period)
         .def_property_readonly("wave", &ModeSolution::wave)
         .def_property_readonly("mode", &ModeSolution::mode)
+        .def_property_readonly("eft", &ModeSolution::eft, py::return_value_policy::copy)
         .def_property_readonly("model", &ModeSolution::model, py::return_value_policy::copy)
         .def_property_readonly("options", &ModeSolution::options, py::return_value_policy::copy)
         .def_property_readonly("diagnostics", &ModeSolution::diagnostics, py::return_value_policy::copy);
@@ -380,7 +395,12 @@ requested quantity needs verified accuracy. The default is strict=False.
         py::arg("options") = Options{}, py::call_guard<py::gil_scoped_release>());
     m.def("compute_frequency_curvature", &compute_frequency_curvature, py::arg("solution"),
         py::arg("options") = Options{}, py::call_guard<py::gil_scoped_release>());
-    m.def("earth_flattening_transformation", &earth_flattening_transformation, py::arg("model"));
+    m.def("earth_flattening_transformation", [](const Model& model, const std::optional<std::string>& wave) {
+        return wave ? earth_flattening_transformation(model, detail::wave_name(*wave))
+                    : earth_flattening_transformation(model);
+    }, py::arg("model"), py::arg("wave") = std::nullopt);
+    m.def("apply_cps_spherical_correction", py::overload_cast<const ModeSolution&>(&apply_cps_spherical_correction));
+    m.def("apply_cps_spherical_correction", py::overload_cast<const DispersionCurve&>(&apply_cps_spherical_correction));
     m.def("compute_gravity_correction", &compute_gravity_correction, py::arg("solution"),
         py::arg("gravity") = 9.80665e-3, py::arg("region") = "solid", py::arg("num_sub_layers") = 40,
         py::arg("domega_relative") = 5e-3, py::call_guard<py::gil_scoped_release>());

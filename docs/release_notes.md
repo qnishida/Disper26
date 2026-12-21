@@ -1,3 +1,24 @@
+# Unreleased
+
+## Spherical models
+
+- [Earth flattening](public_api.md#eft-policies) now follows the paper.
+  `spherical_ba97` uses solid density exponents 2 for Rayleigh and 5 for Love.
+  This can change long-period dispersion and derivatives. Use
+  `spherical_ba97_legacy` for the former common exponent 4. Explicit exponents
+  and flat-Earth calculations retain their meanings.
+- **Migration required for explicit EFT.** Supply `wave="Rayleigh"` or `wave="Love"`
+  to `earth_flattening_transformation` and `load_prem_flat` unless using a
+  fixed exponent or policy. The low-level keyword is `wave_type`. Pass
+  `density_exponent=-2.275` to reproduce the previous PREM loaders.
+- Spherical Layer-cake inputs now support automatic EFT with one flat layer per
+  input layer. Derivatives refer to the input coordinate system. Inspect
+  `solution.eft` for the applied settings.
+- `spherical_cps` selects solid density exponents 2.275 and 5. A separate
+  `apply_cps_spherical_correction` maps speeds and derivatives on solutions
+  or curves in the shared Python, C++, C and Fortran API. Inversion and
+  low-level routines retain flat roots.
+
 # Disper26 0.1.107
 
 ## Dispersion and mode counting

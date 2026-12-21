@@ -7,6 +7,11 @@ phase-velocity Hessians.
 
 **Version 0.1.107** · [Release notes](docs/release_notes.md)
 
+**Spherical model migration.** The [EFT defaults](docs/public_api.md#eft-policies)
+now follow the paper. Use `spherical_ba97_legacy` to reproduce the former
+BA97 convention. Supply a wave for explicit flattening with the new defaults.
+Flat Earth remains the default geometry.
+
 ## Quick start
 
 After [installing Disper26](docs/install.md), compute the fundamental Rayleigh

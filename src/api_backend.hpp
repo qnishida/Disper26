@@ -381,14 +381,13 @@ inline PhysicalParameters<double> applyEarthFlatteningScaleBA97(
     double planet_radius,
     double flattening_exponent
 ) {
-    double radius_ratio = radius / planet_radius;
-    bool is_fluid = std::abs(p_s.c44) <= 1.0e-12 && std::abs(p_s.c66) <= 1.0e-12;
-    double scale_elastic = is_fluid
-        ? std::pow(radius_ratio, -2.0)
-        : std::pow(radius_ratio, -flattening_exponent);
-    double scale_rho = is_fluid
-        ? 1.0
-        : std::pow(radius_ratio, 2.0 - flattening_exponent);
+    GridSublayerGeometry point;
+    point.radius_ratio = radius / planet_radius;
+    point.fluid = std::abs(p_s.c44) <= 1.0e-12 && std::abs(p_s.c66) <= 1.0e-12;
+    grid_fill_flattening_scales(point, {GridRefinementPolicyKind::SphericalBA97,
+                                       planet_radius, flattening_exponent});
+    const double scale_elastic = point.elastic_scale;
+    const double scale_rho = point.density_scale;
 
     PhysicalParameters<double> p_f;
     p_f.rho = p_s.rho * scale_rho;
@@ -794,7 +793,7 @@ inline std::tuple<double, double, double, int, double> py_computeDispersionRombe
     model.params = params;
     model.is_discontinuity = is_discontinuity;
     model.refinement_policy = make_grid_refinement_policy(
-        grid_policy, planet_radius, flattening_exponent);
+        grid_policy, planet_radius, flattening_exponent, wave_type_str);
 
     model.require_valid();
 
@@ -843,7 +842,7 @@ inline std::tuple<double, double, double, int, double> py_computeDispersionRombe
     phase_only = phase_only || !want_value_u;
 
     const GridRefinementPolicy refinement_policy = make_grid_refinement_policy(
-        grid_policy, planet_radius, flattening_exponent);
+        grid_policy, planet_radius, flattening_exponent, wave_type_str);
     auto refiner = [&](int k) {
         return refine_velocity_grid_iso(
             depths, rhos, vps, vss, is_discontinuity, k,
@@ -888,7 +887,7 @@ inline std::tuple<double, double, double, int, double> py_computeDispersionRombe
     phase_only = phase_only || !want_value_u;
 
     const GridRefinementPolicy refinement_policy = make_grid_refinement_policy(
-        grid_policy, planet_radius, flattening_exponent);
+        grid_policy, planet_radius, flattening_exponent, wave_type_str);
     auto refiner = [&](int k) {
         return refine_velocity_grid_vti(
             depths, rhos, vphs, vpvs, vshs, vsvs, etas, is_discontinuity, k,
@@ -1728,7 +1727,7 @@ py_computeDispersionRombergVelocityIsoWithKernels(
     phase_only = phase_only || !want_value_u;
 
     const GridRefinementPolicy refinement_policy = make_grid_refinement_policy(
-        grid_policy, planet_radius, flattening_exponent);
+        grid_policy, planet_radius, flattening_exponent, wave_type_str);
     validate_velocity_grid_sizes(depths, is_discontinuity, {rhos.size(), vps.size(), vss.size()});
     const int node_count = static_cast<int>(depths.size());
     const int num_vars = node_count * 3;
@@ -1824,7 +1823,7 @@ py_computeDispersionRombergVelocityVtiWithKernels(
     phase_only = phase_only || !want_value_u;
 
     const GridRefinementPolicy refinement_policy = make_grid_refinement_policy(
-        grid_policy, planet_radius, flattening_exponent);
+        grid_policy, planet_radius, flattening_exponent, wave_type_str);
     validate_velocity_grid_sizes(depths, is_discontinuity, {rhos.size(), vphs.size(), vpvs.size(), vshs.size(), vsvs.size(), etas.size()});
     const int node_count = static_cast<int>(depths.size());
     const int num_vars = node_count * 6;
@@ -2022,7 +2021,7 @@ py_computeDispersionRombergWithKernels(
     model.params = params;
     model.is_discontinuity = is_discontinuity;
     model.refinement_policy = make_grid_refinement_policy(
-        grid_policy, planet_radius, flattening_exponent);
+        grid_policy, planet_radius, flattening_exponent, wave_type_str);
 
     model.require_valid();
 
@@ -2385,7 +2384,7 @@ py_computeDepthHessianColumnGrid(
     model.depths = depths;
     model.params = params;
     model.is_discontinuity = is_discontinuity;
-    model.refinement_policy = make_grid_refinement_policy(grid_policy, planet_radius, flattening_exponent);
+    model.refinement_policy = make_grid_refinement_policy(grid_policy, planet_radius, flattening_exponent, wave_type_str);
     model.require_valid();
     if (!model.refinement_policy.is_flat() && hasLiquidLayer(params))
         throw std::invalid_argument("Interface derivatives with fluid layers are not supported");

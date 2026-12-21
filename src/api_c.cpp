@@ -73,6 +73,8 @@ api::Geometry geometry(const d26_api_geometry* g) {
     switch(g->kind) {
     case D26_API_FLAT: kind="flat"; break;
     case D26_API_SPHERICAL_BA97: kind="spherical_ba97"; break;
+    case D26_API_SPHERICAL_CPS: kind="spherical_cps"; break;
+    case D26_API_SPHERICAL_BA97_LEGACY: kind="spherical_ba97_legacy"; break;
     case D26_API_SPHERICAL_EXPERIMENTAL_DENSITY: kind="spherical_experimental_density"; break;
     default: throw std::invalid_argument("Invalid geometry kind");
     }
@@ -121,6 +123,18 @@ const api::Model& model(const d26_api_model* p) { require(p,"NULL model"); retur
 const api::ModeSolution& solution(const d26_api_solution* p) { require(p,"NULL solution"); return p->value; }
 const d26_api_result& result(const d26_api_result* p) { require(p,"NULL result"); return *p; }
 void scalar(d26_api_result& r,const std::string& name,double value) { r.numeric[name]={{value},1,1}; }
+void eft_info(d26_api_result& r, const api::EftInfo& eft) {
+    r.strings["eft.policy"] = eft.policy;
+    r.strings["eft.wave"] = eft.wave;
+    scalar(r,"eft.planet_radius",eft.planet_radius);
+    scalar(r,"eft.flattening_exponent",eft.flattening_exponent);
+    scalar(r,"eft.p",eft.p);
+    scalar(r,"eft.q",eft.q);
+    scalar(r,"eft.explicit_exponent",eft.explicit_exponent);
+    scalar(r,"eft.flattened",eft.flattened);
+    scalar(r,"eft.cps_corrected",eft.cps_corrected);
+    scalar(r,"eft.correction_factor",eft.correction_factor);
+}
 void vector(d26_api_result& r,const std::string& name,std::vector<double> value) {
     auto size=value.size(); r.numeric[name]={std::move(value),size,1};
 }
@@ -316,6 +330,7 @@ int d26_api_model_info(const d26_api_model* p,d26_api_result** out,char* msg,siz
     if(out) *out=nullptr;
     return guard(msg,cap,[&]{prepare(out); const auto& d=model(p).data(); auto r=std::make_unique<d26_api_result>();
         r->strings["kind"]=d.kind; r->strings["interpolation"]=d.interpolation; r->strings["name"]=d.name; r->strings["geometry"]=d.geometry.kind;
+        eft_info(*r,d.eft);
         r->strings["flattening_policy"]=d.flattening_policy;
         scalar(*r,"planet_radius",d.geometry.planet_radius); scalar(*r,"flattening_exponent",d.geometry.flattening_exponent);
         scalar(*r,"flattened",d.flattened); if(d.q_period) scalar(*r,"q_period",*d.q_period);
@@ -334,6 +349,7 @@ int d26_api_compute_mode_count(const d26_api_solution* p,int level,int* count,ch
 int d26_api_solution_info(const d26_api_solution* p,d26_api_result** out,char* msg,size_t cap) {
     if(out) *out=nullptr;
     return guard(msg,cap,[&]{prepare(out); const auto& s=solution(p); auto r=std::make_unique<d26_api_result>();
+        eft_info(*r,s.eft());
         scalar(*r,"phase_velocity",s.phase_velocity()); scalar(*r,"period",s.period()); scalar(*r,"mode",s.mode()); r->strings["wave"]=s.wave();
         if(s.group_velocity()) scalar(*r,"group_velocity",*s.group_velocity());
         if(s.hv_ratio()) scalar(*r,"hv_ratio",*s.hv_ratio());
@@ -405,6 +421,41 @@ int d26_api_compute_gravity_correction(const d26_api_solution* p,double gravity,
         auto r=std::make_unique<d26_api_result>(); scalar(*r,"phase_velocity",g.phase_velocity); scalar(*r,"group_velocity",g.group_velocity);
         scalar(*r,"delta_c",g.delta_c); scalar(*r,"delta_u",g.delta_u); scalar(*r,"omega_delta_c_omega_derivative",g.omega_delta_c_omega_derivative);
         r->strings["region"]=g.region; diagnostics(*r,g.diagnostics); *out=r.release();});
+}
+int d26_api_earth_flattening_transformation_for_wave(const d26_api_model* p,const char* wave,
+    d26_api_model** out,char* msg,size_t cap) {
+    if(out) *out=nullptr;
+    return guard(msg,cap,[&]{
+        prepare(out); require(wave && *wave,"A wave must be specified");
+        auto r=std::make_unique<d26_api_model>();
+        r->value=api::earth_flattening_transformation(model(p),wave);
+        *out=r.release();
+    });
+}
+int d26_api_apply_cps_spherical_correction(const d26_api_solution* p,
+    d26_api_solution** out,char* msg,size_t cap) {
+    if(out) *out=nullptr;
+    return guard(msg,cap,[&]{
+        prepare(out);
+        auto r=std::make_unique<d26_api_solution>();
+        r->value=api::apply_cps_spherical_correction(solution(p));
+        *out=r.release();
+    });
+}
+int d26_api_apply_cps_spherical_correction_curve(const d26_api_result* p,
+    d26_api_result** out,char* msg,size_t cap) {
+    if(out) *out=nullptr;
+    return guard(msg,cap,[&]{
+        prepare(out);
+        const auto& input=result(p);
+        require(input.is_curve,"Expected a dispersion curve");
+        api::DispersionCurve curve;
+        for (const auto& s : input.solutions) {
+            curve.periods.push_back(s.period());
+            curve.solutions.push_back(api::apply_cps_spherical_correction(s));
+        }
+        *out=curve_result(std::move(curve)).release();
+    });
 }
 int d26_api_earth_flattening_transformation(const d26_api_model* p,d26_api_model** out,char* msg,size_t cap) {
     if(out) *out=nullptr;

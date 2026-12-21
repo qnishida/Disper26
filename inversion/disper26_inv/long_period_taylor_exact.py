@@ -98,8 +98,8 @@ def _trace_root_with_partial_recovery(
     return solutions, tuple(errors)
 
 
-def _density_at_eigenfunction_depth(model, engine, depth_km):
-    layers, thicknesses, halfspace = model.refined_layers(engine.scan_level)
+def _density_at_eigenfunction_depth(model, engine, depth_km, wave):
+    layers, thicknesses, halfspace = model.refined_layers(engine.scan_level, wave=wave)
     boundaries = np.cumsum(np.asarray(thicknesses, dtype=float))
     depth = np.asarray(depth_km, dtype=float)
     indices = np.searchsorted(boundaries, depth, side="right")
@@ -167,7 +167,7 @@ def _collect_one_exact_model(task) -> ExactModeTraceModel:
                     str(engine.hessian_backend),
                     phase_velocity_roots=solution.romberg_roots,
                     phase_accepted_level=int(solution.level),
-                    **model.refinement_kwargs(),
+                    **model.refinement_kwargs(datum.wave),
                 )
                 gradient_stiffness = reduced_result_to_node_gradient(
                     model, result["gradient_node"]
@@ -179,7 +179,7 @@ def _collect_one_exact_model(task) -> ExactModeTraceModel:
                 )
                 eigenfunction = engine.eigenfunctions(model, datum, solution.c)
                 density = _density_at_eigenfunction_depth(
-                    model, engine, eigenfunction["depth"]
+                    model, engine, eigenfunction["depth"], datum.wave
                 )
                 profile = mode_shape_from_solver_output(
                     eigenfunction, datum.wave, density
