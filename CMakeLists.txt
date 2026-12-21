@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.18)
 include("${CMAKE_CURRENT_LIST_DIR}/cmake/MacOSCompiler.cmake")
-project(Disper26 VERSION 0.1.107 LANGUAGES CXX)
+project(Disper26 VERSION 0.1.108 LANGUAGES CXX)
 
 include(GNUInstallDirs)
 set(_disper26_standalone OFF)

@@ -1,4 +1,4 @@
-# Unreleased
+# Disper26 0.1.108
 
 ## Spherical models
 
@@ -18,6 +18,13 @@
   `apply_cps_spherical_correction` maps speeds and derivatives on solutions
   or curves in the shared Python, C++, C and Fortran API. Inversion and
   low-level routines retain flat roots.
+
+## Acknowledgments
+
+I thank Dr. Ilya Fomin for reporting systematic discrepancies in long-period
+Rayleigh-wave phase velocities and for sharing detailed numerical comparisons.
+His feedback led to the revision of the default Earth flattening parameters in
+Disper26 and the introduction of CPS compatibility.
 
 # Disper26 0.1.107
 

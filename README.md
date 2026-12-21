@@ -5,7 +5,7 @@ vertically transversely isotropic (VTI) layered media. Its C++, C, Fortran
 and Python interfaces provide eigenfunctions, sensitivity kernels and
 phase-velocity Hessians.
 
-**Version 0.1.107** · [Release notes](docs/release_notes.md)
+**Version 0.1.108** · [Release notes](docs/release_notes.md)
 
 **Spherical model migration.** The [EFT defaults](docs/public_api.md#eft-policies)
 now follow the paper. Use `spherical_ba97_legacy` to reproduce the former
