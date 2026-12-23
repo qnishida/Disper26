@@ -14,7 +14,31 @@ are VTI stiffnesses in GPa.
 - $I_2 = \int [y_2^2/C+y_4^2/L+k^2(A-F^2/C)y_3^2]dz$
 - $I_3 = \int [(A-F^2/C)y_3^2+(y_1*y_4-F/C*y_2*y_3)/k]dz$
 
-For a fluid layer the $I_2$ and $I_3$ integrands reduce to $y_2^2/C$ and $-y_2 y_3/k$, respectively.
+For a non-gravitating fluid the $I_2$ and $I_3$ integrands reduce to
+$y_2^2/C$ and $-y_2 y_3/k$, respectively.
+
+For the [uniform Cowling ocean](mode_counting.md#uniform-cowling-ocean),
+use $y_3=k(\rho g y_1-y_2)/(\rho\omega^2)$.
+The fluid terms in $I_2$ and $I_3$ are then
+$y_2^2/C+2\rho g k y_1 y_3$ and
+$(\rho g y_1-y_2)y_3/k=\rho c^2 y_3^2$.
+The first follows by differentiating $y_1 y_2$ in the upward coordinate
+and using the governing equations. The second follows from the derivative
+with respect to $k$ at fixed displacement. For an evanescent ocean the
+forward group velocity uses these moments and solid moments with the
+same normalization. For an oscillatory ocean it uses frequency AD.
+The independent analytical energy integral for that case uses the
+surface-normalized fluid moments. It integrates the solid on bounded
+intervals within the decaying subspace to avoid amplifying growing
+solutions in a thick evanescent layer.
+
+With $w=1$ and $T_{zz}=0$ at the surface, the bed traction follows
+directly from the inverse fluid propagator,
+$T_b=-\rho\omega^2 t\sinh(\nu h)/\nu$. This fixes the amplitude of a
+bed-localized mode even when upward displacement extrapolation cancels.
+Near $t=0$, the upward equation usually has better relative precision.
+The solver selects the better conditioned equation and reconstructs the
+fluid profile from both endpoints.
 
 ## Love wave
 - $I_1 = \int \rho y_1^2 dz$
@@ -102,6 +126,14 @@ $$
 \delta c = \int K_g(z) g(z)\,dz,\qquad
 K_g = \frac{c^2}{\omega^2 U I_1}\,\rho k y_1 y_3.
 $$
+
+The sampled $K_g g$ integral ends at the top of the halfspace. The
+normalization $I_1$ includes the halfspace. For `region="solid"` or
+`"all"`, add finite layers with the halfspace properties and check
+convergence with depth, including the neighboring frequencies used
+for the group correction. A node at the truncation depth can hide a
+significant tail. The separate [compliance kernels](lowlevel_api.md#seabed-compliance)
+integrate the solid material derivatives analytically through the halfspace.
 
 The returned correction estimates $c(g)-c(g=0)$. Subtract it from observed
 phase velocities before comparing them with the ordinary non-gravitating

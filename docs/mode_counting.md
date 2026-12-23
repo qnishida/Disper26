@@ -597,7 +597,7 @@ calculation, giving $(w,T_{zz})=(Y_{14},Y_{24})$ from the solid-side minors.
 The Lagrangian normal traction is continuous at the seabed. The fluid propagator
 uses this traction directly, without a separate density-contrast gravity jump.
 
-For ocean Rayleigh models, the final integer label combines per-regime signed
+For non-gravitating ocean Rayleigh models, the final integer label combines per-regime signed
 sums, `|initial_signed_count + solid_crossings| + |fluid_crossings − surface_endpoint_contribution|`, rather than the raw signed total or
 an unsigned crossing tally.  The raw cross-regime total is unusable because
 the solid and fluid crossing orientations can have opposite signs and cancel
@@ -609,6 +609,81 @@ both failure modes.
 
 The AD-z counter reports Love models containing fluid layers and upward
 fluid-to-solid transitions as unsupported.
+
+### Uniform Cowling ocean
+
+This extension applies to a uniform compressible surface ocean above
+isotropic elastic solids, with positive
+`g = gravity * gravity_internal_scale` and zero `gravity_surface_scale`.
+Identical water sublayers count as one ocean. The acoustic counter remains
+in use for zero internal gravity. A post-computed gravity correction does
+not change mode numbers.
+
+For upward $z$, put $t=(g/(\omega c))^2-1$. At a simple fluid zero,
+
+$$
+ T_{zz}'=\rho\omega^2 t w,\qquad
+ -\operatorname{sgn}(w T_{zz}')=-\operatorname{sgn}(t).
+$$
+
+Let $S_s$ include the solid halfspace seed and all solid crossings,
+and let $S_f$ be the signed water count after surface calibration.
+At a simple bed crossing, $Y_{14}Y_{23}=Y_{12}^2$ follows from the
+minor identity and $Y_{24}=0$. Thus the conjugates
+$-(Y_{14}+Y_{23})$ and $w=Y_{14}$ have opposite signs. Subtracting
+the solid count makes the total continuous across the bed.
+
+At fixed positive frequency and sufficiently small $c$, the solid
+response is evanescent with $R_s=O(c)$ and $S_s=0$. With
+$a=g/c^2$, $\nu^2=k^2+\omega^2 t/\alpha^2$, and height $z$ above the bed,
+the zero of the traction satisfies
+
+$$
+ \frac{2\nu}{\exp(2\nu z)-1}
+ =t\left(\frac{k^2-\omega^2/\alpha^2}{a+\nu}
+           +\rho\omega^2 R_s\right).
+$$
+
+The left side decreases from infinity to an exponentially small value
+at the surface. The term in parentheses tends to $\omega^2/g>0$.
+There is one negative crossing in this limit, giving the reference
+count $-1$. The implemented index is therefore $N=1-S_s+S_f$.
+The implementation evaluates the zero location analytically and uses
+the sinusoidal solution if $\nu^2<0$. At $t=0$ the simple-zero rule
+does not apply. A saved root can round above the jump when $t$ is tiny
+or the solid and fluid terms cancel at a bed-localized mode. In the
+evanescent regime, the scaled secular function starts negative at small
+$c$ and changes sign at each simple root. A local sign change identifies
+the lower-side count by parity. This check applies within the Brent
+residual threshold for either the scaled traction or the continuation
+residual, since their relative magnitudes can differ on steep roots.
+In shallow water a zero just above the surface can fall inside the depth
+tolerance even at an off-root probe. The evanescent counter extends the
+surface interval to that zero only when a residual passes this test.
+A surface correction can affect
+`calibrated_signed_count` without adding a crossing to the raw log.
+
+The lower velocity estimate based on the rigid ocean and solid shear
+speeds is provisional. A verified search extends it downwards if the
+count there already exceeds the requested mode. Local searches also keep
+the lower bound below a supplied or predicted slow root. The verified layer-cake
+curve checks the counts and secular signs on both sides of a predicted
+root before accepting it.
+
+As with the solid counter, use the index for isolated trapped roots of
+positive group velocity. At a fixed period, increasing $c$ past a simple
+external root can remove a negative crossing. A Rayleigh root can add
+a positive one. Both increase $N$ by one. Following a specific wave
+through a close approach requires [branch identification](lowlevel_api.md#seabed-compliance).
+If a negative-group-velocity root intervenes, the signed count can
+decrease. Two distinct positive-group-velocity roots can then share
+an integer. In that regime, a local certificate establishes a crossing
+at the selected root but the integer alone cannot identify a unique
+velocity. The external-wave solver follows loading from a rigid bed.
+It checks the load and its slope inside each proposed step. If the
+checks indicate a turn, it halves the step and retries. An unresolved
+fold raises an exception because the surviving root may belong to a
+different branch.
 
 ## Endpoint Calibration
 

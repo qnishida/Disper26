@@ -33,6 +33,7 @@ VTI固体を水平に伝播するS波では、`beta_v`（$V_{SV}=\sqrt{c_{44}/\r
 2. [根探索とモードカウント](#lowlevel-roots)
 3. [低水準バッチ分散曲線](#lowlevel-curves)
 4. [群速度・H/V・固有関数・積分](#lowlevel-observables)
+   - [海底コンプライアンス](#seabed-compliance)
 5. [感度カーネル](#lowlevel-kernels)
 6. [位相速度ヘシアン](#lowlevel-hessian)
 7. [界面深さ感度とヘシアン](#lowlevel-interface)
@@ -150,6 +151,12 @@ print("GRID fallback回数:", grid_curve["fallback_count"])
 
 Layer-cakeの `branch=0` は初回・再探索時の速度順の基本モードを選び、`verify_branch=True` は予測した根の整数カウントも確認します。GRIDの `branch=0` は各レベルで基本モードを指定します。既定の `branch=None` は近い根を追跡する経路で、モードブランチを指定した場合とは処理時間も異なります。
 
+一様な海水層で流体 Cowling 重力が有効な場合、`verify_branch=True` は初回と再探索でも
+全体の位相速度順で番号を確認します。指定した根が `(c_min, c_max)` の外にあれば
+例外になります。[コンプライアンスの例](#seabed-compliance)で周期 20 秒の外部重力波を
+含めるには、`c_min=0.01` のように下限を 0.031 km/s より小さく指定してください。
+番号を確認しないスキャンでは従来どおり指定区間内の根を数えます。
+
 戻り値には `relative_errors`、`converged_levels`、`fallback_mask` もあります。fallbackは予測から通常探索へ戻ったことを示し、それ自体は失敗ではありません。Layer-cakeのレベルは `-1`、相対誤差は `NaN` です。バッチと単点計算の整合性・fallbackの回帰確認は [test_phase_velocity_curves.py](../tests/python/test_phase_velocity_curves.py) を参照してください。
 
 ---
@@ -203,6 +210,79 @@ GRIDでは値と勾配を符号付きで外挿します。一定物性の区間�
 水平変位がゼロを横切るときは |ε + 勾配 · Δp| から振幅を予測できます。
 滑らかなゼロ交差では符号付き比を微分できますが、振幅の微分と正規化感度
 (p/ε)·dε/dp は特異になります。鉛直変位がゼロの点は比の極で、値と感度は未定義です。低水準の比はこの極で NaN を返します。Love 波と未要求の出力には既存の可用性規則が適用されます。
+
+<a id="seabed-compliance"></a>
+
+### 海底コンプライアンス
+
+両方の波に `disper26py.compliance.compute_kernels_variational_layer_cake` を使います。
+従来の `disper26py.compute_compliance_kernels_variational_layer_cake` も同じ引数、
+既定値、戻り値で引き続き使えます。
+
+固定した圧縮性海水 1 層と平坦な等方多層固体を使います。鉛直変位は上向き正、
+海底とともに動く圧力計のラグランジュ圧力を $p_b=-T_{zz}$ とします。
+符号付き D/P は $R=u_z/p_b$（km/GPa）、規格化コンプライアンスは $-kR$（1/GPa）です。
+m/Pa、1/Pa に換算するにはそれぞれ $10^{-6}$、$10^{-9}$ を掛けます。
+
+```python
+import math
+import disper26py as d26_lowlevel
+
+sea = d26_lowlevel.create_fluid_parameters(1.5, 1.03, gravity=0.00980665)
+crust = d26_lowlevel.create_isotropic_parameters(3.2, 5.8, 2.7)
+mantle = d26_lowlevel.create_isotropic_parameters(4.5, 8.0, 3.3)
+compliance = d26_lowlevel.compliance.compute_kernels_variational_layer_cake(
+    [sea, crust], [3., 20.], mantle, 2*math.pi/100,
+    branch="external_gravity", depths=[0., 10., 20., 30.])
+print(compliance["dp_ratio"], compliance["diagnostics"]["mode"])
+print(compliance["layer_kernels"]["dp_ratio"])
+
+water0 = d26_lowlevel.create_fluid_parameters(1.5, 1.03)
+args0 = ([water0, crust], [3., 20.], mantle, 2*math.pi/10)
+speed = d26_lowlevel.search_roots(*args0, 2.5, 3., 500, "Rayleigh")[0]
+rayleigh = d26_lowlevel.compliance.compute_kernels_variational_layer_cake(
+    *args0, branch="rayleigh", phase_velocity=speed, depths=[0., 10., 20., 30.])
+print(rayleigh["dp_ratio"])
+```
+
+上の例で $R$ は外部重力波が $-0.05683359$、Rayleigh 波が $-0.48599413$ です。
+`external_gravity` では流体の内部重力を正値（km/s²）、海面の補正をゼロにし、
+圧縮性を含む剛体海底の根から連成根まで追跡します。
+海水層を除いた固体のモード数と海底応力の符号を使い、固体応答の極を越えないようにします。
+荷重を増やす各ステップの途中でも荷重とその傾きを調べます。分枝が折り返すなど、
+所定の荷重まで同じ根を追跡できない場合は例外になります。
+`rayleigh` では無重力のモデルと同じ角周波数で計算した位相速度を渡します。
+固体側の極に近い誤入力を検出するため、位相速度の相対 Newton 補正と、
+単位圧力あたりの流体側・固体側の変位の差を確認します。
+変位がゼロでも符号付き微分を返します。圧力節や分枝を識別できないときは例外になります。
+
+両分枝とも固体の背景重力はゼロとします。非常に軟らかい堆積層が厚いと、
+この近似の影響が大きくなり得ます。別途計算する[一次重力補正](public_api.md#重力補正)は
+無重力の Rayleigh 解の位相速度と群速度が対象です。外部重力波や D/P のカーネルには適用できません。
+
+- `phase_velocity`、`wavenumber`、`dp_ratio`、`normalized_compliance` は
+  $c$、$k=\omega/c$、$R$、$-kR$ です。
+- `point_kernels` と `layer_kernels` は `phase_velocity`、`dp_ratio`、
+  `normalized_compliance` の絶対微分です。各配列の列順は Vs、Vp、Rho です。
+  層積分は固体の最上層から半無限層までを並べます。深さごとの値にはさらに 1/km が付きます。
+- `depths` に海底からの深さ（km）を昇順、重複なしで指定します。
+  出力の `depth` と `layer_index` には指定した固体界面の上側・下側が含まれます。
+  層番号は入力に対応し、半無限層は `-1` です。深さを省略すると点の配列は空になります。
+- `diagnostics` には分枝、符号付きのモード番号、残差、根の探索での評価回数、
+  `solid_slope`（周波数を固定した $-\partial R_s/\partial c$）、分母の条件数が入ります。
+  残差は外部重力波では規格化した応力の不一致、Rayleigh 波では位相速度に対する
+  Newton 補正の相対値です。
+- 外部重力波の `diagnostics["log_t"]` は $x=\log[(g/(\omega c))^2-1]$ です。
+  深さ別と層積分の両方で `log_t` の微分を返します。丸めにより $c=g/\omega$ となり
+  位相速度の微分がアンダーフローしても、$x$ や D/P の感度が残ることがあります。
+  $x$ には返された値をそのまま使ってください。
+
+堆積層のモードと接近すると外部重力波の番号が変わることがあります。
+群速度が負の根を挟むと、異なる根に同じ符号付きカウントが付くことがあります。
+この場合は分枝名と返された位相速度も使って根を識別してください。
+[モード計数](../docs/mode_counting.md#uniform-cowling-ocean)と
+[変分式](sensitivity_implementation_map.md#compliance)を参照してください。
+[堆積層を含む実行例](../examples/seabed_compliance.py)では両波の深さ別感度と層積分を表示します。
 
 <a id="lowlevel-kernels"></a>
 

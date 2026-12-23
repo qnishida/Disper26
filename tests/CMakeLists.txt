@@ -1,6 +1,11 @@
 # Eigen3 is found in root CMakeLists.txt
 include_directories(${EIGEN3_INCLUDE_DIR})
 
+add_executable(test_compliance test_compliance.cpp)
+target_compile_options(test_compliance PRIVATE ${DISPER26_MATH_FLAGS})
+target_link_libraries(test_compliance PRIVATE Eigen3::Eigen disper26_autodiff_headers)
+add_test(NAME compliance COMMAND test_compliance)
+
 add_executable(test_dispersion_context test_dispersion_context.cpp)
 add_test(NAME dispersion_context COMMAND test_dispersion_context)
 

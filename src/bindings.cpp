@@ -18,6 +18,7 @@
 #include "velocity_grid.hpp"     // Velocity-basis GRID/Romberg helpers
 #include "api_impl.hpp"          // Shared Python-independent public API
 #include "api_python.hpp"
+#include "compliance/bindings.hpp"
 // Forced Rebuild Check 109
 
 namespace py = pybind11;
@@ -1861,6 +1862,7 @@ PYBIND11_MODULE(disper26py, m) {
           py::arg("wave_type") = "Rayleigh", py::arg("sensitivity_mode") = "Isotropic",
           py::arg("compute_thickness") = false,
           "Deprecated alias. Use compute_kernels_ad_layer_cake.");
+    disper26::compliance::python::register_compliance(m);
     m.def("compute_kernels_variational_layer_cake", &py_computeSensitivityWeakForm,
           py::arg("layers"), py::arg("thicknesses"), py::arg("half_space"),
           py::arg("omega"), py::arg("phase_velocity"),

@@ -33,6 +33,48 @@ inline int calculateAdModeCount(
     return info.n_integer;
 }
 
+// Keep explicitly requested AD operations separate from forward evaluation.
+inline double forward_group_velocity(const std::vector<PhysicalParameters<double>>& layers,
+        const std::vector<double>& thicknesses,const PhysicalParameters<double>& hs,
+        double omega,double c,WaveType type) {
+    using namespace disper26::cowling;
+    if (type==WaveType::Rayleigh && gravity_range(layers,hs,omega,c))
+        return gravity_energy({layers,thicknesses,hs},omega,c).groupVelocity_Energy;
+    return calculateGroupVelocityFullAD(layers,thicknesses,hs,omega,c,type);
+}
+
+inline double dispersion_velocity_floor(const VelocityGridRefinement& mesh,
+        WaveType type,double omega,double ordinary_floor,
+        double prediction=std::numeric_limits<double>::infinity()) {
+    using namespace disper26::cowling;
+    if (type!=WaveType::Rayleigh || !cowling_ocean(mesh.layers,mesh.halfspace))
+        return ordinary_floor;
+    const Stack m(mesh.layers,mesh.thicknesses,mesh.halfspace);
+    // The provisional floor can exceed a valid slow sediment mode.
+    // Keep the local window open around a supplied root or prediction.
+    return std::min({ordinary_floor,Ocean(m,omega).lower(m),0.5*prediction});
+}
+
+// Certify a single coupled mode using independent off-root evaluations.
+// Shrink the interval near neighbouring modes and the trapped-wave cap.
+inline std::optional<int> coupled_mode_index(const disper26::psv::Stack& m,
+                                             double w,double c) {
+    auto count=[&](double v) {
+        return calculateAdModeCount(m.layers,m.h,m.hs,w,v,WaveType::Rayleigh);
+    };
+    auto secular=[&](double v) {
+        return calculateDispersionPhaseValueDouble(m.layers,m.h,m.hs,w,v,WaveType::Rayleigh);
+    };
+    for (double dc=std::min(1.e-5*c,.5*(m.hs.vs()-c));
+         dc>64*std::numeric_limits<double>::epsilon()*c;dc*=.5) {
+        const int lo=count(c-dc), hi=count(c+dc);
+        const double a=secular(c-dc), b=secular(c+dc);
+        if (lo>=0 && hi==lo+1 && std::isfinite(a) && std::isfinite(b) &&
+            std::signbit(a)!=std::signbit(b)) return lo;
+    }
+    return std::nullopt;
+}
+
 // Distinguish a proven absence below the trapped-wave cap from numerical
 // failures. Existing low-level callers still receive a runtime_error.
 struct ModeOrderRootNotFound : std::runtime_error {
@@ -201,7 +243,8 @@ inline double find_dispersion_root_by_mode_order(
     for (const auto& layer : grid.layers) {
         minimum_speed = std::min(minimum_speed, shear_speed(layer));
     }
-    const double c_min = std::max(0.05, 0.7 * minimum_speed);
+    const double c_min = dispersion_velocity_floor(
+        grid,type,omega,std::max(0.05, 0.7 * minimum_speed));
     const double c_max = 0.9995 * shear_speed(grid.halfspace);
     if (!(c_max > c_min)) {
         throw std::runtime_error(
@@ -242,6 +285,18 @@ inline double find_dispersion_root_by_mode_order(
         if ((lo <= c_min && count_lo > branch)
             || (hi >= c_max && count_hi <= branch)) {
             break;
+        }
+    }
+    // The rigid-bed estimate is only a starting point. Expand downwards
+    // when the coupled mode lies below it, including a soft sediment cap.
+    if (type==WaveType::Rayleigh && disper26::cowling::cowling_ocean(grid.layers,grid.halfspace)) {
+        while (count_lo>branch && lo>std::numeric_limits<double>::epsilon()*c_max) {
+            lo=std::min(c_min,lo*.5);
+            count_lo=count(lo);
+        }
+        if (count_hi<=branch && hi<c_max) {
+            hi=c_max;
+            count_hi=count(hi);
         }
     }
     if (!(count_lo <= branch && count_hi > branch)) {
@@ -482,7 +537,7 @@ RombergResult compute_dispersion_romberg_result_from_refiner(
         double omega_val,
         double c_val
     ) -> double {
-        return calculateGroupVelocityFullAD(grid.layers, grid.thicknesses, grid.halfspace, omega_val, c_val, type);
+        return forward_group_velocity(grid.layers, grid.thicknesses, grid.halfspace, omega_val, c_val, type);
     };
 
     auto calc_hv = [type](
@@ -491,6 +546,9 @@ RombergResult compute_dispersion_romberg_result_from_refiner(
         double c_val
     ) -> double {
         if (type == WaveType::Love) return std::numeric_limits<double>::quiet_NaN();
+        if (disper26::cowling::gravity_range(grid.layers,grid.halfspace,omega_val,c_val))
+            return disper26::cowling::ellipticity(
+                {grid.layers,grid.thicknesses,grid.halfspace},omega_val,c_val);
         Eigen::Matrix<double, 5, 1> seabedState;
         seabedState.setZero();
         auto res = calculateDispersionFunction(

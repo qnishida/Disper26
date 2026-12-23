@@ -111,6 +111,12 @@ EnergyIntegrals compute_energy_integrals(const ModeSolution& solution,
         else
             copy_integrals(computeLoveEnergyIntegrals(points, omega, root, stack.layers,
                 stack.thicknesses, stack.halfspace));
+    } else if (analytical && disper26::cowling::cowling_ocean(stack.layers,stack.halfspace)) {
+        const disper26::psv::Stack ocean(stack.layers,stack.thicknesses,stack.halfspace);
+        if (disper26::cowling::gravity_range(stack.layers,stack.halfspace,omega,root))
+            copy_integrals(disper26::cowling::gravity_energy(ocean,omega,root));
+        else
+            copy_integrals(disper26::cowling::oscillatory_energy(ocean,omega,root));
     } else {
         const auto points = computeRayleighEigenfunctions(stack.layers,
             stack.thicknesses, stack.halfspace, omega, root, options.num_sub_layers);

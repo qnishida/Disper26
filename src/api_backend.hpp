@@ -285,6 +285,9 @@ inline double py_calculateHVRatio(
     WaveType type = WaveType::Rayleigh;
     if (wave_type_str == "Love" || wave_type_str == "love") return std::numeric_limits<double>::quiet_NaN();
 
+    if (disper26::cowling::gravity_range(layers,halfSpaceParams,omega,phaseVelocity))
+        return disper26::cowling::ellipticity({layers,thicknesses,halfSpaceParams},omega,phaseVelocity);
+
     // Capture seabed state if needed
     Eigen::Matrix<double, 5, 1> seabedState;
     seabedState.setZero();
@@ -1134,6 +1137,14 @@ inline PhaseVelocityCurveResult compute_dispersion_curve_layer_cake_impl(
             "root_tolerance must be positive and finite");
     }
 
+    // An interval scan numbers only roots inside the window. The external
+    // mode can move below c_min as period decreases, so verified Cowling
+    // recovery must use the same global index as the prediction check.
+    std::optional<VelocityGridRefinement> checked_ocean;
+    if (verify_branch && type==WaveType::Rayleigh &&
+        disper26::cowling::cowling_ocean(layers,halfspace))
+        checked_ocean.emplace(VelocityGridRefinement{layers,thicknesses,halfspace});
+
     PhaseVelocityCurveResult result;
     result.phase_velocities.reserve(periods.size());
     result.converged_levels.assign(periods.size(), -1);
@@ -1166,10 +1177,12 @@ inline PhaseVelocityCurveResult compute_dispersion_curve_layer_cake_impl(
                 root_tolerance);
             if (local.has_value()) {
                 root = *local;
-                if (verify_branch &&
-                    calculateAdModeCount(
-                        layers, thicknesses, halfspace,
-                        omega, root, type) != branch) {
+                const bool verified = checked_ocean
+                    ? (root>c_min && root<c_max && coupled_mode_index(
+                          {layers,thicknesses,halfspace},omega,root)==branch)
+                    : (!verify_branch || calculateAdModeCount(
+                          layers, thicknesses, halfspace,omega,root,type)==branch);
+                if (!verified) {
                     root = std::numeric_limits<double>::quiet_NaN();
                 } else {
                     ++result.direct_prediction_count;
@@ -1179,9 +1192,16 @@ inline PhaseVelocityCurveResult compute_dispersion_curve_layer_cake_impl(
 
         if (!std::isfinite(root) || !(root > 0.0)) {
             used_fallback = !history.roots.empty();
-            root = scan_phase_velocity_curve_branch(
-                dispersion, c_min, c_max, scan_points,
-                branch, root_tolerance);
+            if (checked_ocean) {
+                root=find_dispersion_root_by_mode_order(*checked_ocean,omega,type,
+                    branch,root_tolerance,0.5*(c_min+c_max),{});
+                if (!(root>c_min && root<c_max))
+                    throw std::runtime_error("Requested Cowling mode is outside the velocity interval");
+            } else {
+                root = scan_phase_velocity_curve_branch(
+                    dispersion, c_min, c_max, scan_points,
+                    branch, root_tolerance);
+            }
         }
         if (std::isfinite(predicted)) {
             history.previous_prediction_error = std::abs(root - predicted);

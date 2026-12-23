@@ -1,3 +1,24 @@
+# Unreleased
+
+- A uniform ocean with positive internal Cowling gravity and the standard
+  free surface now includes the external gravity wave in the
+  [mode order](mode_counting.md#uniform-cowling-ocean). Check the requested
+  index when migrating a gravitating ocean model. Non-gravitating models
+  and post-computed gravity corrections retain their numbering.
+- The [low-level compliance module](lowlevel_api.md#seabed-compliance)
+  exposes `disper26py.compliance.compute_kernels_variational_layer_cake`.
+  It returns signed D/P, normalized compliance and variational sensitivities
+  at selected depths and integrated over each solid layer. The original
+  `disper26py.compute_compliance_kernels_variational_layer_cake` remains available.
+- The external gravity solver follows the loaded ocean branch across soft
+  sediments and checks for folds during loading. The Cowling wavefield and
+  energy integrals account for modes
+  concentrated near the bed. The zero-gravity Rayleigh calculation checks
+  that the supplied velocity satisfies the coupled boundary conditions.
+- On a flat isotropic GRID with a uniform Cowling ocean, velocity
+  interpolation now retains the prescribed fluid gravity. Check the mode
+  index of previous calculations that used this combination.
+
 # Disper26 0.1.108
 
 ## Spherical models

@@ -122,6 +122,45 @@ integration (including fluid) and Love thickness components fall back to
 parameter-direction variational AD component by component. This retains the
 requested thickness and interface contributions.
 
+<a id="compliance"></a>
+
+### Variational seabed compliance
+
+[`disper26py.compliance.compute_kernels_variational_layer_cake`](lowlevel_api.md#seabed-compliance)
+uses the same frozen-displacement energy density as the solid part of
+the phase kernel. The input wavefield is normalized by the Lagrangian
+bed pressure $p_b=-T_{zz}$. Define $H_m=\mathcal G_m/p_b^2$,
+$L_s=-\partial_c R_s$ and $L_f=\partial_c R_f$, with angular frequency
+fixed. Differentiating $R_s=R_f$ gives
+
+$$
+ K_{c,m}=\frac{H_m}{L_s+L_f},\qquad K_{R,m}=L_f K_{c,m},\qquad
+ K_{\eta,m}=-k(K_{R,m}-R K_{c,m}/c).
+$$
+
+The forced response at fixed wavenumber has kernel $H_m$. The coupled
+calculation uses both slopes. The code uses the solid $I_3$ integral to
+form $L_s=2\omega^2 I_{3,s}/(c^3 p_b^2)$. Layer moments follow from
+the regular state generator and a two-dimensional Lyapunov equation
+integrates the decaying halfspace. No material AD is required.
+
+The acoustic case uses the derivative of $-X\cot X/(\rho h\omega^2)$,
+including its series at $X=0$. For external waves let
+$x=\log((g/(\omega c))^2-1)$. The solver follows a rigid-bed root
+to $R_f=\lambda R_s$ at $\lambda=1$. It evaluates
+$K_x=H_m/(L_s c_x+R_{f,x})$, $K_c=c_x K_x$ and $K_R=R_{f,x} K_x$.
+This avoids reconstructing $x$ from a rounded velocity. The reported
+condition number is the sum of the absolute denominator terms divided
+by the absolute sum. It measures cancellation in the slope. An
+independent count and sign check certifies a single coupled root.
+
+The shared [solid P-SV code](../src/solid_psv.hpp) integrates the displacement
+and traction moments. The [Cowling solver](../src/cowling/external_gravity.hpp)
+tracks the gravity root during loading. The compliance module computes the
+[material derivatives](../src/compliance/solid.hpp), assembles the
+[coupled kernels](../src/compliance/kernels.hpp) and registers both Python
+names in [one binding](../src/compliance/bindings.hpp).
+
 ### Layer-cake kernel options
 
 | Keyword | Default | Effect |

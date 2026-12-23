@@ -15,6 +15,10 @@ API and `import disper26py as d26_lowlevel` for the low-level API.
 The slots follow the order in the historical name
 `compute_phase_velocity_hessian_weakform_rayleigh_grid_reduced`.
 
+In a feature module, the module name identifies the feature. For example,
+`disper26py.compliance.compute_kernels_variational_layer_cake` retains the
+quantity, method and model tokens. The `branch` argument selects the wave.
+
 ## 2. Vocabulary
 
 ### Verb

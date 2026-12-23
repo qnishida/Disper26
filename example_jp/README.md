@@ -2,7 +2,8 @@
 
 [English edition](../examples/README.md)
 
-高水準 API（`import disper26 as d26`）を使い、モデルの作成から分散曲線・固有関数・感度・Hessian の計算までを小さな例で試します。
+例 1〜3 では高水準 API（`import disper26 as d26`）を使い、モデルの作成から分散曲線・固有関数・感度・Hessian の計算までを試します。
+例 4 では低水準 API を使って海底コンプライアンスを求めます。
 論文で扱う手法から日常の利用に役立つものを選んだ例で、全図の再現は目的にしていません。
 入力は各スクリプト内にあり、別の研究用リポジトリや論文ソースは不要です。
 
@@ -121,6 +122,23 @@ Hessianを計算します。返されたパラメータ軸から上側の層のV
 モードへの移動まで保証するものではありません。Hessianの独立した誤差推定がない
 場合は、診断を `not_evaluated` として表示します。
 
+## 4. 海底コンプライアンス
+
+```sh
+python -m examples.seabed_compliance
+```
+
+[seabed_compliance.py](../examples/seabed_compliance.py) は水深 3 km の海の下に、
+厚さ 0.8 km の堆積層、12 km の地殻、半無限のマントルを置きます。
+周期 100 秒の海洋外部重力波では海水のみに重力を入れて分枝を追跡します。
+周期 10 秒の Rayleigh 波では無重力の海水・固体連成系の根を求めます。
+両方に [disper26py.compliance](../docs_jp/lowlevel_api.md#seabed-compliance) を使います。
+
+表示するのは符号付き D/P と、Vp、密度を固定したときの Vs に対する感度です。
+海底下 0.8 km と 12.8 km には、界面の上下のカーネルを 1 行ずつ表示します。
+層番号 `-1` は半無限層です。このモデルと周期で堆積層全体の Vs を一様に変えた場合、
+D/P の微分は外部重力波で +0.100976 s/GPa、Rayleigh 波で −0.004056 s/GPa です。
+
 ## 例の検証
 
 ```sh
@@ -128,7 +146,8 @@ python -m pytest -q tests/python/test_examples.py
 ```
 
 同じスクリプトの計算部分を実行し、速度の範囲、指定精度での収束、二次近似の改善を
-確認します。通常の `tests/python` 回帰テストにも含まれます。
+確認します。堆積層の Vs を変えて連成根を求め直し、D/P の差分と層積分も比較します。
+通常の `tests/python` 回帰テストにも含まれます。
 過去の固定データの再集計・図の再描画は [paper/README.md](../paper/README.md) を参照してください。
 
 <a id="advanced"></a>

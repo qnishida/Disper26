@@ -24,7 +24,7 @@ inline bool certify_tracking_root(const VelocityGridRefinement& mesh, double ome
     const double relative = std::max(std::min(tolerance,1.0e-8),
         64.0*std::numeric_limits<double>::epsilon());
     const double half_width = 0.5*upper*std::max(1.0e-5,std::sqrt(relative));
-    const double lo = std::max(0.05,root-half_width);
+    const double lo = std::max(dispersion_velocity_floor(mesh,wave,omega,0.05,root),root-half_width);
     const double hi = std::min(upper,root+half_width);
     auto secular = [&](double c) {return calculateDispersionPhaseValueDouble(
         mesh.layers,mesh.thicknesses,mesh.halfspace,omega,c,wave);};
@@ -203,7 +203,8 @@ struct DispersionTracking {
             };
             double slowest = shear(mesh.halfspace);
             for (const auto& p:mesh.layers) slowest = std::min(slowest,shear(p));
-            const double lower = std::max(0.05,0.7*slowest);
+            const double lower = dispersion_velocity_floor(
+                mesh,wave,omega,std::max(0.05,0.7*slowest),predicted);
             const double upper = 0.9995*shear(mesh.halfspace);
             const double width = std::min(0.04,0.01*predicted);
             auto secular = [&](double c) {
@@ -274,7 +275,8 @@ struct DispersionTracking {
             } else {
                 // Explicitly unchecked: initial selection and recovery use only
                 // secular roots near the prediction, never an integer counter.
-                const double lower = std::max(0.1,0.8*predicted);
+                const double lower = std::max(
+                    dispersion_velocity_floor(mesh,wave,omega,0.1,predicted),0.8*predicted);
                 const double upper = std::min(cap,1.2*predicted);
                 if ((!(lower < upper) || !std::isfinite(upper)) && !modern)
                     throw Error("root_not_found","No finite search interval near the unchecked prediction");

@@ -1,7 +1,8 @@
 # Disper26 practice examples
 
-These examples use the high-level Python API (`import disper26 as d26`) for
-dispersion, eigenfunctions, sensitivity kernels and Hessians. All inputs are included.
+Examples 1–3 use the high-level Python API (`import disper26 as d26`) for
+dispersion, eigenfunctions, sensitivity kernels and Hessians. Example 4 uses
+the low-level Python module for seabed compliance. All inputs are included.
 A [Japanese edition](../example_jp/README.md) is available.
 
 ## Setup
@@ -123,6 +124,25 @@ improvement shown here applies to small perturbations on the same mode.
 The Hessian diagnostics report `not_evaluated` when the method has no
 independent error estimate.
 
+## 4. Seabed compliance
+
+```sh
+python -m examples.seabed_compliance
+```
+
+[seabed_compliance.py](seabed_compliance.py) uses a 3 km ocean above
+0.8 km of sediment, 12 km of crust and a mantle halfspace. It follows
+the external gravity wave at 100 s with gravity in the water only. For
+the Rayleigh wave at 10 s it finds a coupled root with gravity turned off.
+Both calls use [disper26py.compliance](../docs/lowlevel_api.md#seabed-compliance).
+
+The example prints signed D/P and its derivative with respect to Vs at
+fixed Vp and density. The rows at 0.8 and 12.8 km below the bed appear
+twice because the kernel has a value on each side of the interface.
+Layer `-1` is the halfspace. The sediment derivative integrated over its
+full thickness is +0.100976 s/GPa for the external wave and −0.004056 s/GPa
+for the Rayleigh wave. These signs apply to the specified modes and periods.
+
 ## Check the examples
 
 ```sh
@@ -130,8 +150,9 @@ python -m pytest -q tests/python/test_examples.py
 ```
 
 These tests run the same calculations and check the velocity ranges, requested
-convergence and improvement in the second-order prediction. They also run in
-the full Python regression suite. For historical data and figure reproduction,
+convergence and improvement in the second-order prediction. They check the
+integrated sediment derivative against fresh solutions with perturbed Vs.
+They also run in the full Python regression suite. For historical data and figure reproduction,
 see the [paper guide](../paper/README.md).
 
 <a id="advanced"></a>

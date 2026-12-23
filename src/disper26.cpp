@@ -1179,6 +1179,8 @@ RayleighVirtualLayerModel<T> buildAdaptiveRayleighVirtualLayers(
     return out;
 }
 
+#include "cowling/eigenfunctions.hpp"
+
 // Compute Eigenfunctions (Robust 4x4 Upward Match + Downward Integration)
 // Compute Rayleigh Eigenfunctions (Stabilized Two-Pass Method)
 template <typename T>
@@ -1202,6 +1204,11 @@ std::vector<RayleighEigenfunctionPoint<T>> computeRayleighEigenfunctions(
     const auto& trace_layers = virtual_layers.layers;
     const auto& trace_thicknesses = virtual_layers.thicknesses;
     const int top_liquid_count = countTopLiquidLayersOrThrow(trace_layers);
+    if constexpr (std::is_same_v<T,double>) {
+        if (disper26::cowling::gravity_range(layers,halfSpaceParams,omega,phaseVelocity))
+            return disper26::cowling::eigenfunctions(
+                {trace_layers,trace_thicknesses,halfSpaceParams},omega,phaseVelocity);
+    }
     
     T k = omega / phaseVelocity;
     WaveVariables<T> wave;
@@ -1405,6 +1412,9 @@ EnergyIntegralResult<T> computeRayleighEnergyIntegrals(
     EnergyIntegralResult<T> res; res.I1 = T(0.0); res.I2 = T(0.0); res.I3 = T(0.0); res.phaseVelocity = phaseVelocity;
     if (eigenfunctions.size() < 2) return res;
     T k = omega / phaseVelocity; T k_sq = k * k;
+    bool cowling=false;
+    if constexpr (std::is_same_v<T,double>)
+        cowling=disper26::cowling::cowling_ocean(layers,halfSpaceParams);
 
     for (size_t i = 0; i < eigenfunctions.size() - 1; ++i) {
         const auto& p1 = eigenfunctions[i]; const auto& p2 = eigenfunctions[i+1];
@@ -1423,6 +1433,11 @@ EnergyIntegralResult<T> computeRayleighEnergyIntegrals(
             if (isLiquidLayer(p)) {
                 T i2_fluid = y2*y2 / p.c33;
                 T i3_fluid = -(y2*y3) / k;
+                if (cowling) {
+                    const T cross=p.rho*(p.gravity*p.gravity_internal_scale)*y1*y3;
+                    i2_fluid+=2.0*k*cross;
+                    i3_fluid+=cross/k;
+                }
                 return std::vector<T>{i1, i2_fluid, i3_fluid};
             }
             // I2 = y2^2/C + y4^2/L + k^2(A - F^2/C)y3^2
@@ -2065,6 +2080,10 @@ inline double calculateDispersionPhaseValueDouble(
     if (type == WaveType::Love) {
         return calculateLovePhaseValueRealDouble(
             layers, thicknesses, halfSpaceParams, omega, phaseVelocity);
+    }
+    if (disper26::cowling::cowling_ocean(layers,halfSpaceParams)) {
+        return disper26::cowling::cowling_secular(
+            {layers,thicknesses,halfSpaceParams},omega,phaseVelocity);
     }
 #if defined(DISPER26_EXPERIMENTAL_REAL_RAYLEIGH) && DISPER26_EXPERIMENTAL_REAL_RAYLEIGH
     return calculateRayleighPhaseValueRealDouble(
@@ -2934,6 +2953,8 @@ int estimateLoveBranSubsteps(
     return std::max(1, num_steps);
 }
 
+#include "cowling/mode_count.hpp"
+
 BranModeCountResult calculateBranModeCountRayleighSolid(
     const std::vector<PhysicalParameters<double>>& layers,
     const std::vector<double>& thicknesses,
@@ -3136,6 +3157,10 @@ BranModeCountResult calculateBranModeCountRayleighSolid(
                 }
             }
         } else if (!in_liquid_mode && current_layer_is_liquid) {
+            if (disper26::cowling::cowling_ocean(layers,halfSpaceParams)) {
+                return disper26::cowling::count_ocean(std::move(result),
+                    {layers,thicknesses,halfSpaceParams},omega,phaseVelocity,depth_offset);
+            }
             Z(0) = Y(I14);
             Z(1) = Y(I24);
             in_liquid_mode = true;

@@ -61,6 +61,14 @@ GRIDは `interpolation="stiffness"` または `"velocity"` が必須。同じノ
 推定誤差を確認できる。`mode` は各周期の
 位相速度順の番号であり、固有関数によるモード同一性の追跡ではない。
 
+[一様な海水層に流体 Cowling 重力を入れた場合](../docs/mode_counting.md#uniform-cowling-ocean)は、
+海洋外部重力波も位相速度順に数える。水深 3 km、周期 100 秒の例では外部重力波が
+`mode=0`、Rayleigh 基本モードが `mode=1` となる。無重力時の番号は従来どおり。
+一様な海水層と等方固体からなる平面 GRID では、弾性定数補間と速度補間の両方で
+海水層の重力を保持する。海底には同じ深さのノードを 2 つ設け、海水と固体を区別する。
+海底の D/P と固体物性に対する感度は低水準 API の
+[`disper26py.compliance`](lowlevel_api.md#seabed-compliance) で求める。
+
 ### 数値計算のオプション
 
 | オプション | 既定値 | 用途 |
@@ -384,8 +392,9 @@ GRIDの周波数曲率は固有のRomberg停止条件を使うため、戻り値
 
 流体を含むLoveのモード探索は対象外。実際のモデルについて
 `get_capabilities(model, wave=...)` が対応可否と理由を返す。未対応の手法は `unsupported`、基底の不整合や変換の二重適用は `invalid_argument` となる。CとFortranはステータスコードで通知する。
-共通 API と低水準 API の物性・界面微分には重力を無視した基準モデル（$g=0$）を使う。
-流体 Cowling の順計算は、別途求める一次重力補正の検算に使える。
+一般の物性・界面微分には重力を無視した基準モデル（$g=0$）を使う。
+[低水準のコンプライアンスモジュール](lowlevel_api.md#seabed-compliance)では、
+固定した海水層に流体 Cowling 重力を入れた外部重力波についても固体物性の感度を計算できる。
 
 標準経路は `Options(method="standard")`。明示的な `ad`、`variational`、
 `variational_ad` の可否は演算ごとに異なる。GRIDの固定レベルFull ADなどの
@@ -555,6 +564,9 @@ EFT を変更したときは球面モデルの逆解析キャッシュを再生�
 補正量は `delta_c = c(g) − c(0)`、`delta_u = U(g) − U(0)` で、観測値から引く。既定は `gravity=9.80665e-3` km/s²、`region="solid"`。既定は層内40分割、角周波数の相対差分幅
 0.005で、これらの値を変える場合は対象モデルで収束を確認する。結果は元の解を
 変更せず、補正前の速度と `delta_c` / `delta_u` を別フィールドで返す。
+[重力カーネルの数値積分](../docs/energy_integral.md#rayleigh-gravity-post-correction)は半無限層の上端までである。
+固体の補正を求めるときは、半無限層と同じ物性の有限層を加え、対象周期帯で
+`delta_c` と `delta_u` の両方が収束する深さを確認する。
 
 ## C++・C・Fortran
 

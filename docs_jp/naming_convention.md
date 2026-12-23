@@ -13,6 +13,10 @@ Python の利用文書では **高水準 API**（`disper26`）と **低水準 AP
 
 旧名 `compute_phase_velocity_hessian_weakform_rayleigh_grid_reduced` と同じ順序で各要素を並べる。
 
+機能別モジュールではモジュール名で機能を示す。
+`disper26py.compliance.compute_kernels_variational_layer_cake` のように、
+関数名には量、手法、モデルを残す。この関数では波の種類を引数 `branch` で選ぶ。
+
 ## 2. 統制語彙（各軸1語、同義語禁止）
 
 ### verb

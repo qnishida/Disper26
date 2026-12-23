@@ -1,7 +1,8 @@
 """The public practice examples must run and demonstrate their stated result."""
 import numpy as np
 
-from examples import basic_dispersion, gradient_convergence, kernels_hessian, tracking_options
+from examples import (basic_dispersion, gradient_convergence, kernels_hessian,
+                      seabed_compliance, tracking_options)
 
 
 def test_layered_dispersion_has_physical_fundamental_velocities():
@@ -52,3 +53,16 @@ def test_hessian_improves_the_small_vs_perturbation_predictions():
         assert np.isfinite([exact, linear, quadratic]).all()
         assert exact > solution.phase_velocity
         assert abs(quadratic - exact) < abs(linear - exact)
+
+
+def test_compliance_example_resolves_interfaces_and_sediment_sensitivity():
+    # Use the smaller central-difference step from the material kernel tests.
+    vs = 0.65
+    step = vs*2.5e-5
+    lower, base, upper = (seabed_compliance.run(vs+d) for d in (-step, 0., step))
+    for lo, result, hi in zip(lower, base, upper):
+        assert result["layer_index"] == [1, 1, 1, 2, 2, 2, -1, -1]
+        assert result["depth"] == [0., .4, .8, .8, 4., 12.8, 12.8, 20.]
+        derivative = (hi["dp_ratio"]-lo["dp_ratio"])/(2*step)
+        np.testing.assert_allclose(result["layer_kernels"]["dp_ratio"][0, 0],
+                                   derivative, rtol=1.e-6)

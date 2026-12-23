@@ -69,6 +69,16 @@ limit, the examples can emit `ConvergenceWarning`. Inspect the solution
 `mode` indexes roots
 in phase-velocity order. This ordering does not track eigenfunction identity.
 
+For a [uniform ocean with internal Cowling gravity](mode_counting.md#uniform-cowling-ocean),
+the index includes the external gravity wave. In the 3 km ocean example at
+100 s this gives `mode=0` for the gravity wave and `mode=1` for the first
+Rayleigh wave. The non-gravitating ocean retains its original indices.
+For a flat GRID with a uniform ocean and isotropic solids, both stiffness
+and velocity interpolation preserve the prescribed fluid gravity. Use
+duplicate depths at the seabed to separate the water and solid nodes.
+For signed seabed D/P and its solid sensitivities use the
+[low-level `disper26py.compliance` module](lowlevel_api.md#seabed-compliance).
+
 ### Numerical options
 
 | Option | Default | Use |
@@ -345,9 +355,10 @@ and sensitivities are undefined. A nonfinite requested dispersion value raises
 `numerical_failure` in the shared API.
 The existing Love-wave and unrequested-output availability rules still apply.
 
-Both shared and low-level material and interface derivatives require a
-non-gravitating reference model. Cowling propagation provides a forward check
-of the separate first-order gravity correction.
+Use a non-gravitating reference for the general material and interface
+derivatives. The [low-level compliance module](lowlevel_api.md#seabed-compliance)
+also supports solid material kernels for an external gravity wave with
+Cowling gravity in a fixed ocean.
 
 ## Derivative coordinates and supported operations
 
@@ -659,6 +670,10 @@ The gravity correction uses the perturbation formula with 40 subdivisions per
 layer and a relative angular-frequency difference step of 0.005 by default.
 Check convergence on the target model when changing these values. The result
 reports the original velocities and `delta_c` and `delta_u` separately.
+The sampled [gravity integral](energy_integral.md#rayleigh-gravity-post-correction)
+ends at the top of the halfspace. For a solid correction, extend the stack
+with identical halfspace material until both corrections converge over the
+period range of interest.
 
 ## C++, C and Fortran
 

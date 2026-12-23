@@ -126,6 +126,38 @@ LAYER_CAKE の `variational_frequency_ad` は Rayleigh の解析積分と Love �
 保つため旧 `variational` 経路へ成分単位でfallbackする。層厚・不連続面カーネルを
 省略するのではない。
 
+<a id="compliance"></a>
+
+### 海底コンプライアンスの変分カーネル
+
+[`disper26py.compliance.compute_kernels_variational_layer_cake`](lowlevel_api.md#seabed-compliance)
+は固体の位相速度カーネルと同じ変位固定のエネルギー微分密度 $\mathcal G_m$ を用いる。
+海底のラグランジュ圧力 $p_b=-T_{zz}$ で規格化し、
+$H_m=\mathcal G_m/p_b^2$、$L_s=-\partial_c R_s$、$L_f=\partial_c R_f$ とする。
+角周波数を固定して連成条件 $R_s=R_f$ を微分すると、
+
+$$
+ K_{c,m}=\frac{H_m}{L_s+L_f},\qquad K_{R,m}=L_f K_{c,m},\qquad
+ K_{\eta,m}=-k(K_{R,m}-R K_{c,m}/c).
+$$
+
+固定波数の強制応答では $H_m$ が感度となる。連成問題の固体側の傾きは
+$L_s=2\omega^2 I_{3,s}/(c^3 p_b^2)$ で与える。有限層の状態方程式から二次形式を
+積分し、半無限層は減衰部分空間上の Lyapunov 方程式で積分する。物性方向の AD は使わない。
+
+無重力時は海水 1 層の解析式を使い、海水音速付近は級数で評価する。
+外部重力波では $x=\log((g/(\omega c))^2-1)$ を保持し、
+$R_f=\lambda R_s$ の根を剛体海底から $\lambda=1$ まで追う。
+$K_x=H_m/(L_s c_x+R_{f,x})$、$K_c=c_x K_x$、$K_R=R_{f,x} K_x$ と計算すれば、
+位相速度の丸めによる桁落ちを避けられる。条件数は分母の各項の絶対値の和を
+分母の絶対値で割った量。根の分離は別にモード番号と分散関数の符号で検査する。
+
+共通の[固体 P-SV 計算](../src/solid_psv.hpp)で変位と応力の積を積分し、
+[Cowling ソルバー](../src/cowling/external_gravity.hpp)で海水荷重を増やしながら重力波の根を追う。
+コンプライアンスモジュールは[物性微分](../src/compliance/solid.hpp)と
+[連成カーネルの組み立て](../src/compliance/kernels.hpp)を担う。
+Python の新旧両方の関数名を[同じ実装](../src/compliance/bindings.hpp)に登録する。
+
 ### LAYER_CAKE kernel 経路のスイッチ
 
 | kwarg | 既定 | 制御対象 |

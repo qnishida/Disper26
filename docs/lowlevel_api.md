@@ -34,6 +34,7 @@ Use `omega = 2π / period` and `freq = 1 / period`.
 2. [Roots and mode counts](#lowlevel-roots)
 3. [Batch dispersion curves](#lowlevel-curves)
 4. [Group velocity, H/V, eigenfunctions and integrals](#lowlevel-observables)
+   - [Seabed compliance](#seabed-compliance)
 5. [Sensitivity kernels](#lowlevel-kernels)
 6. [Phase-velocity Hessians](#lowlevel-hessian)
 7. [Interface-depth derivatives](#lowlevel-interface)
@@ -156,6 +157,13 @@ count of predicted roots. For GRID, `branch=0` specifies the mode order at
 each level. The default `branch=None` follows the nearby root, with different
 runtime characteristics.
 
+For a uniform Cowling ocean, `verify_branch=True` also checks the global
+mode order at initialization and recovery. If the requested root lies
+outside `(c_min, c_max)`, the call raises an exception. The 20 s gravity
+wave in the [compliance example](#seabed-compliance) needs a lower bound
+below 0.031 km/s, for example `c_min=0.01`. Unchecked scans retain their
+interval-relative numbering.
+
 The result also contains `relative_errors`, `converged_levels` and
 `fallback_mask`. A fallback means that the solver returned to its regular
 search after prediction. Layer-cake results use level `-1` and relative
@@ -216,6 +224,92 @@ the amplitude and normalized sensitivity (p/epsilon)*d(epsilon)/dp are not
 regular there. A vertical-displacement zero is a pole of the ratio: values
 and sensitivities are undefined (NaN), not clipped or replaced by zero.
 The existing Love-wave and unrequested-output availability rules still apply.
+
+<a id="seabed-compliance"></a>
+
+### Seabed compliance
+
+Use `disper26py.compliance.compute_kernels_variational_layer_cake` for both
+wave types. The original `disper26py.compute_compliance_kernels_variational_layer_cake`
+remains callable with the same arguments, defaults and results.
+
+Use one fixed compressible ocean over flat isotropic solids. The solid
+parameters are independent Vs, Vp and density. Positive displacement is
+upwards and the moving gauge measures Lagrangian pressure $p_b=-T_{zz}$.
+The signed ratio is $R=u_z/p_b$ in km/GPa. Normalized compliance is
+$-kR$ in 1/GPa. Multiply by $10^{-6}$ and $10^{-9}$, respectively, for
+m/Pa and 1/Pa.
+
+```python
+import math
+import disper26py as d26_lowlevel
+
+sea = d26_lowlevel.create_fluid_parameters(1.5, 1.03, gravity=0.00980665)
+crust = d26_lowlevel.create_isotropic_parameters(3.2, 5.8, 2.7)
+mantle = d26_lowlevel.create_isotropic_parameters(4.5, 8.0, 3.3)
+compliance = d26_lowlevel.compliance.compute_kernels_variational_layer_cake(
+    [sea, crust], [3., 20.], mantle, 2*math.pi/100,
+    branch="external_gravity", depths=[0., 10., 20., 30.])
+print(compliance["dp_ratio"], compliance["diagnostics"]["mode"])
+print(compliance["layer_kernels"]["dp_ratio"])
+
+water0 = d26_lowlevel.create_fluid_parameters(1.5, 1.03)
+args0 = ([water0, crust], [3., 20.], mantle, 2*math.pi/10)
+speed = d26_lowlevel.search_roots(*args0, 2.5, 3., 500, "Rayleigh")[0]
+rayleigh = d26_lowlevel.compliance.compute_kernels_variational_layer_cake(
+    *args0, branch="rayleigh", phase_velocity=speed, depths=[0., 10., 20., 30.])
+print(rayleigh["dp_ratio"])
+```
+
+The example gives $R=-0.05683359$ for the external gravity wave and
+$R=-0.48599413$ for the Rayleigh wave. For `external_gravity` set
+positive internal fluid gravity in km/s² with the standard free surface.
+The solver follows the compressible rigid-bed root as the pressure
+loading increases. The dry solid count and traction sign keep trials
+between the same dry poles. The solver checks for a reversal of loading
+within each step and raises an exception if it cannot follow the branch
+through the full load. For `rayleigh` supply an existing non-gravitating
+coupled root at the same angular frequency. The solver checks the relative
+Newton correction and the water/solid displacement mismatch at unit
+pressure to reject velocities near a dry pole. Either sign of $R$ and a
+displacement zero are supported. Pressure nodes and ambiguous roots
+raise an exception.
+
+Both branches use zero gravity in the solids. Thick, very soft sediments
+can make that approximation inaccurate. The separate
+[gravity correction](public_api.md#gravity-correction) takes a
+non-gravitating Rayleigh solution and corrects velocities only.
+It does not apply to the external wave or its D/P kernels.
+
+- `phase_velocity`, `wavenumber`, `dp_ratio` and `normalized_compliance`
+  report $c$, $k=\omega/c$, $R$ and $-kR$.
+- `point_kernels` and `layer_kernels` contain absolute derivatives of
+  `phase_velocity`, `dp_ratio` and `normalized_compliance`. Each array
+  has three columns in the order Vs, Vp, Rho. Layer rows run from the
+  first solid to the halfspace. Point kernels carry an additional
+  factor of 1/km.
+- Give `depths` as increasing distances in km below the bed. The
+  returned `depth` and `layer_index` include both sides of each requested
+  solid interface. Indices refer to the original input, with `-1` for
+  the halfspace. Omitting `depths` gives empty point arrays.
+- `diagnostics` includes the branch, signed mode index, residual,
+  continuation evaluation count, `solid_slope` ($-\partial R_s/\partial c$
+  at fixed frequency) and denominator condition number. The residual is
+  a scaled traction mismatch for gravity modes and a fractional Newton
+  correction for acoustic modes.
+- For the external wave, `diagnostics["log_t"]` gives
+  $x=\log[(g/(\omega c))^2-1]$. Both kernel dictionaries include `log_t`
+  derivatives. These and the D/P kernels can remain finite and nonzero
+  even when $c$ rounds to $g/\omega$ and its derivative underflows.
+  Use the returned $x$ directly.
+
+The branch index can change near a sediment mode. When a negative
+group velocity occurs, the signed integer can repeat at distinct roots.
+Use the returned phase velocity and branch for identification. See
+[mode counting](mode_counting.md#uniform-cowling-ocean) and the
+[variational formulas](sensitivity_implementation_map.md#compliance).
+The [sediment example](../examples/seabed_compliance.py) prints the point
+and layer kernels for both waves.
 
 <a id="lowlevel-kernels"></a>
 

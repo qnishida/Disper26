@@ -157,7 +157,22 @@ inline ::GridModel grid(const Model& m) {
     g.refinement_policy=make_grid_refinement_policy(d.geometry.kind,d.geometry.planet_radius,d.geometry.flattening_exponent);
     return g;
 }
-struct VelocityFields { std::vector<double> rho,ph,pv,sh,sv,eta; };
+struct VelocityFields {
+    std::vector<double> rho,ph,pv,sh,sv,eta;
+    std::optional<PhysicalParameters<double>> ocean;
+
+    // Velocity interpolation reconstructs stiffnesses only. Preserve
+    // the prescribed gravity on every sublayer of a uniform ocean.
+    void apply_ocean_gravity(VelocityGridRefinement& stack) const {
+        if (!ocean) return;
+        for (auto& p : stack.layers) {
+            if (!isLiquidLayer(p)) break;
+            p.gravity=ocean->gravity;
+            p.gravity_internal_scale=ocean->gravity_internal_scale;
+            p.gravity_surface_scale=ocean->gravity_surface_scale;
+        }
+    }
+};
 inline double node_eta(const Model& m, size_t i, const Material& p) {
     require(p.A!=2*p.L || p.F==0, "No finite VTI eta represents stiffness with A=2L and nonzero F");
     const auto& eta=m.data().velocity_eta;
@@ -167,6 +182,10 @@ inline double node_eta(const Model& m, size_t i, const Material& p) {
 }
 inline VelocityFields velocities(const Model& m) {
     VelocityFields f;
+    const auto& d=m.data();
+    if (d.geometry.kind=="flat" && !d.materials.empty() && d.materials.front().gravity!=0 &&
+        disper26::cowling::cowling_ocean(unpack(d.materials),unpack(d.halfspace)))
+        f.ocean=unpack(d.materials.front());
     for (const auto& p:m.data().materials) {
         const double eta=node_eta(m,f.eta.size(),p);
         f.rho.push_back(p.rho); f.ph.push_back(std::sqrt(p.A/p.rho)); f.pv.push_back(std::sqrt(p.C/p.rho));
@@ -186,8 +205,10 @@ inline VelocityGridRefinement mesh(const Model& model, int level) {
         out.halfspace=mesher.get_halfspace(); return out;
     }
     const auto v=velocities(model);
-    return refine_velocity_grid_vti(d.depths,v.rho,v.ph,v.pv,v.sh,v.sv,v.eta,d.discontinuities,level,
+    auto out=refine_velocity_grid_vti(d.depths,v.rho,v.ph,v.pv,v.sh,v.sv,v.eta,d.discontinuities,level,
         make_grid_refinement_policy(d.geometry.kind,d.geometry.planet_radius,d.geometry.flattening_exponent));
+    v.apply_ocean_gravity(out);
+    return out;
 }
 inline std::set<std::string> outputs(const std::vector<std::string>& out) {
     require(!out.empty(), "outputs must not be empty"); std::set<std::string> o;
@@ -479,6 +500,7 @@ struct DispersionContextData {
                 fields.eta,d.discontinuities,level,
                 make_grid_refinement_policy(d.geometry.kind,d.geometry.planet_radius,d.geometry.flattening_exponent),
                 out,geometry,fluids);
+            fields.apply_ocean_gravity(out);
         }
         ready[level]=true;
         return out;
@@ -730,8 +752,10 @@ ModeSolution compute_dispersion_in_context(const PreparedModel& prepared,double 
             std::isfinite(tracking.next_period) &&
             std::abs(period/tracking.next_period-1.0)<=0.25;
         if(o.predictor=="group_velocity" || startup) {
-            current_u=calculateGroupVelocityFullAD(stack.layers,stack.thicknesses,stack.halfspace,omega,root,type);
-            ++d.diagnostics.predictor_ad_evaluations;
+            current_u=forward_group_velocity(stack.layers,stack.thicknesses,stack.halfspace,omega,root,type);
+            if (type!=WaveType::Rayleigh || !disper26::cowling::gravity_range(
+                    stack.layers,stack.halfspace,omega,root))
+                ++d.diagnostics.predictor_ad_evaluations;
             tracking.group_velocity(current_level,omega,root,current_u);
         }
         return root;
@@ -739,7 +763,7 @@ ModeSolution compute_dispersion_in_context(const PreparedModel& prepared,double 
     auto group=[&](const VelocityGridRefinement& stack,double omega,double c) {
         if(!out.count("group_velocity")) return missing_value;
         const double u=std::isfinite(current_u)?current_u:
-            calculateGroupVelocityFullAD(stack.layers,stack.thicknesses,stack.halfspace,omega,c,type);
+            forward_group_velocity(stack.layers,stack.thicknesses,stack.halfspace,omega,c,type);
         tracking.group_velocity(current_level,omega,c,u);
         return u;
     };

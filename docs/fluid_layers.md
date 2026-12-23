@@ -128,11 +128,13 @@ the normalized analytical gradients agree with full automatic differentiation to
 The [first-order gravity kernel](energy_integral.md#rayleigh-gravity-post-correction)
 $K_g(d)$ includes the phase-velocity normalization. Integrating over depth
 $d$ below the surface gives $\delta c=\int K_g(d)g(d)\,\mathrm{d}d$.
-The shared and low-level derivative APIs reject
-gravitating models. Fluid Cowling propagation is kept as a cross-check only.
-Use a non-gravitating reference for material kernels, Hessians and interface
-derivatives. The forward Cowling root, group velocity and signed ellipticity
-remain available.
+Use a non-gravitating reference for the general material kernels, Hessians
+and interface derivatives. The forward Cowling root, group velocity and
+signed ellipticity remain available. The dedicated
+[compliance module](lowlevel_api.md#seabed-compliance) also computes
+variational derivatives of phase speed, signed D/P and normalized compliance
+with respect to solid properties on the external gravity branch. It holds
+the ocean fixed and includes gravity in the fluid only.
 
 For Layer-cake models the public `integration="auto"` option selects these
 analytical integrals when the fluid layers form a contiguous stack at the top
