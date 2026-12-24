@@ -154,9 +154,18 @@ condition number is the sum of the absolute denominator terms divided
 by the absolute sum. It measures cancellation in the slope. An
 independent count and sign check certifies a single coupled root.
 
-The shared [solid P-SV code](../src/solid_psv.hpp) integrates the displacement
-and traction moments. The [Cowling solver](../src/cowling/external_gravity.hpp)
-tracks the gravity root during loading. The compliance module computes the
+The shared [solid P-SV code](../src/psv/solid/subspace.hpp) integrates
+displacement and traction moments. The [fluid Cowling propagator](../src/psv/fluid/cowling.hpp)
+uses background gravity in the ocean. The [coupled solver](../src/psv/coupled/external_gravity.hpp)
+tracks the external wave during loading. The [saved root](../src/psv/coupled/solution.hpp)
+keeps the branch and logarithmic coordinate separately from the velocity order.
+The [P-SV counter](../src/psv/mode_count.hpp) uses a dedicated
+[ocean count](../src/psv/coupled/ocean_count.hpp) for the supported Cowling
+ocean. [SH counting](../src/sh/mode_count.hpp) is independent of that path.
+The [first-order gravity correction](../src/gravity/correction.hpp) is a
+separate calculation on a non-gravitating Rayleigh solution.
+
+The compliance module computes the
 [material derivatives](../src/compliance/solid.hpp), assembles the
 [coupled kernels](../src/compliance/kernels.hpp) and registers both Python
 names in [one binding](../src/compliance/bindings.hpp).

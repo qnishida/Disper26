@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../solid_psv.hpp"
+#include "../psv/propagation.hpp"
 
 namespace disper26::compliance {
 using namespace disper26::psv;

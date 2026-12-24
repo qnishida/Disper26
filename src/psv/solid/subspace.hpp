@@ -1,56 +1,10 @@
 #pragma once
 
-// Internal flat, isotropic P-SV solver. Included after PhysicalParameters.
-// State [w,Tzz,r,Tzr], z upwards. Stress is in GPa and length in km.
-#include <stdexcept>
+#include "halfspace.hpp"
+
+// Flat isotropic solids. State [w,Tzz,r,Tzr], z upwards. Stress in GPa, length in km.
 
 namespace disper26::psv {
-using Material = PhysicalParameters<double>;
-using Layers = std::vector<Material>;
-using Vec = Eigen::Vector4d;
-using Mat = Eigen::Matrix4d;
-using Basis = Eigen::Matrix<double,4,2>;
-using Pair = Eigen::Vector2d;
-using Two = Eigen::Matrix2d;
-constexpr double eps = std::numeric_limits<double>::epsilon();
-
-inline bool same(double a, double b, double scale) {
-    // Allow round-off from interpolating identical stiffnesses on a GRID.
-    return std::abs(a-b) <= 64*eps*scale;
-}
-
-inline bool isotropic(const Material& p) {
-    return p.rho > 0 && p.c44 > 0 && p.c33 > (4.0/3)*p.c44 &&
-        same(p.c11,p.c33,p.c33) && same(p.c66,p.c44,p.c44) &&
-        same(p.c13,p.c33-2*p.c44,p.c33);
-}
-
-struct Stack {
-    const Layers& layers;
-    const std::vector<double>& h;
-    const Material& hs;
-    int first = 0;
-    double water = 0;
-    Stack(const Layers& ls, const std::vector<double>& thickness, const Material& half)
-        : layers(ls), h(thickness), hs(half) {
-        if (layers.size()!=h.size()) throw std::invalid_argument("Missing layer thickness");
-        while (first<int(h.size()) && isLiquidLayer(layers[first])) water+=h[first++];
-    }
-};
-
-// For the decaying halfspace, [Tzz,Tzr] = Z [w,r]. Rationalize
-// (c/Vs)^2 / (1-p*s) before evaluation. The two exponential modes
-// themselves are almost linearly dependent at gravity-wave speeds.
-inline Two impedance(const Material& m, double k, double c) {
-    const double b = m.rho*c*c/m.c44;
-    if (!(b<1)) throw std::domain_error("The solid P-SV solution requires a decaying halfspace");
-    const double a = m.c44/m.c33;
-    const double p = std::sqrt(1-a*b), s = std::sqrt(1-b);
-    const double d = (1+p*s)/(1+a*s*s);
-    Two z;
-    z << s*d, 2-d, 2-d, p*d;
-    return (k*m.c44)*z;
-}
 
 inline Basis lift(const Two& z) {
     Basis v;
@@ -282,4 +236,5 @@ inline LoadIntegrals integrate_load(const Stack& model,double w,double c,const P
         [](int,double,const Material&,const Vec&) {},
         [](const Material&,const Mat&) {});
 }
+
 } // namespace disper26::psv

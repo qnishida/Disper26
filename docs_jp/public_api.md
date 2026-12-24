@@ -632,8 +632,11 @@ GRIDでは `interpolation="stiffness"` または `"velocity"` を追加する。
 
 ## 実装と検証
 
-`api_backend.hpp` は既存Pythonバインディングから移設した計算アダプター、
-`api_impl.hpp` と `api_related_impl.hpp` は入力検証・結果型・ディスパッチを担う。
+`api_backend.hpp` は既存の Python バインディングから移設した計算アダプターを含む。
+[共通部分](../src/core/) はモデルの準備、解の保持、保存した根の検証、診断を担う。
+`api_impl.hpp` と `api_related_impl.hpp` は要求に応じて
+[P-SV](../src/psv/) と [SH](../src/sh/) の計算を呼び分ける。
+[重力補正](../src/gravity/correction.hpp) は保存した Rayleigh 波の解を使う。
 `api_python.hpp` と `api_c.cpp` は型変換、FortranモジュールはC ABIへの委譲のみを行う。
 逆解析と長周期 Taylor サロゲートは逆解析パッケージのアダプターを介して同じ数値実装を利用する。
 Full AD Hessianの作業次元はスレッドごとに保持し、異なるモデルの並列計算で

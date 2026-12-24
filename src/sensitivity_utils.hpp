@@ -401,8 +401,8 @@ T calculateGroupVelocityFullAD(
 ) {
     if constexpr (std::is_same_v<T,double>) {
         if (!sFactors_provided && type==WaveType::Rayleigh &&
-            disper26::cowling::gravity_range(layers,halfSpace,omega,root_c)) {
-            const disper26::cowling::AdMesh mesh({layers,thicknesses,halfSpace},omega,root_c);
+            disper26::psv::coupled::gravity_range(layers,halfSpace,omega,root_c)) {
+            const disper26::psv::coupled::AdMesh mesh({layers,thicknesses,halfSpace},omega,root_c);
             // Freeze the sublayer scales while differentiating the secular
             // function, just as in the frequency-curvature calculation.
             std::vector<double> gauge;
@@ -3982,7 +3982,7 @@ Eigen::Matrix<typename ComplexType<T>::type, 4, 4> computeLayerMatrixP_SV_CT(
     const PhysicalParameters<T>& p,
     const WaveVariables<T>& v_var
 ) {
-    return computeRayleighStatePropagatorEntire(p, v_var);
+    return disper26::psv::SolidPropagation::state(p, v_var);
 }
 
 // Propagate Rayleigh eigenfunctions (CT-compatible version)
@@ -4035,7 +4035,7 @@ std::vector<RayleighStatePoint<T>> propagateRayleighEigenstates(
         }
 
         std::vector<Vector5> interfaceMinors(solid_layers.size() + 1);
-        Vector5 Y_curr = computeInitialVector(halfSpaceParams, wave);
+        Vector5 Y_curr = disper26::psv::SolidPropagation::initial(halfSpaceParams, wave);
         double max_val = 0.0;
         for (int m = 0; m < 5; ++m) max_val = std::max(max_val, get_magnitude(Y_curr(m)));
         if (max_val > 0.0) Y_curr /= T(max_val);
@@ -4043,7 +4043,7 @@ std::vector<RayleighStatePoint<T>> propagateRayleighEigenstates(
 
         for (int i = static_cast<int>(solid_layers.size()) - 1; i >= 0; --i) {
             wave.z = solid_thicknesses[i];
-            auto Qshifted = computeLayerMatrix(solid_layers[i], wave);
+            auto Qshifted = disper26::psv::SolidPropagation::reduced(solid_layers[i], wave);
             Y_curr = Qshifted * Y_curr;
             max_val = 0.0;
             for (int m = 0; m < 5; ++m) max_val = std::max(max_val, get_magnitude(Y_curr(m)));
@@ -4128,7 +4128,7 @@ std::vector<RayleighStatePoint<T>> propagateRayleighEigenstates(
     int N = static_cast<int>(trace_layers->size());
     std::vector<Vector5> interfaceMinors(N + 1);
 
-    Vector5 Y_curr = computeInitialVector(halfSpaceParams, wave);
+    Vector5 Y_curr = disper26::psv::SolidPropagation::initial(halfSpaceParams, wave);
     double max_val = 0.0;
     for(int m=0; m<5; ++m) max_val = std::max(max_val, get_magnitude(Y_curr(m)));
     if(max_val > 0) Y_curr /= T(max_val);
@@ -4136,7 +4136,7 @@ std::vector<RayleighStatePoint<T>> propagateRayleighEigenstates(
 
     for (int i = N - 1; i >= 0; --i) {
         wave.z = (*trace_thicknesses)[i];
-        auto Qshifted = computeLayerMatrix((*trace_layers)[i], wave);
+        auto Qshifted = disper26::psv::SolidPropagation::reduced((*trace_layers)[i], wave);
         Y_curr = Qshifted * Y_curr;
         max_val = 0.0;
         for(int m=0; m<5; ++m) max_val = std::max(max_val, get_magnitude(Y_curr(m)));
@@ -4233,31 +4233,6 @@ RayleighLayerIntegrals<T> computeRayleighLayerIntegrals_Analytical(
             moments(3,3).real(),moments(2,2).real(),moments(0,3).real(),moments(1,2).real()};
 }
 
-namespace disper26::cowling {
-// For an oscillatory uniform ocean the upward fluid transfer is bounded.
-// Normalize the shear-free solid state by surface displacement. Propagating
-// the resulting state down a thick solid in one step would amplify roundoff
-// in the growing solution, so integrate it on the stored decaying subspace.
-inline EnergyIntegralResult<double> oscillatory_energy(const Stack& m,double w,double c) {
-    const auto& f=m.layers.front();
-    const auto plane=propagate(m,w,c,true);
-    const Vec bed=plane.bed();
-    const double k=w/c;
-    const auto b=computeLayerMatrixLiquid(f,WaveVariables<double>{w,k,m.water});
-    const double surface=b(0,0)*bed[0]+b(0,1)*bed[1];
-    if (!std::isfinite(surface) || surface==0)
-        throw std::runtime_error("Unresolved oscillatory ocean normalization");
-    const auto solid=integrate_field(m,w,c,plane,plane.free_shear()/surface,{},
-        [](int,double,const Material&,const Vec&) {}, [](const Material&,const Mat&) {});
-    const auto fluid=computeRayleighLayerIntegrals_Analytical(
-        1.,0.,gravity(f)/(w*c),0.,f,m.water,w,k);
-    const double i3=f.rho*c*c*fluid.int_ur2;
-    const double i1=solid.inertia+f.rho*fluid.int_uz2_ur2;
-    const double i2=solid.potential+fluid.int_szz2/f.c33+2*k*(k*i3+fluid.int_szz_ur);
-    return {i1,i2,solid.i3+i3,c,(solid.i3+i3)/(c*i1)};
-}
-} // namespace disper26::cowling
-
 // Analytical Rayleigh energy integrals (per-layer analytical + halfspace analytical)
 template <typename T>
 RayleighEnergyResult<T> computeRayleighEnergyIntegrals_Analytical(
@@ -4324,7 +4299,7 @@ RayleighEnergyResult<T> computeRayleighEnergyIntegrals_Analytical(
         ? countTopLiquidLayersOrThrow(virtual_layers.layers) : 0;
     bool cowling=false;
     if constexpr (std::is_same_v<T,double>)
-        cowling=disper26::cowling::cowling_ocean(layers,halfSpaceParams);
+        cowling=disper26::psv::coupled::cowling_ocean(layers,halfSpaceParams);
     if (liquid_count > 0) {
         if (static_cast<int>(boundary_states.size()) != M + liquid_count + 1) {
             throw std::runtime_error(
@@ -5920,8 +5895,8 @@ inline FrequencyCurvatureLevelResult compute_frequency_curvature_ad_level(
     }
 
     if (type==WaveType::Rayleigh &&
-        disper26::cowling::gravity_range(layers,halfspace,omega,phase_velocity)) {
-        const disper26::cowling::AdMesh mesh({layers,thicknesses,halfspace},omega,phase_velocity);
+        disper26::psv::coupled::gravity_range(layers,halfspace,omega,phase_velocity)) {
+        const disper26::psv::coupled::AdMesh mesh({layers,thicknesses,halfspace},omega,phase_velocity);
         if (mesh.layers.size()>layers.size())
             return compute_frequency_curvature_ad_level(
                 mesh.layers,mesh.thicknesses,halfspace,omega,phase_velocity,type);

@@ -90,7 +90,7 @@ and `compute_interface_hessian_row_variational_ad_grid_extrapolated`.
 
 | Older terms | Convention |
 |---|---|
-| `Reduced` | Reserve for basis reduction. The five-component compound-matrix index in `disper26.cpp` retains its historical name `ReducedIndex`. |
+| `Reduced` | Reserve for basis reduction. The five-component compound-matrix index in `core/physics.hpp` retains its historical name `ReducedIndex`. |
 | `Romberg` | Reserve for extrapolation across levels. Use `quadrature` for within-layer integration, historically `integrateGridLayer_Romberg` and `propagate_romberg_vector`. |
 | `Liquid`, `Fluid` | Use `fluid`. |
 | `Boundary`, `Interface`, `Depth` for K_d | Use `interface`. |

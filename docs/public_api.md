@@ -746,8 +746,11 @@ For GRID add `interpolation="stiffness"` or `"velocity"`. See
 ## Implementation and verification
 
 `api_backend.hpp` contains the computational adapters formerly in the Python
-bindings. `api_impl.hpp` and `api_related_impl.hpp` validate inputs, manage
-results and dispatch operations. `api_python.hpp` and `api_c.cpp` convert types.
+bindings. The [core headers](../src/core/) prepare models, retain solution
+data, verify saved roots and manage diagnostics. `api_impl.hpp` and
+`api_related_impl.hpp` dispatch operations to the [P-SV](../src/psv/) and
+[SH](../src/sh/) solvers. The [gravity correction](../src/gravity/correction.hpp)
+uses a saved Rayleigh solution. `api_python.hpp` and `api_c.cpp` convert types.
 Fortran delegates to the C ABI. The inversion and long-period Taylor surrogate modules use the same
 numerical implementation through their own adapters, parameterization and cache
 contracts. Full-AD Hessian work dimensions are thread-local. Parallel tests

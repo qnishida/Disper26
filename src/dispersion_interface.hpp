@@ -24,20 +24,14 @@ inline int calculateAdModeCount(
         info = calculateBranModeCountRayleighSolid(
             layers, thicknesses, halfSpaceParams, omega, phaseVelocity);
     }
-    if (info.unsupported_liquid) {
-        throw std::runtime_error("calculate_total_mode_count currently does not support liquid Love models or unsupported liquid transitions.");
-    }
-    if (info.nan_or_radiative) {
-        throw std::runtime_error("calculate_total_mode_count encountered a radiative or invalid halfspace state.");
-    }
-    return info.n_integer;
+    return checked_mode_count(info);
 }
 
 // Keep explicitly requested AD operations separate from forward evaluation.
 inline double forward_group_velocity(const std::vector<PhysicalParameters<double>>& layers,
         const std::vector<double>& thicknesses,const PhysicalParameters<double>& hs,
         double omega,double c,WaveType type) {
-    using namespace disper26::cowling;
+    using namespace disper26::psv::coupled;
     if (type==WaveType::Rayleigh && gravity_range(layers,hs,omega,c))
         return gravity_energy({layers,thicknesses,hs},omega,c).groupVelocity_Energy;
     return calculateGroupVelocityFullAD(layers,thicknesses,hs,omega,c,type);
@@ -46,33 +40,13 @@ inline double forward_group_velocity(const std::vector<PhysicalParameters<double
 inline double dispersion_velocity_floor(const VelocityGridRefinement& mesh,
         WaveType type,double omega,double ordinary_floor,
         double prediction=std::numeric_limits<double>::infinity()) {
-    using namespace disper26::cowling;
+    using namespace disper26::psv::coupled;
     if (type!=WaveType::Rayleigh || !cowling_ocean(mesh.layers,mesh.halfspace))
         return ordinary_floor;
-    const Stack m(mesh.layers,mesh.thicknesses,mesh.halfspace);
+    const disper26::psv::Stack m(mesh.layers,mesh.thicknesses,mesh.halfspace);
     // The provisional floor can exceed a valid slow sediment mode.
     // Keep the local window open around a supplied root or prediction.
     return std::min({ordinary_floor,Ocean(m,omega).lower(m),0.5*prediction});
-}
-
-// Certify a single coupled mode using independent off-root evaluations.
-// Shrink the interval near neighbouring modes and the trapped-wave cap.
-inline std::optional<int> coupled_mode_index(const disper26::psv::Stack& m,
-                                             double w,double c) {
-    auto count=[&](double v) {
-        return calculateAdModeCount(m.layers,m.h,m.hs,w,v,WaveType::Rayleigh);
-    };
-    auto secular=[&](double v) {
-        return calculateDispersionPhaseValueDouble(m.layers,m.h,m.hs,w,v,WaveType::Rayleigh);
-    };
-    for (double dc=std::min(1.e-5*c,.5*(m.hs.vs()-c));
-         dc>64*std::numeric_limits<double>::epsilon()*c;dc*=.5) {
-        const int lo=count(c-dc), hi=count(c+dc);
-        const double a=secular(c-dc), b=secular(c+dc);
-        if (lo>=0 && hi==lo+1 && std::isfinite(a) && std::isfinite(b) &&
-            std::signbit(a)!=std::signbit(b)) return lo;
-    }
-    return std::nullopt;
 }
 
 // Distinguish a proven absence below the trapped-wave cap from numerical
@@ -289,7 +263,7 @@ inline double find_dispersion_root_by_mode_order(
     }
     // The rigid-bed estimate is only a starting point. Expand downwards
     // when the coupled mode lies below it, including a soft sediment cap.
-    if (type==WaveType::Rayleigh && disper26::cowling::cowling_ocean(grid.layers,grid.halfspace)) {
+    if (type==WaveType::Rayleigh && disper26::psv::coupled::cowling_ocean(grid.layers,grid.halfspace)) {
         while (count_lo>branch && lo>std::numeric_limits<double>::epsilon()*c_max) {
             lo=std::min(c_min,lo*.5);
             count_lo=count(lo);
@@ -546,8 +520,8 @@ RombergResult compute_dispersion_romberg_result_from_refiner(
         double c_val
     ) -> double {
         if (type == WaveType::Love) return std::numeric_limits<double>::quiet_NaN();
-        if (disper26::cowling::gravity_range(grid.layers,grid.halfspace,omega_val,c_val))
-            return disper26::cowling::ellipticity(
+        if (disper26::psv::coupled::gravity_range(grid.layers,grid.halfspace,omega_val,c_val))
+            return disper26::psv::coupled::ellipticity(
                 {grid.layers,grid.thicknesses,grid.halfspace},omega_val,c_val);
         Eigen::Matrix<double, 5, 1> seabedState;
         seabedState.setZero();

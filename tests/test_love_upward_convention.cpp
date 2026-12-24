@@ -1,4 +1,5 @@
 // Independent SH solutions pin coordinate/stress signs, not just root locations.
+#include "../src/sh/mode_count.hpp" // This path must compile before the full solver.
 #include "../src/disper26_analytical.hpp"
 #include <cstdlib>
 

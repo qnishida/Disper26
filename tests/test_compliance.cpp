@@ -1,7 +1,4 @@
-// Fixed-wavenumber pressure-load checks independent of the coupled solver.
-#include "../src/disper26.cpp"
-#include "../src/disper26_analytical.hpp"
-#include "../src/sensitivity_utils.hpp"
+// Exercise the standalone C++ interface without the dispersion or Python adapters.
 #include "../src/compliance/kernels.hpp"
 #include <stdexcept>
 
@@ -73,5 +70,26 @@ int main() {
         pole.require_pressure();
         throw std::runtime_error("Singular solid response accepted");
     } catch (const std::domain_error&) {}
+
+    // Both solutions have order zero. Only the external branch carries log(t).
+    const double supplied=4.050581190363335;
+    const auto rayleigh=compute(model,w,Branch::Rayleigh,supplied,{}).solution;
+    if (rayleigh.mode!=0 || rayleigh.root.branch!=Branch::Rayleigh ||
+        rayleigh.root.c!=supplied || rayleigh.root.omega!=w ||
+        rayleigh.root.log_t || rayleigh.root.evaluations!=0)
+        throw std::runtime_error("Supplied Rayleigh root was not preserved");
+
+    // With a deep ocean, t is smaller than the smallest positive double.
+    // Recovering it from c would give zero and lose the finite log coordinate.
+    f.gravity=0.00980665;
+    const double omega=2*M_PI/5;
+    const auto external=compute({{f},{3.},hs},omega,Branch::ExternalGravity,
+                                std::nullopt,{}).solution;
+    const auto& root=external.root;
+    if (external.mode!=0 || root.branch!=Branch::ExternalGravity ||
+        root.c!=f.gravity/omega || root.omega!=omega || root.evaluations<=0 ||
+        !root.log_t || !std::isfinite(*root.log_t) ||
+        !(*root.log_t < std::log(std::numeric_limits<double>::denorm_min())))
+        throw std::runtime_error("Lost the external gravity root coordinate");
     return 0;
 }

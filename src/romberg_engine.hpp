@@ -14,7 +14,7 @@
 
 #include "grid_refinement_geometry.hpp"
 
-// Forward declarations - these are defined in disper26.cpp
+// Forward declarations - these are defined in core/physics.hpp
 template <typename T> struct PhysicalParameters;
 enum class WaveType;
 

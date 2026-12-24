@@ -1,12 +1,13 @@
 #pragma once
 
-#include "../dispersion_interface.hpp"
+#include "../mode_count.hpp"
+#include "solution.hpp"
 
-namespace disper26::cowling {
+namespace disper26::psv::coupled {
 
 struct GravityRoot {
-    double x, c, cx, rfx, residual;
-    int evaluations;
+    Root root;
+    double cx, rfx; // Derivatives with respect to log(t).
 };
 
 struct GravityPoint {
@@ -51,7 +52,7 @@ inline GravityRoot external_root(const Stack& m,double w) {
     const Layers dry(m.layers.begin()+m.first,m.layers.end());
     const std::vector<double> thickness(m.h.begin()+m.first,m.h.end());
     auto dry_count=[&](double c) {
-        return calculateAdModeCount(dry,thickness,m.hs,w,c,WaveType::Rayleigh);
+        return rayleigh_mode_count(dry,thickness,m.hs,w,c);
     };
     int order=-1;
     int orientation=0;
@@ -63,7 +64,7 @@ inline GravityRoot external_root(const Stack& m,double w) {
         if (lambda>0) {
             if (!(p.c>0 && p.c<m.hs.vs()) || dry_count(p.c)!=order)
                 return std::numeric_limits<double>::quiet_NaN();
-            const auto plane=propagate(m,w,p.c);
+            const auto plane=SolidPropagation::subspace(m,w,p.c);
             const Vec bed=plane.bed();
             if (orientation*bed[1]<=128*eps*plane.determinant_scale())
                 return std::numeric_limits<double>::quiet_NaN();
@@ -129,13 +130,13 @@ inline GravityRoot external_root(const Stack& m,double w) {
     };
     if (!refine(0)) throw std::runtime_error("Failed to isolate the rigid-bed gravity wave");
     const double rigid=GravityPoint(o,x).c;
-    const auto plane=propagate(m,w,rigid);
+    const auto plane=SolidPropagation::subspace(m,w,rigid);
     plane.require_pressure();
     order=dry_count(rigid);
     orientation=plane.bed()[1]>0 ? 1 : -1;
     // At a rigid-bed/solid degeneracy the starting branch is ambiguous.
     for (double side : {-1.,1.}) {
-        if (orientation*propagate(m,w,rigid*(1+side*128*eps)).bed()[1]<=0)
+        if (orientation*SolidPropagation::subspace(m,w,rigid*(1+side*128*eps)).bed()[1]<=0)
             throw std::domain_error("Coincident rigid-bed and solid roots");
     }
     // A pair of roots can appear in a single dry-pole interval, leaving
@@ -154,7 +155,7 @@ inline GravityRoot external_root(const Stack& m,double w) {
             const GravityPoint p(o,mid);
             if (++evaluations>4096)
                 throw std::runtime_error("External-wave continuation exhausted its evaluation budget");
-            const auto subspace=propagate(m,w,p.c,true);
+            const auto subspace=SolidPropagation::subspace(m,w,p.c,true);
             const auto solid=integrate_load(m,w,p.c,subspace);
             const double rs=solid.bed[0], e=std::exp(p.loge-mid);
             const double rf=(e-p.a)/o.rw2;
@@ -185,6 +186,7 @@ inline GravityRoot external_root(const Stack& m,double w) {
     GravityPoint p(o,x);
     const double rfx=p.fluid_slope(o,x);
     const double error=residual(x,1);
-    return {x,p.c,p.cx,rfx,error,evaluations};
+    return {{Branch::ExternalGravity,w,p.c,x,std::abs(error),evaluations},p.cx,rfx};
 }
-} // namespace disper26::cowling
+
+} // namespace disper26::psv::coupled

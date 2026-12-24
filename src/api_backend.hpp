@@ -285,8 +285,8 @@ inline double py_calculateHVRatio(
     WaveType type = WaveType::Rayleigh;
     if (wave_type_str == "Love" || wave_type_str == "love") return std::numeric_limits<double>::quiet_NaN();
 
-    if (disper26::cowling::gravity_range(layers,halfSpaceParams,omega,phaseVelocity))
-        return disper26::cowling::ellipticity({layers,thicknesses,halfSpaceParams},omega,phaseVelocity);
+    if (disper26::psv::coupled::gravity_range(layers,halfSpaceParams,omega,phaseVelocity))
+        return disper26::psv::coupled::ellipticity({layers,thicknesses,halfSpaceParams},omega,phaseVelocity);
 
     // Capture seabed state if needed
     Eigen::Matrix<double, 5, 1> seabedState;
@@ -1142,7 +1142,7 @@ inline PhaseVelocityCurveResult compute_dispersion_curve_layer_cake_impl(
     // recovery must use the same global index as the prediction check.
     std::optional<VelocityGridRefinement> checked_ocean;
     if (verify_branch && type==WaveType::Rayleigh &&
-        disper26::cowling::cowling_ocean(layers,halfspace))
+        disper26::psv::coupled::cowling_ocean(layers,halfspace))
         checked_ocean.emplace(VelocityGridRefinement{layers,thicknesses,halfspace});
 
     PhaseVelocityCurveResult result;
@@ -1178,7 +1178,7 @@ inline PhaseVelocityCurveResult compute_dispersion_curve_layer_cake_impl(
             if (local.has_value()) {
                 root = *local;
                 const bool verified = checked_ocean
-                    ? (root>c_min && root<c_max && coupled_mode_index(
+                    ? (root>c_min && root<c_max && disper26::psv::coupled::coupled_mode_index(
                           {layers,thicknesses,halfspace},omega,root)==branch)
                     : (!verify_branch || calculateAdModeCount(
                           layers, thicknesses, halfspace,omega,root,type)==branch);

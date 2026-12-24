@@ -14,17 +14,19 @@ inline py::dict compute_kernels_variational_layer_cake(const std::vector<Physica
     if (branch!="rayleigh" && branch!="external_gravity")
         throw py::value_error("branch must be 'rayleigh' or 'external_gravity'");
     auto r=compute({layers,thicknesses,hs},omega,
-        branch=="external_gravity",phase_velocity,depths);
+        branch=="external_gravity" ? Branch::ExternalGravity : Branch::Rayleigh,
+        phase_velocity,depths);
+    const auto& root=r.solution.root;
     auto fields=[&](KernelSet& set) {
         py::dict kernels;
         kernels["phase_velocity"]=std::move(set.c);
         kernels["dp_ratio"]=std::move(set.ratio);
         kernels["normalized_compliance"]=std::move(set.eta);
-        if (r.log_t) kernels["log_t"]=std::move(set.x);
+        if (root.log_t) kernels["log_t"]=std::move(set.x);
         return kernels;
     };
     py::dict d,diag;
-    d["phase_velocity"]=r.c;
+    d["phase_velocity"]=root.c;
     d["wavenumber"]=r.k;
     d["dp_ratio"]=r.ratio;
     d["normalized_compliance"]=r.eta;
@@ -32,13 +34,13 @@ inline py::dict compute_kernels_variational_layer_cake(const std::vector<Physica
     d["layer_index"]=r.index;
     d["point_kernels"]=fields(r.points);
     d["layer_kernels"]=fields(r.layers);
-    diag["branch"]=branch;
-    diag["mode"]=r.mode;
-    diag["residual"]=r.residual;
-    diag["root_evaluations"]=r.evaluations;
+    diag["branch"]=root.branch==Branch::ExternalGravity ? "external_gravity" : "rayleigh";
+    diag["mode"]=r.solution.mode;
+    diag["residual"]=root.residual;
+    diag["root_evaluations"]=root.evaluations;
     diag["condition_number"]=r.condition;
     diag["solid_slope"]=r.solid_slope;
-    if (r.log_t) diag["log_t"]=*r.log_t;
+    if (root.log_t) diag["log_t"]=*root.log_t;
     d["diagnostics"]=diag;
     return d;
 }

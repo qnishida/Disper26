@@ -152,8 +152,15 @@ $K_x=H_m/(L_s c_x+R_{f,x})$、$K_c=c_x K_x$、$K_R=R_{f,x} K_x$ と計算すれ�
 位相速度の丸めによる桁落ちを避けられる。条件数は分母の各項の絶対値の和を
 分母の絶対値で割った量。根の分離は別にモード番号と分散関数の符号で検査する。
 
-共通の[固体 P-SV 計算](../src/solid_psv.hpp)で変位と応力の積を積分し、
-[Cowling ソルバー](../src/cowling/external_gravity.hpp)で海水荷重を増やしながら重力波の根を追う。
+共通の[固体 P-SV 計算](../src/psv/solid/subspace.hpp)で変位と応力の積を積分する。
+[流体の Cowling 近似](../src/psv/fluid/cowling.hpp)は海水中の背景重力を扱い、
+[連成ソルバー](../src/psv/coupled/external_gravity.hpp)は海水荷重を増やしながら外部重力波の根を追う。
+[保存する解](../src/psv/coupled/solution.hpp)では、物理的な分枝と対数座標を位相速度順のモード番号と区別する。
+[P-SV のモード計数](../src/psv/mode_count.hpp)は、対応する Cowling 海洋モデルで
+[海洋部分の計数](../src/psv/coupled/ocean_count.hpp)を使う。
+[SH のモード計数](../src/sh/mode_count.hpp)は独立している。
+[一次の重力補正](../src/gravity/correction.hpp)は重力を含まない Rayleigh 波の解を使って別途計算する。
+
 コンプライアンスモジュールは[物性微分](../src/compliance/solid.hpp)と
 [連成カーネルの組み立て](../src/compliance/kernels.hpp)を担う。
 Python の新旧両方の関数名を[同じ実装](../src/compliance/bindings.hpp)に登録する。

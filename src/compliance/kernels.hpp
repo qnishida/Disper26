@@ -1,12 +1,14 @@
 #pragma once
 
-#include "../cowling/external_gravity.hpp"
+#include "../psv/coupled/external_gravity.hpp"
 #include "solid.hpp"
 
 // Material derivatives at fixed frequency. None of the following uses AD
 // through the eigenvalue search or finite differences of material parameters.
 namespace disper26::compliance {
-using cowling::gravity;
+using psv::fluid::gravity;
+using psv::coupled::Branch;
+using psv::coupled::Root;
 
 struct AcousticResponse { double ratio, slope; };
 
@@ -36,15 +38,36 @@ struct KernelSet {
     Eigen::MatrixXd c, ratio, eta, x;
 };
 struct Result {
-    double c, k, ratio, eta, residual, condition, solid_slope;
-    int mode, evaluations;
-    std::optional<double> log_t;
+    psv::coupled::Solution solution;
+    double k, ratio, eta, condition, solid_slope;
     std::vector<double> depth;
     std::vector<int> index;
     KernelSet points, layers;
 };
 
-inline Result compute(const Stack& m,double w,bool external,
+// Derivatives are with respect to c on the supplied Rayleigh branch and
+// log(t) on the external branch. Keep the coordinate from the original solve.
+struct WaterResponse {
+    Root root;
+    double cx, rfx, ratio;
+};
+
+inline WaterResponse water_response(const Stack& m,double w,Branch branch,
+                                    std::optional<double> velocity) {
+    if (branch==Branch::ExternalGravity) {
+        if (velocity || !psv::coupled::cowling_ocean(m.layers,m.hs))
+            throw std::invalid_argument("external_gravity requires positive fluid Cowling gravity and no phase_velocity");
+        const auto gravity_root=psv::coupled::external_root(m,w);
+        return {gravity_root.root,gravity_root.cx,gravity_root.rfx,0.};
+    }
+    const auto& f=m.layers.front();
+    if (gravity(f)!=0 || !velocity || !(*velocity>0 && *velocity<m.hs.vs()))
+        throw std::invalid_argument("rayleigh requires zero fluid gravity and a trapped phase_velocity");
+    const auto water=acoustic(f,m.water,w,*velocity);
+    return {{Branch::Rayleigh,w,*velocity,std::nullopt,0.,0},1.,water.slope,water.ratio};
+}
+
+inline Result compute(const Stack& m,double w,Branch branch,
                       std::optional<double> velocity,const std::vector<double>& depths) {
     // Low-level callers can edit each stiffness independently. Reject
     // nonfinite fields before using a stiffness as a comparison scale.
@@ -74,28 +97,12 @@ inline Result compute(const Stack& m,double w,bool external,
             throw std::invalid_argument("Depths must be strictly increasing finite distances below the seabed");
         last=z;
     }
+    auto water=water_response(m,w,branch,velocity);
+    auto& root=water.root;
+    const double cx=water.cx, rfx=water.rfx, rf=water.ratio;
+    const double c=root.c, k=w/c;
     Result out{};
-    double cx=1, rfx=0, rf=0;
-    if (external) {
-        if (velocity || !cowling::cowling_ocean(m.layers,m.hs))
-            throw std::invalid_argument("external_gravity requires positive fluid Cowling gravity and no phase_velocity");
-        const auto root=cowling::external_root(m,w);
-        out.c=root.c;
-        out.log_t=root.x;
-        out.residual=std::abs(root.residual);
-        out.evaluations=root.evaluations;
-        cx=root.cx;
-        rfx=root.rfx;
-    } else {
-        if (gravity(f)!=0 || !velocity || !(*velocity>0 && *velocity<m.hs.vs()))
-            throw std::invalid_argument("rayleigh requires zero fluid gravity and a trapped phase_velocity");
-        out.c=*velocity;
-        const auto water=acoustic(f,m.water,w,out.c);
-        rf=water.ratio;
-        rfx=water.slope;
-    }
-    const double c=out.c, k=w/c;
-    auto s=forced(m,w,c,propagate(m,w,c,true),depths);
+    auto s=forced(m,w,c,SolidPropagation::subspace(m,w,c,true),depths);
     const double denom=s.slope*cx+rfx;
     const double scale=std::abs(s.slope*cx)+std::abs(rfx);
     if (!std::isfinite(denom) || std::abs(denom)<=128*eps*scale)
@@ -105,20 +112,20 @@ inline Result compute(const Stack& m,double w,bool external,
     out.ratio=s.bed[0];
     out.eta=-k*out.ratio;
     out.k=k;
-    if (!external) {
+    if (root.branch==Branch::Rayleigh) {
         // Near a dry pole the slope diverges faster than the mismatch,
         // making the Newton correction spuriously small. Also check the
         // water boundary equation, scaled by the two displacements and
         // the unit-pressure acoustic scale (finite at a displacement zero).
-        out.residual=std::abs((out.ratio-rf)/(c*denom));
+        root.residual=std::abs((out.ratio-rf)/(c*denom));
         const double water_scale=1/(f.rho*m.water*w*w);
         const double amplitude=std::max({water_scale,std::abs(out.ratio),std::abs(rf)});
-        if (!(out.residual<=1.e-8 && std::abs(out.ratio-rf)<=1.e-8*amplitude))
+        if (!(root.residual<=1.e-8 && std::abs(out.ratio-rf)<=1.e-8*amplitude))
             throw std::invalid_argument("phase_velocity does not satisfy the coupled Rayleigh equation");
     }
-    const auto mode=coupled_mode_index(m,w,c);
+    const auto mode=psv::coupled::coupled_mode_index(m,w,c);
     if (!mode) throw std::runtime_error("Cannot certify a single coupled mode");
-    out.mode=*mode;
+    out.solution={root,*mode};
     out.depth=std::move(s.depths);
     out.index=std::move(s.indices);
     auto kernels=[&](const std::vector<Gradient>& h) {

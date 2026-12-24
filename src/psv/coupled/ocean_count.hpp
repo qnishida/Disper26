@@ -1,8 +1,9 @@
 #pragma once
 
-#include "fluid.hpp"
+#include "secular.hpp"
+#include "../../core/mode_count_types.hpp"
 
-namespace disper26::cowling {
+namespace disper26::psv::coupled {
 
 // At the bed, signed_count already includes all finite solid crossings.
 // At Y24=0 the Pluecker relation gives Y14*Y23=Y12^2: the solid
@@ -12,7 +13,7 @@ namespace disper26::cowling {
 inline BranModeCountResult count_ocean(BranModeCountResult result,const Stack& m,
         double w,double c,double bed_height) {
     const Ocean o(m,w);
-    const auto plane=propagate(m,w,c);
+    const auto plane=SolidPropagation::subspace(m,w,c);
     const Vec bed=plane.bed();
     const int solid=result.initial_signed_count+result.signed_count;
     // At a bed crossing the half-open interval convention belongs to
@@ -94,4 +95,5 @@ inline BranModeCountResult count_ocean(BranModeCountResult result,const Stack& m
     result.n_integer=result.calibrated_signed_count;
     return result;
 }
-} // namespace disper26::cowling
+
+} // namespace disper26::psv::coupled
