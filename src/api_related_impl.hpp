@@ -118,23 +118,39 @@ EnergyIntegrals compute_energy_integrals(const ModeSolution& solution,
         else
             copy_integrals(disper26::psv::coupled::oscillatory_energy(
                 ocean,omega,root,computeRayleighLayerIntegrals_Analytical<double>));
+    } else if (analytical) {
+        // Bound k * dz by pi even when a slow mode needs more intervals
+        // than the public eigenfunction sampler returns.
+        const double max_solid_step = M_PI * root / omega;
+        if (!(max_solid_step > 0.0 && std::isfinite(max_solid_step)))
+            throw Error("numerical_failure", "Invalid Rayleigh energy integration step.");
+        try {
+            if (fluid) {
+                // Propagate and integrate on the same mesh, retaining both
+                // states at each fluid interface.
+                const auto mesh = buildAdaptiveRayleighVirtualLayers(stack.layers,
+                    stack.thicknesses, omega, 1, rayleigh_energy_max_splits, max_solid_step);
+                const auto states = propagateRayleighEigenstates<double>(mesh.layers,
+                    mesh.thicknesses, stack.halfspace, omega, root, 1, false);
+                const auto energy = computeRayleighEnergyIntegrals_Analytical<double>(states,
+                    mesh.layers, mesh.thicknesses, stack.halfspace, omega, root, false);
+                integral.I1 = energy.I1; integral.I2 = energy.I2; integral.I3 = energy.I3;
+            } else {
+                const int samples = std::min(options.num_sub_layers, rayleigh_max_virtual_splits);
+                const auto points = computeRayleighEigenfunctions(stack.layers,
+                    stack.thicknesses, stack.halfspace, omega, root, samples,
+                    rayleigh_energy_max_splits, max_solid_step);
+                copy_integrals(computeRayleighEnergyIntegrals_Analytical(points, stack.layers,
+                    stack.thicknesses, stack.halfspace, omega, root));
+            }
+        } catch (const std::length_error& error) {
+            throw Error("numerical_failure", error.what());
+        }
     } else {
         const auto points = computeRayleighEigenfunctions(stack.layers,
             stack.thicknesses, stack.halfspace, omega, root, options.num_sub_layers);
-        if (analytical && fluid) {
-            // Fluid layers use the boundary-state moments shared with the
-            // variational kernels. The point-based analytical routine requires solids.
-            const auto states = propagateRayleighEigenstates<double>(stack.layers,
-                stack.thicknesses, stack.halfspace, omega, root, 1, false);
-            const auto energy = computeRayleighEnergyIntegrals_Analytical<double>(states,
-                stack.layers, stack.thicknesses, stack.halfspace, omega, root, false);
-            integral.I1 = energy.I1; integral.I2 = energy.I2; integral.I3 = energy.I3;
-        } else if (analytical)
-            copy_integrals(computeRayleighEnergyIntegrals_Analytical(points, stack.layers,
-                stack.thicknesses, stack.halfspace, omega, root));
-        else
-            copy_integrals(computeRayleighEnergyIntegrals(points, stack.layers,
-                stack.thicknesses, stack.halfspace, omega, root));
+        copy_integrals(computeRayleighEnergyIntegrals(points, stack.layers,
+            stack.thicknesses, stack.halfspace, omega, root));
     }
     EnergyIntegrals out;
     out.I1 = integral.I1; out.I2 = integral.I2; out.I3 = integral.I3;

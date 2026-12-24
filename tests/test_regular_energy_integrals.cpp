@@ -40,6 +40,47 @@ void boundary_samples() {
     }
     throw std::runtime_error("Missing boundary sample accepted");
 }
+
+void thick_rayleigh_layer() {
+    // Fundamental root at 0.3 s from the same crust split into ten layers.
+    // Fix it here to test energy independently of root bracketing at kh > 2500.
+    const double c = 0.2862419761193639, omega = 2*M_PI/0.3;
+    const double step = M_PI*c/omega;
+    const auto sediment = createIsotropicParameters(0.3, 2.2, 1.9);
+    const auto crust = createIsotropicParameters(3.9, 6.8, 2.9);
+    const auto halfspace = createIsotropicParameters(4.5, 8.1, 3.35);
+    // At 70 km the public half-shear-wavelength rule would request 120 samples.
+    if (computeAdaptiveRayleighSplitCount(crust, 70., omega) != 64)
+        throw std::runtime_error("Public Rayleigh sampling limit changed");
+    auto energy = [&](int count) {
+        std::vector<PhysicalParameters<double>> layers(count, crust);
+        std::vector<double> thicknesses(count, 35./count);
+        layers.insert(layers.begin(), sediment);
+        thicknesses.insert(thicknesses.begin(), 0.8);
+        const auto points = computeRayleighEigenfunctions(layers, thicknesses, halfspace,
+            omega, c, 1, rayleigh_energy_max_splits, step);
+        const auto sediment_steps = static_cast<size_t>(std::ceil(0.8 / step));
+        const auto crust_steps = static_cast<size_t>(std::ceil((35./count) / step));
+        if (points.size() != 1 + sediment_steps + count*crust_steps)
+            throw std::runtime_error("Rayleigh integration step exceeds half a wavelength");
+        return Analytical::computeRayleighEnergyIntegrals_Analytical(
+            points, layers, thicknesses, halfspace, omega, c);
+    };
+    const auto single = energy(1), split = energy(10);
+    close(single.I1, split.I1, "thick layer I1");
+    close(single.I2, split.I2, "thick layer I2");
+    close(single.I3, split.I3, "thick layer I3");
+    close(single.I2 / (omega*omega*single.I1), 1., "thick layer energy balance");
+
+    try {
+        computeAdaptiveRayleighSplitCount(crust, (rayleigh_energy_max_splits + 1)*step,
+                                         omega, 1, rayleigh_energy_max_splits, step);
+    } catch (const std::length_error&) {
+        return;
+    }
+    throw std::runtime_error("Excessive Rayleigh integration distance accepted");
+}
+
 void rayleigh() {
     for(int model=0;model<5;++model) {
         auto raw=createIsotropicParameters(.5,1.,2.);
@@ -96,4 +137,4 @@ void love() {
     }
 }
 }
-int main() {boundary_samples();rayleigh();love();std::cout<<"Energy moment values/gradients/Hessians passed\n";}
+int main() {boundary_samples();thick_rayleigh_layer();rayleigh();love();std::cout<<"Energy moment values/gradients/Hessians passed\n";}

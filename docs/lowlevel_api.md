@@ -196,6 +196,19 @@ I1, I2, I3, c_energy = d26_lowlevel.compute_energy_integrals_analytical_rayleigh
 )
 ```
 
+The [analytical Rayleigh integral](energy_integral.md#rayleigh-wave-in-a-solid)
+uses interior samples as starting states in thick solid layers. All samples
+must belong to the same solution with the same normalization. Zero padding
+or interpolated placeholders can change the integral. To integrate from
+each layer's top state alone, supply only the interface samples, including
+the surface and the top of the halfspace.
+
+For a solved mode, pass the complete arrays. The public sampler returns at
+most 64 intervals per solid layer. If the spacing is too coarse to resolve
+the horizontal half-wavelength $\pi c/\omega$, growing roundoff can still
+corrupt the integral. The high-level `disper26.compute_energy_integrals`
+refines its internal mesh further when needed and also supports surface fluids.
+
 ### Signed Rayleigh ellipticity
 
 `hv_ratio` is the signed ratio epsilon = y3/y1, and `d_HV` and the

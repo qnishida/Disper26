@@ -6,6 +6,7 @@ relative/1e-12 km/s absolute for machine-polished root and frequency-difference
 roundoff. Frequency FD uses the existing curvature suite's step-error bound.
 """
 import importlib.util
+from itertools import product
 import math
 from pathlib import Path
 import sys
@@ -105,6 +106,85 @@ class RelatedPublicAPI(unittest.TestCase):
         np.testing.assert_allclose(analytical.group_velocity, reference, rtol=1e-9, atol=0.)
         np.testing.assert_allclose(analytical.I2,
             (2 * np.pi / solution.period)**2 * analytical.I1, rtol=1e-9, atol=0.)
+
+    def test_short_period_rayleigh_energy_in_thick_solids(self):
+        crust = dp.create_isotropic_parameters(3.2, 5.8, 2.7)
+        halfspace = dp.create_isotropic_parameters(4.5, 8., 3.3)
+        analytical = dp.Options(integration="analytical", num_sub_layers=1)
+        for ocean, period, mode in product((False, True), (1., 2.), (0, 1)):
+            with self.subTest(ocean=ocean, period=period, mode=mode):
+                omega = 2 * math.pi / period
+                integrals = []
+                # Artificial interfaces in the crust must preserve the integrals.
+                for count in (1, 10):
+                    layers = ([self.fluid] if ocean else []) + [crust] * count
+                    thicknesses = ([3.] if ocean else []) + [20. / count] * count
+                    model = dp.create_layer_cake_model(layers, thicknesses, halfspace)
+                    solution = dp.compute_dispersion(model, period=period, mode=mode,
+                        outputs=("phase_velocity", "group_velocity"))
+                    self.assertTrue(solution.diagnostics.mode_verified)
+                    for options in (dp.Options(), analytical):
+                        energy = dp.compute_energy_integrals(solution, options=options)
+                        self.assertEqual(energy.diagnostics.method, "analytical")
+                        np.testing.assert_allclose(energy.group_velocity,
+                            solution.group_velocity, rtol=1e-9, atol=0.)
+                        np.testing.assert_allclose(energy.I2, omega**2 * energy.I1,
+                                                   rtol=1e-9, atol=0.)
+                        integrals.append([energy.I1, energy.I2, energy.I3])
+                for values in integrals[1:]:
+                    np.testing.assert_allclose(values, integrals[0], rtol=1e-9, atol=0.)
+
+    def test_rayleigh_energy_below_slow_sediments(self):
+        # The horizontal wavelength can be much shorter than the shear
+        # wavelength in the solid beneath a low-velocity surface layer.
+        sediment = dp.create_isotropic_parameters(.3, 2.2, 1.9)
+        crust = dp.create_isotropic_parameters(3.9, 6.8, 2.9)
+        for ocean, period in ((False, 1.), (True, 5.)):
+            with self.subTest(ocean=ocean):
+                model = dp.create_layer_cake_model(
+                    ([self.fluid] if ocean else []) + [sediment, crust],
+                    ([3.] if ocean else []) + [.8, 12.], self.halfspace)
+                solution = dp.compute_dispersion(model, period=period, outputs=("group_velocity",))
+                energy = dp.compute_energy_integrals(solution)
+                np.testing.assert_allclose(energy.group_velocity,
+                    solution.group_velocity, rtol=1e-9, atol=0.)
+                np.testing.assert_allclose(energy.I2,
+                    (2 * math.pi / period)**2 * energy.I1, rtol=1e-9, atol=0.)
+
+    def test_low_level_thick_rayleigh_energy(self):
+        vti = dp.create_velocity_vti_parameters(2.7, 5.9, 5.8, 3.3, 3.2, .98)
+        for layer in (self.layer, vti):
+            with self.subTest(layer=layer):
+                model = dp.create_layer_cake_model([layer], [20.], self.halfspace)
+                solution = dp.compute_dispersion(model, period=1.)
+                omega, c = 2 * math.pi, solution.phase_velocity
+                args = ([legacy_material(layer)], [20.], self.raw_halfspace, omega, c)
+                points = raw.compute_eigenfunctions_rayleigh(*args, 50)
+                i1, i2, i3, _ = raw.compute_energy_integrals_analytical_rayleigh(points, *args)
+                group = raw.compute_group_velocity_ad(*args, "Rayleigh")
+                np.testing.assert_allclose(i2, omega**2 * i1, rtol=1e-9, atol=0.)
+                np.testing.assert_allclose(i3 / (c * i1), group, rtol=1e-9, atol=0.)
+
+    def test_rayleigh_energy_under_two_fluids_and_at_higher_modes(self):
+        crust = dp.create_isotropic_parameters(3.2, 5.8, 2.7)
+        halfspace = dp.create_isotropic_parameters(4.5, 8., 3.3)
+        layers = [dp.create_fluid_parameters(1.48, 1.02),
+                  dp.create_fluid_parameters(1.52, 1.04), crust]
+        two_fluids = dp.create_layer_cake_model(layers, [1.5, 2.5, 20.], halfspace)
+        dry = dp.create_layer_cake_model([crust], [20.], halfspace)
+        ocean = dp.create_layer_cake_model([self.fluid, crust], [3., 20.], halfspace)
+        # The overtone periods are from a 0.75 to 1.25 s sweep in 0.001 s steps.
+        for model, period, mode in ((two_fluids, 1., 0), (two_fluids, 1., 1),
+                                    (dry, .776, 6), (ocean, 1.026, 4)):
+            with self.subTest(period=period, mode=mode):
+                solution = dp.compute_dispersion(model, period=period, mode=mode,
+                    outputs=("group_velocity",))
+                self.assertTrue(solution.diagnostics.mode_verified)
+                energy = dp.compute_energy_integrals(solution)
+                np.testing.assert_allclose(energy.I2, (2 * math.pi / period)**2 * energy.I1,
+                                           rtol=1e-9, atol=0.)
+                np.testing.assert_allclose(energy.group_velocity, solution.group_velocity,
+                                           rtol=1e-9, atol=0.)
 
     def test_grid_trace_extension_is_shared_without_changing_solution(self):
         grid = dp.create_grid_model([0., 20., 40.], interpolation="stiffness",

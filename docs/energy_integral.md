@@ -17,6 +17,24 @@ are VTI stiffnesses in GPa.
 For a non-gravitating fluid the $I_2$ and $I_3$ integrands reduce to
 $y_2^2/C$ and $-y_2 y_3/k$, respectively.
 
+For non-gravitating Rayleigh waves, a small error in a growing solution can
+dominate the integral when a thick solid layer is traversed in one step.
+The analytical calculation restarts the layer moments at interior states
+reconstructed using the propagated minors. For period $T$, the high-level
+analytical energy calculation limits the solid interval length to
+$T\min(V_{SV},c)/2$. The horizontal wavelength matters when slow sediments
+overlie much faster rock. With a surface fluid stack, the boundary states
+and the analytical moments use the same subdivision of the solids.
+
+This internal mesh may exceed the 64 intervals per solid layer used for
+public eigenfunction output. If a layer would require more than one million
+intervals, the energy operation reports `numerical_failure`. The mesh is
+built after solving for phase velocity. If root finding itself fails for an
+extremely thick layer, one option is to represent it by several thinner
+layers with identical material properties and the same total thickness.
+For supplied eigenfunction arrays, see the
+[low-level sampling requirements](lowlevel_api.md#lowlevel-observables).
+
 For the [uniform Cowling ocean](mode_counting.md#uniform-cowling-ocean),
 use $y_3=k(\rho g y_1-y_2)/(\rho\omega^2)$.
 The fluid terms in $I_2$ and $I_3$ are then

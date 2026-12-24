@@ -23,6 +23,31 @@ def material(raw):
     return p
 
 
+@pytest.mark.parametrize("thickness", [np.nextafter(np.pi, 0.), np.pi,
+                                       np.nextafter(np.pi, np.inf), 4.])
+def test_consistent_rayleigh_samples_across_horizontal_split(thickness):
+    # A single decaying P solution, k = 1. Its energy over a homogeneous
+    # halfspace is unchanged by an interface or an extra interior sample.
+    vs, vp, rho = 2., 4., 2.
+    omega = c = 1.5
+    p = dp.create_isotropic_parameters(vs, vp, rho)
+    nu = np.sqrt(1. - (omega/vp)**2)
+    mu = rho*vs**2
+
+    def energy(depths, layers, heights):
+        depth = np.array(depths)
+        u = np.exp(-nu*depth).astype(complex)
+        fields = dict(depth=depth, uz=nu*u, ur=u, szz=(2*mu - rho*omega**2)*u,
+                      szr=2*mu*nu*u)
+        return dp.compute_energy_integrals_analytical_rayleigh(
+            fields, layers, heights, p, omega, c)[:3]
+
+    expected = energy([0.], [], [])
+    for depths in ([0., thickness], [0., thickness/2, thickness]):
+        np.testing.assert_allclose(energy(depths, [p], [thickness]), expected,
+                                   rtol=1e-10, atol=1e-12)
+
+
 @pytest.mark.parametrize('name,case',list(cases().items()),ids=list(cases()))
 def test_fixed_boundary_layer_integrals(name,case):
     p=material(case['material']); h=case['h']; y=case['state']

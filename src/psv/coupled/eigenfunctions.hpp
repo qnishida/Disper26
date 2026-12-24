@@ -78,13 +78,19 @@ struct RayleighVirtualLayerModel {
     std::vector<int> splits_per_original_layer;
 };
 
+inline constexpr int rayleigh_max_virtual_splits = 64;
+// Match the propagation-distance guard used by the solid subspace and AdMesh.
+// Private analytical integration can require more steps than sampled output.
+inline constexpr int rayleigh_energy_max_splits = 1'000'000;
+
 template <typename T>
 int computeAdaptiveRayleighSplitCount(
     const PhysicalParameters<T>& layer,
     const T& thickness,
     const T& omega,
     int min_subdivisions = 1,
-    int max_virtual_splits = 64
+    int max_virtual_splits = rayleigh_max_virtual_splits,
+    double max_solid_step = std::numeric_limits<double>::infinity()
 ) {
     int min_steps = std::max(1, min_subdivisions);
     double h = get_scalar_val(thickness);
@@ -99,10 +105,16 @@ int computeAdaptiveRayleighSplitCount(
     if (!std::isfinite(vs) || !(vs > 0.0)) return min_steps;
 
     double period = 2.0 * M_PI / omega_val;
-    double dz_target = 0.5 * vs * period;
+    double dz_target = std::min(0.5 * vs * period, max_solid_step);
     if (!std::isfinite(dz_target) || !(dz_target > 0.0)) return min_steps;
 
-    int adaptive_steps = static_cast<int>(std::ceil(h / dz_target));
+    const double required = std::ceil(h / dz_target);
+    if (required > max_virtual_splits) {
+        if (std::isfinite(max_solid_step))
+            throw std::length_error("Excessive Rayleigh energy subdivision count");
+        return std::max(1, max_virtual_splits);
+    }
+    int adaptive_steps = static_cast<int>(required);
     adaptive_steps = std::max(min_steps, adaptive_steps);
     return std::clamp(adaptive_steps, 1, std::max(1, max_virtual_splits));
 }
@@ -113,7 +125,8 @@ RayleighVirtualLayerModel<T> buildAdaptiveRayleighVirtualLayers(
     const std::vector<T>& thicknesses,
     const T& omega,
     int min_subdivisions = 1,
-    int max_virtual_splits = 64
+    int max_virtual_splits = rayleigh_max_virtual_splits,
+    double max_solid_step = std::numeric_limits<double>::infinity()
 ) {
     RayleighVirtualLayerModel<T> out;
     out.splits_per_original_layer.resize(layers.size(), 1);
@@ -123,7 +136,7 @@ RayleighVirtualLayerModel<T> buildAdaptiveRayleighVirtualLayers(
 
     for (size_t i = 0; i < layers.size(); ++i) {
         int nsplit = computeAdaptiveRayleighSplitCount(
-            layers[i], thicknesses[i], omega, min_subdivisions, max_virtual_splits);
+            layers[i], thicknesses[i], omega, min_subdivisions, max_virtual_splits, max_solid_step);
         out.splits_per_original_layer[i] = nsplit;
         T h_sub = thicknesses[i] / T(nsplit);
         for (int j = 0; j < nsplit; ++j) {
@@ -144,7 +157,9 @@ std::vector<RayleighEigenfunctionPoint<T>> computeRayleighEigenfunctions(
     const PhysicalParameters<T>& halfSpaceParams,
     T omega,
     T phaseVelocity,
-    int numSubLayers = 10
+    int numSubLayers = 10,
+    int max_virtual_splits = rayleigh_max_virtual_splits,
+    double max_solid_step = std::numeric_limits<double>::infinity()
 ) {
     using CT = std::complex<T>;
     using Vector5 = Eigen::Matrix<CT, 5, 1>;
@@ -154,7 +169,7 @@ std::vector<RayleighEigenfunctionPoint<T>> computeRayleighEigenfunctions(
     }
 
     auto virtual_layers = buildAdaptiveRayleighVirtualLayers(
-        layers, thicknesses, omega, numSubLayers);
+        layers, thicknesses, omega, numSubLayers, max_virtual_splits, max_solid_step);
     const auto& trace_layers = virtual_layers.layers;
     const auto& trace_thicknesses = virtual_layers.thicknesses;
     const int top_liquid_count = countTopLiquidLayersOrThrow(trace_layers);

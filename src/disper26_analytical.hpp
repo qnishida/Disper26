@@ -303,26 +303,40 @@ EnergyIntegralResult<T> computeRayleighEnergyIntegrals_Analytical(
 
     size_t cursor = 0;
     T top_depth = 0;
+    const auto* top = &boundary_sample(eigenfunctions, top_depth, cursor);
     for (size_t i = 0; i < layers.size(); ++i) {
-        const auto& pt = boundary_sample(eigenfunctions, top_depth, cursor);
-        top_depth += thicknesses[i];
-        // Ikeda: y1=uz, y2=szz, y3=ur, y4=szr
-        // But the input struct is {ur, uz, szz, szr}
-        // Let's stick to the struct fields and map them to physical Y.
-        // Y_vec = [uz, szz, ur, szr]^T (Standard 4x4 Op order)
-        Vector4 y_top;
-        y_top << pt.uz, pt.szz, pt.ur, pt.szr;
-        
-        PhysicalParameters<T> p = layers[i];
-        T d = thicknesses[i];
-        
-        Eigen::Matrix<CT,4,4> moments;
-        disper26_energy::rayleigh_moments(p,d,omega,k,
-            std::array<CT,4>{y_top(0),y_top(1),y_top(2),y_top(3)},moments);
-        const T aa=p.c11-p.c13*p.c13/p.c33;
-        res.I1+=(p.rho*(moments(0,0)+moments(2,2))).real();
-        res.I2+=(moments(1,1)/p.c33+moments(3,3)/p.c44+k_sq*aa*moments(2,2)).real();
-        res.I3+=(aa*moments(2,2)+(moments(0,3)-p.c13/p.c33*moments(1,2))/k).real();
+        const auto& p = layers[i];
+        const T d = thicknesses[i];
+        const T bottom_depth = top_depth + d;
+        const size_t first = cursor;
+        const auto& bottom = boundary_sample(eigenfunctions, bottom_depth, cursor);
+        const T aa = p.c11 - p.c13*p.c13/p.c33;
+        auto integrate = [&](const RayleighEigenfunctionPoint<T>& pt, T span) {
+            Matrix4 moments;
+            disper26_energy::rayleigh_moments(p, span, omega, k,
+                std::array<CT,4>{pt.uz, pt.szz, pt.ur, pt.szr}, moments);
+            res.I1 += (p.rho*(moments(0,0)+moments(2,2))).real();
+            res.I2 += (moments(1,1)/p.c33+moments(3,3)/p.c44+k_sq*aa*moments(2,2)).real();
+            res.I3 += (aa*moments(2,2)+(moments(0,3)-p.c13/p.c33*moments(1,2))/k).real();
+        };
+
+        // Restart the analytical moments at stabilized interior states in
+        // thick layers. Keep each physical interface at its prescribed depth.
+        T offset = T(0);
+        if (computeAdaptiveRayleighSplitCount(p, d, omega) > 1 ||
+            std::abs(get_val(k) * get_val(d)) > M_PI) {
+            for (size_t j = first; j + 1 < cursor; ++j) {
+                const auto& sample = eigenfunctions[j];
+                const T next = sample.depth - top_depth;
+                if (!(get_val(next) > get_val(offset) && get_val(next) < get_val(d))) continue;
+                integrate(*top, next - offset);
+                top = &sample;
+                offset = next;
+            }
+        }
+        integrate(*top, d - offset);
+        top = &bottom;
+        top_depth = bottom_depth;
     }
     
     // Half-Space (Analytic)
@@ -336,7 +350,7 @@ EnergyIntegralResult<T> computeRayleighEnergyIntegrals_Analytical(
     // So it should be consistent.
     
     {
-        const auto& pt = boundary_sample(eigenfunctions, top_depth, cursor);
+        const auto& pt = *top;
         Vector4 y_half; y_half << pt.uz, pt.szz, pt.ur, pt.szr;
         
         DerivedComplexValues<T> dv = computeDerivedValues(halfSpaceParams, wave);

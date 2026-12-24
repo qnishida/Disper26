@@ -18,6 +18,13 @@
 - On a flat isotropic GRID with a uniform Cowling ocean, velocity
   interpolation now retains the prescribed fluid gravity. Check the mode
   index of previous calculations that used this combination.
+- Fixed [analytical Rayleigh energy integrals](energy_integral.md#rayleigh-wave-in-a-solid)
+  in thick solid layers with or without a non-gravitating surface ocean.
+  At short periods, roundoff could produce incorrect integrals and group
+  velocities from `compute_energy_integrals`. Dispersion roots are unchanged.
+  The [low-level point API](lowlevel_api.md#lowlevel-observables) now uses
+  interior samples in thick layers. Supply consistent states throughout
+  each layer or pass only interface samples for top-state integration.
 
 # Disper26 0.1.108
 
