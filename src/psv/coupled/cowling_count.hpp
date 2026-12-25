@@ -11,9 +11,10 @@ struct Count {
     std::vector<BranCrossingInfo> crossings;
 };
 
-inline Count solid_count(const Stack& m,const CowlingSolid& solid,double w,double k,
+template<class Solid>
+inline Count solid_count(const Stack& m,const Solid& solid,double w,double k,
                          int refinement) {
-    using Minors=CowlingSolid::Minors;
+    using Minors=typename Solid::Minors;
     Count result;
     Minors y=solid.initial(m.hs,w,k);
     // With Y13=1, Y24=det Z. The weighted trace Z11/C + Z22/L
@@ -32,7 +33,7 @@ inline Count solid_count(const Stack& m,const CowlingSolid& solid,double w,doubl
         const auto a=solid.generator(p,w,k), step=solid.reduced(p,{w,k,dz});
         // Both endpoint derivatives require all entries, including
         // -2*rho*g_s*k*Y12 in dY24/dz.
-        const CowlingSolid::Reduced derivative=a*step;
+        const typename Solid::Reduced derivative=a*step;
         if (boundary && i==int(m.layers.size())-1) {
             const double dy=a.row(I24).dot(y);
             if (std::abs(dy)<=64*eps*a.row(I24).cwiseAbs().dot(y.cwiseAbs()))

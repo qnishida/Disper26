@@ -11,6 +11,25 @@ target_compile_options(test_solid_cowling PRIVATE ${DISPER26_MATH_FLAGS})
 target_link_libraries(test_solid_cowling PRIVATE Eigen3::Eigen disper26_autodiff_headers)
 add_test(NAME solid_cowling COMMAND test_solid_cowling)
 
+add_executable(test_vti_cowling test_vti_cowling.cpp)
+target_compile_options(test_vti_cowling PRIVATE ${DISPER26_MATH_FLAGS})
+target_link_libraries(test_vti_cowling PRIVATE Eigen3::Eigen disper26_autodiff_headers)
+add_test(NAME vti_cowling COMMAND test_vti_cowling)
+
+# Exercise adjacent binary64 cutoffs under both contraction settings.
+# Native ISA selection applies only to tests built for the local host.
+if(NOT CMAKE_CROSSCOMPILING AND CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang)$"
+   AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|aarch64)$")
+    foreach(contract IN ITEMS off fast)
+        set(target test_vti_cowling_fma_${contract})
+        add_executable(${target} test_vti_cowling.cpp)
+        target_compile_options(${target} PRIVATE ${DISPER26_MATH_FLAGS}
+                               -march=native -ffp-contract=${contract})
+        target_link_libraries(${target} PRIVATE Eigen3::Eigen disper26_autodiff_headers)
+        add_test(NAME vti_cowling_fma_${contract} COMMAND ${target})
+    endforeach()
+endif()
+
 add_executable(test_coupled_cowling test_coupled_cowling.cpp)
 target_compile_options(test_coupled_cowling PRIVATE ${DISPER26_MATH_FLAGS})
 target_link_libraries(test_coupled_cowling PRIVATE Eigen3::Eigen disper26_autodiff_headers)

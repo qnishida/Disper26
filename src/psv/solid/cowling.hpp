@@ -24,12 +24,14 @@ public:
     struct Halfspace {
         Two z;
         double sum, product; // physical q1+q2 and q1*q2 on the trapped sheet
+        Two decay(const Material& p,double k) const { return tail_generator(p,z,k); }
     };
 
     struct Trace {
         double k, gravity;
         Halfspace tail;
         Plane plane;
+        static double horizontal(const Material& p) { return CowlingSolid::horizontal_stiffness(p); }
     };
 
     Mat state_generator(const Material& p, double omega, double k) const {

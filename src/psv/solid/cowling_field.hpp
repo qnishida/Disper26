@@ -78,9 +78,10 @@ struct Integrals {
     }
 };
 
+template<class Trace>
 inline Integrals solid_terms(const Material& p,const Mat& m,double k,double gs,int power) {
     const double wr=p.rho*m(0,2);
-    const double horizontal=4*p.c44*(1-p.c44/p.c33)*m(2,2);
+    const double horizontal=Trace::horizontal(p)*m(2,2);
     return {p.rho*(m(0,0)+m(2,2)),
             m(1,1)/p.c33+m(3,3)/p.c44+k*k*horizontal+2*gs*k*wr,
             horizontal+(m(0,3)-p.c13/p.c33*m(1,2)+gs*wr)/k,wr,2*power};
@@ -88,9 +89,10 @@ inline Integrals solid_terms(const Material& p,const Mat& m,double k,double gs,i
 
 // Solve D M + M D^T = u u^T with the compensated halfspace product.
 // Recomputing det(D) from its entries loses accuracy at the cutoff.
-inline Mat tail_moment(const Material& p,const CowlingSolid::Halfspace& hs,
+template<class Halfspace>
+inline Mat tail_moment(const Material& p,const Halfspace& hs,
                        double k,const Pair& u) {
-    const Two d=tail_generator(p,hs.z,k);
+    const Two d=hs.decay(p,k);
     const Two adj=hs.sum*Two::Identity()-d;
     const Two rhs=u*u.transpose();
     const Two m=(rhs+adj*rhs*adj.transpose()/hs.product)/(2*hs.sum);
@@ -110,8 +112,8 @@ struct SolidField {
 
 // The same shear-free state supports a homogeneous eigenmode at a pressure
 // node or a forced unit-pressure evaluation. No downward transfer matrix.
-template<class Visitor=std::nullptr_t>
-inline SolidField reconstruct(const Stack& m,const CowlingSolid::Trace& trace,
+template<class Visitor=std::nullptr_t,class Trace>
+inline SolidField reconstruct(const Stack& m,const Trace& trace,
                               Amplitude factor,bool samples,Visitor* visitor=nullptr) {
     SolidField out;
     const double k=trace.k, gs=trace.gravity;
@@ -128,7 +130,7 @@ inline SolidField reconstruct(const Stack& m,const CowlingSolid::Trace& trace,
             coeff=s.r.triangularView<Eigen::Upper>().solve(coeff);
             rescale(coeff,power);
             const Vec y=s.bottom*coeff;
-            const auto terms=solid_terms(m.layers[i],unscale(moments(s,y),s.scale),k,gs,power);
+            const auto terms=solid_terms<Trace>(m.layers[i],unscale(moments(s,y),s.scale),k,gs,power);
             out.total.add(terms);
             if constexpr (!std::is_same_v<Visitor,std::nullptr_t>)
                 if (visitor) visitor->slab(s,y,power,terms,slabs==trace.plane.slabs.rend() || slabs->index!=i);
@@ -140,7 +142,7 @@ inline SolidField reconstruct(const Stack& m,const CowlingSolid::Trace& trace,
         if (samples) out.points.push_back({depth,i,top,power});
     }
     if (samples) out.points.push_back({depth,-1,lift(trace.tail.z)*coeff,power});
-    out.tail=solid_terms(m.hs,tail_moment(m.hs,trace.tail,k,coeff),k,gs,power);
+    out.tail=solid_terms<Trace>(m.hs,tail_moment(m.hs,trace.tail,k,coeff),k,gs,power);
     if constexpr (!std::is_same_v<Visitor,std::nullptr_t>)
         if (visitor) visitor->tail(trace.tail,coeff,power,out.tail);
     out.total.add(out.tail);
