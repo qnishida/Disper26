@@ -16,6 +16,11 @@ target_compile_options(test_vti_cowling PRIVATE ${DISPER26_MATH_FLAGS})
 target_link_libraries(test_vti_cowling PRIVATE Eigen3::Eigen disper26_autodiff_headers)
 add_test(NAME vti_cowling COMMAND test_vti_cowling)
 
+add_executable(test_vti_cowling_coupled test_vti_cowling_coupled.cpp)
+target_compile_options(test_vti_cowling_coupled PRIVATE ${DISPER26_MATH_FLAGS})
+target_link_libraries(test_vti_cowling_coupled PRIVATE Eigen3::Eigen disper26_autodiff_headers)
+add_test(NAME vti_cowling_coupled COMMAND test_vti_cowling_coupled)
+
 # Exercise adjacent binary64 cutoffs under both contraction settings.
 # Native ISA selection applies only to tests built for the local host.
 if(NOT CMAKE_CROSSCOMPILING AND CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang)$"

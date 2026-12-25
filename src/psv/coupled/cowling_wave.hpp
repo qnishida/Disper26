@@ -185,8 +185,9 @@ struct Field {
     std::optional<double> dc_dgs;
 };
 
+template<class Trace>
 inline Field field(const Stack& m,const Ocean& o,const Wave& v,
-                   const CowlingSolid::Trace& trace,double coarse_pressure) {
+                   const Trace& trace,double coarse_pressure) {
     const Plane& plane=trace.plane;
     const Vec bed=plane.bed();
     const double p=cowling::pressure(plane);
