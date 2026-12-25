@@ -17,6 +17,109 @@ static Material rock(double f) {
     return p;
 }
 
+static void check_equal_diagonal_disc() {
+    const double close=whole_layer::roundoff/whole_layer::target;
+    double disc;
+    for (double c:{4.,9.}) {
+        Material p=rock(c-2);
+        p.c11=p.c33=c;
+        p.c44=p.rho=1;
+        require(!whole_layer::equal_diagonal_disc(c,1,p.c13,0,0,1,close,disc),
+                "Repeated root requires compensation");
+        // A one-ulp perturbation in the stored F determines the sign
+        // at the static limit. Exercise both subtraction orders.
+        for (double toward:{0.,c}) {
+            p.c13=std::nextafter(c-2,toward);
+            for (double g:{0.,.00980665}) {
+                const double w=g==0 ? 0. : .01;
+                const double ref=vti_cowling::Polynomial(p,w,1,g).disc.value();
+                require(whole_layer::equal_diagonal_disc(c,1,p.c13,w*w,g,1,close,disc)
+                        && std::abs(disc/ref-1)<whole_layer::roundoff,
+                        "Lost equal-diagonal discriminant residual");
+            }
+        }
+    }
+    require(!whole_layer::equal_diagonal_disc(9,1,0,0,0,1,close,disc),
+            "Unsafe residual subtraction");
+    require(!whole_layer::equal_diagonal_disc(4,5,1,0,0,1,close,disc),
+            "Unsupported shear stiffness should use compensation");
+    require(!whole_layer::equal_diagonal_disc(3.75,1.875,std::numeric_limits<double>::denorm_min(),
+                                             0,0,0x1p180,close,disc),
+            "Subnormal residual product needs compensation");
+    require(!whole_layer::equal_diagonal_disc(0x1p300,0x1p299,0x1p-1022,0x1p-774,
+                                             0,0x1p-179,close,disc),
+            "Underflow would reverse the discriminant sign");
+    const double f=std::nextafter(2.,4.);
+    require(!whole_layer::equal_diagonal_disc(4,1,f,0,std::sqrt((f-2)*(f+4)),1,close,disc),
+            "Cancellation in the factored discriminant needs compensation");
+    require(whole_layer::equal_diagonal_disc(4,3,-2,.25,0,1,close,disc) && disc==.0625,
+            "Negative coupling in equal-diagonal material");
+    // Exterior square of the four-state exponential at 100 decimal digits.
+    const Minors ref(.07483995576815555,.09354515047851349,.2993415815985726,
+                     .299344387939055,.8980177285432791);
+    auto p=createIsotropicParameters(1.,2.,1.);
+    for (double l:{std::nextafter(1.,0.),1.,std::nextafter(1.,2.)}) {
+        p.c44=l;
+        for (double f:{std::nextafter(2.,0.),2.,std::nextafter(2.,4.)}) {
+            p.c13=f;
+            const auto r=whole_layer::apply(p,.01,2,.0001,10,Minors::Unit(I13));
+            require((r.direction-ref).norm()<whole_layer::target &&
+                    std::abs(r.log_norm-40.91815609564059)<whole_layer::target,
+                    "Low-speed equal-diagonal action");
+        }
+    }
+    // Independent four-state exponentials at 200 decimal digits.
+    const auto crust=createIsotropicParameters(1.2,3.4,2.3);
+    const auto thick=whole_layer::apply(crust,.01,2,.0001,100,Minors::Unit(I13));
+    const Minors expected(.010661459134048328,.0072647967138150735,.08558266027313097,
+                          .08558331063883531,.9925646886820578);
+    require((thick.direction-expected).norm()<whole_layer::target &&
+            std::abs(thick.log_norm-403.5208174678756)<whole_layer::target,
+            "Rounded isotropic coupling in a thick layer");
+    p.c11=p.c33=2.e80;
+    p.c44=p.c66=1.e80;
+    p.c13=0;
+    const auto large=whole_layer::apply(p,1,1,0,1,Minors::Unit(I13));
+    require(large.direction[I24]>0 && std::abs(large.log_norm-367.4489157546669)<whole_layer::target,
+            "Finite discriminant after overflowing direct products");
+}
+
+static void check_retry_scope() {
+    using Failure=whole_layer::Unresolved;
+    const auto p=createIsotropicParameters(.001,1.6,1.9);
+    const auto hs=createIsotropicParameters(4.5,8.,3.3);
+    const double w=62.831853071795862,k=628318.53071795858;
+    auto unstable=p;
+    unstable.c13=unstable.c33;
+    bool invalid_material=false;
+    try { whole_layer::apply(unstable,w,k,0,.1,Minors::Unit(I13)); }
+    catch (const std::invalid_argument&) { invalid_material=true; }
+    require(invalid_material,"Invalid stiffness should not request precision");
+    bool range=false;
+    try { whole_layer::apply(p,w,k,0,.1,Minors::Constant(1.e308)); }
+    catch (const Failure&) { throw; }
+    catch (const std::runtime_error&) { range=true; }
+    require(range,"Overflow should not request a cancellation retry");
+    for (double h:{0.,.1}) {
+        for (double x:{0.,std::numeric_limits<double>::quiet_NaN(),
+                       std::numeric_limits<double>::infinity()}) {
+            bool invalid=false;
+            try { whole_layer::apply(p,w,k,0,h,Minors::Constant(x)); }
+            catch (const std::invalid_argument&) { invalid=true; }
+            require(invalid,"Invalid input should not request precision");
+        }
+    }
+    // Individual layers pass, but the accumulated log lost 3.88e-9
+    // against a single 100-digit action of the same total thickness.
+    const Layers layers(32,p);
+    const std::vector<double> h(32,.1);
+    whole_layer::propagate({Layers{p},std::vector<double>{.1},hs},w,k,0);
+    bool unresolved=false;
+    try { whole_layer::propagate({layers,h,hs},w,k,0); }
+    catch (const Failure& e) { unresolved=e.reason==Failure::Reason::cancellation; }
+    require(unresolved,"Accumulated precision loss in a soft stack");
+}
+
 static void check_initial() {
     // Independently generated with vti_cowling_propagation.impedance at
     // 110 digits, k=1. Each pair straddles a 1/64 screening threshold.
@@ -129,7 +232,9 @@ static void finite_layers() {
                       .0002729574939056081,1.0009457015893077);
     bool lost=false;
     try { whole_layer::apply(p,w,1,0,2.e4,weak); }
-    catch (const std::runtime_error&) { lost=true; }
+    catch (const whole_layer::Unresolved& e) {
+        lost=e.reason==whole_layer::Unresolved::Reason::cancellation;
+    }
     require(lost,"Unresolved intermediate cancellation accepted");
     for (double h : {.499999,.500001}) {
         const auto ref=VtiCowlingSolid(0).reduced(p,{0,1,h});
@@ -149,7 +254,9 @@ static void finite_layers() {
     const double l=crust.c44;
     lost=false;
     try { whole_layer::apply(crust,0,1,0,30,Minors(2*l,1,0,0,-4*l*l)); }
-    catch (const std::runtime_error&) { lost=true; }
+    catch (const whole_layer::Unresolved& e) {
+        lost=e.reason==whole_layer::Unresolved::Reason::cancellation;
+    }
     require(lost,"Unresolved static null vector accepted");
     require(whole_layer::apply(p,0,1.e-155,0,0,Minors::Unit(I24)).direction==Minors::Unit(I24),
             "Zero thickness identity");
@@ -167,7 +274,9 @@ static void finite_layers() {
     }
     bool unresolved=false;
     try { whole_layer::apply(p,0,1,0,1.e9,Minors::Unit(I13)); }
-    catch (const std::runtime_error&) { unresolved=true; }
+    catch (const whole_layer::Unresolved& e) {
+        unresolved=e.reason==whole_layer::Unresolved::Reason::exponent;
+    }
     require(unresolved,"Unresolved phase accepted");
     p=rock(-4);
     p.c11=3; p.c33=8; p.c66=.5; p.rho=2;
@@ -175,7 +284,9 @@ static void finite_layers() {
     bool rejected=false;
     try {
         whole_layer::apply(p,1,1,0,1000,Minors(4,1,-2,-4,-8));
-    } catch (const std::runtime_error&) { rejected=true; }
+    } catch (const whole_layer::Unresolved& e) {
+        rejected=e.reason==whole_layer::Unresolved::Reason::cancellation;
+    }
     require(rejected,"Undetected subdominant input");
     const Layers layers{rock(0)};
     const Material hs=rock(-3);
@@ -250,6 +361,8 @@ static void coupled_roots() {
 }
 
 int main() {
+    check_equal_diagonal_disc();
+    check_retry_scope();
     check_initial();
     finite_layers();
     coupled_roots();

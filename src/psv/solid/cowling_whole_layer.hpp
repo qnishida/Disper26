@@ -10,6 +10,17 @@ using Minors = VtiCowlingSolid::Minors;
 constexpr double target=1.e-9;
 constexpr double roundoff=32*eps;
 
+// Only these failures are candidates for a higher-precision stack retry.
+// Keep loss of trapping and invalid inputs distinct.
+struct Unresolved : std::runtime_error {
+    enum class Reason { exponent, cancellation };
+    const Reason reason;
+    explicit Unresolved(Reason why)
+        : std::runtime_error(why==Reason::exponent ? "Unresolved whole-layer exponent"
+                                                   : "Unresolved whole-layer cancellation"),
+          reason(why) {}
+};
+
 // Skip expansion arithmetic only on a well separated stable material.
 // The margin allows for subtraction, multiplication and rounding of F^2.
 inline void check(const Material& p,double w,double k,double g) {
@@ -103,7 +114,7 @@ inline Weights coefficients(double u,double v,double product) {
     // A phase or log amplitude that rounds by more than the absolute
     // target cannot be recovered by scaling the exponential.
     if (roundoff*std::sqrt(std::abs(u)+gap)>target)
-        throw std::runtime_error("Unresolved whole-layer exponent");
+        throw Unresolved(Unresolved::Reason::exponent);
     const double large=u+std::copysign(gap,u);
     const double small=v>=0 ? product/large : 0;
     const double sigma=v>=0 ? std::sqrt(std::max({0.,large,small})) :
@@ -161,9 +172,34 @@ inline double safe_norm(const Minors& y) {
     return std::isnormal(squared) ? std::sqrt(squared) : y.stableNorm();
 }
 
+// For A=C write b=b0+r, b0=(C+L)d-2CLk^2 and
+// r=(F+2L-C)(F+C)k^2. This avoids subtracting nearly equal fourth
+// powers at low speed. Keep the actual stored F, even for ISO inputs.
+inline bool equal_diagonal_disc(double c,double l,double f,double d,double gamma,
+                                double k,double close,double& disc) {
+    if (l>c) return false;
+    // Sterbenz: either C-2L or F-C is exact in the selected interval.
+    if (l<c/4 && !(f>=c/2 && f<=2*c)) return false;
+    const double residual=l>=c/4 ? f-(c-2*l) : (f-c)+2*l;
+    // A later large k can hide underflow in an earlier product.
+    const double factor=residual*(f+c), linear=factor*k, r=linear*k;
+    if (residual!=0 && !(std::isnormal(factor) && std::isnormal(linear) &&
+                        std::isnormal(r))) return false;
+    const double rate=(c-l)*d, gravity=4*c*l*gamma*gamma;
+    const double first=rate*rate+gravity;
+    const double a=(c+l)*d,b=2*c*l*k*k;
+    const double value=first+r*(2*(a-b)+r);
+    const double scale=first+std::abs(r)*(2*(a+b)+std::abs(r));
+    if (!(std::isnormal(value) && std::abs(value)>close*scale)) return false;
+    disc=value;
+    return true;
+}
+
 inline Result apply(const Material& p,double w,double k,double g,double h,const Minors& input) {
     check(p,w,k,g);
     if (!std::isfinite(h)) throw std::invalid_argument("Invalid layer thickness");
+    if (!input.allFinite() || input.isZero(0))
+        throw std::invalid_argument("Invalid initial minors");
     if (h==0) {
         const double norm=input.stableNorm();
         if (!(norm>0 && std::isfinite(norm))) throw std::runtime_error("Invalid initial minors");
@@ -189,8 +225,12 @@ inline Result apply(const Material& p,double w,double k,double g,double h,const 
     const double bound=(d+l*k*k)*(d+p.c11*k*k)+gamma*gamma;
     const double sum=l*(d+l*k*k)+c*(d+p.c11*k*k)+j*j;
     const double close=(roundoff/target)*std::max(1.,std::abs(h)*std::sqrt(sum/cl));
-    if (std::abs(det)<=close*bound || std::abs(b)<=close*sum ||
-        std::abs(disc)<=close*(sum*sum+4*cl*bound)) {
+    // Require positive evidence of separation. In particular inf-inf
+    // can produce NaN even when the factored discriminant is finite.
+    if (!(std::isfinite(det) && std::abs(det)>close*bound) ||
+        !(std::isfinite(b) && std::abs(b)>close*sum) ||
+        (!(std::isfinite(disc) && std::abs(disc)>close*(sum*sum+4*cl*bound)) &&
+         !(p.c11==c && equal_diagonal_disc(c,l,f,d,gamma,k,close,disc)))) {
         const vti_cowling::Polynomial poly(p,w,k,g);
         b=poly.b.value();
         det=poly.m.value();
@@ -199,7 +239,7 @@ inline Result apply(const Material& p,double w,double k,double g,double h,const 
     const double hh=h*h/cl,u=-hh*b;
     if (!(std::isnormal(stress) && std::isnormal(t) && std::isnormal(cl) &&
           std::isfinite(hh) && (std::isnormal(hh) || std::abs(h)*std::sqrt(sum/cl)<eps)))
-        throw std::runtime_error("Unresolved whole-layer scale");
+        throw std::runtime_error("Unrepresentable whole-layer scale");
     const double v=4*hh*h*h*det;
     const auto r=coefficients(u,v,hh*hh*disc);
     const double coupling=f*k/c;
@@ -239,14 +279,17 @@ inline Result apply(const Material& p,double w,double k,double g,double h,const 
     envelope[I13]/=stress;
     envelope[I24]*=stress;
     const double norm=safe_norm(out);
+    if (!(std::isfinite(norm) && std::isfinite(size) && std::isfinite(total) &&
+          envelope.allFinite()))
+        throw std::runtime_error("Unrepresentable whole-layer action");
     const double physical=safe_norm(envelope)/norm;
     const double exponent=std::sqrt(std::abs(u)+std::sqrt(std::abs(v)));
     // The final sum also amplifies exponent error. These screens are
     // normwise and do not certify individual small bed entries.
     const double loss=std::max({balanced,physical,exponent*total/size});
-    if (!(norm>0 && std::isfinite(norm) && physical>0 && balanced>0 &&
+    if (!(norm>0 && physical>0 && balanced>0 &&
           roundoff*loss<=target))
-        throw std::runtime_error("Unresolved whole-layer cancellation");
+        throw Unresolved(Unresolved::Reason::cancellation);
     return {out/norm,r.sigma+std::log(norm),loss};
 }
 
@@ -256,11 +299,19 @@ inline Result propagate(const Stack& model,double w,double k,double g) {
     if (!(norm>0 && std::isfinite(norm)))
         throw std::runtime_error("Invalid whole-layer initial norm");
     Result state{start/norm,std::log(norm),1};
+    double correction=0, accumulated=0;
     for (int i=int(model.layers.size())-1;i>=model.first;--i) {
         if (!(model.h[i]>0)) throw std::invalid_argument("Invalid solid thickness");
         const auto next=apply(model.layers[i],w,k,g,model.h[i],state.direction);
         state.direction=next.direction;
-        state.log_norm+=next.log_norm;
+        const double add=next.log_norm-correction, sum=state.log_norm+add;
+        correction=(sum-state.log_norm)-add;
+        state.log_norm=sum;
+        // Budget the local estimates across the stack. This additive
+        // screen does not bound amplification of incoming direction errors.
+        accumulated+=next.cancellation;
+        if (roundoff*accumulated>target)
+            throw Unresolved(Unresolved::Reason::cancellation);
         state.cancellation=std::max(state.cancellation,next.cancellation);
     }
     return state;
