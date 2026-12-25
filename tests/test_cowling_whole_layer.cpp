@@ -1,4 +1,6 @@
 #include "../src/psv/solid/cowling_whole_layer.hpp"
+#include "../src/psv/solid/cowling.hpp"
+#include "../src/psv/solid/vti_cowling.hpp"
 #include "../src/psv/coupled/cowling_wave.hpp"
 #include "fixtures/vti_cowling_propagation.hpp"
 #include "fixtures/vti_cowling_coupled.hpp"
@@ -121,6 +123,20 @@ static void check_retry_scope() {
 }
 
 static void check_initial() {
+    const auto iso=createIsotropicParameters(4.5,8.,3.3);
+    for (double g:{0.,.00980665}) {
+        const auto y=whole_layer::initial(iso,4.,1,g);
+        require(y[I13]==1 && y.isApprox(CowlingSolid(g).initial(iso,4.,1),1.e-9) &&
+                y.isApprox(VtiCowlingSolid(g).initial(iso,4.,1),1.e-9),
+                "Inconsistent isotropic halfspace orientation");
+    }
+    // The impedance can be finite while its determinant overflows.
+    const Two z=vti_cowling::halfspace(iso,0,1.e200,0,false).z;
+    require(z.allFinite() && !std::isfinite(z.determinant()),"Expected determinant overflow");
+    bool overflow=false;
+    try { vti_cowling::initial(iso,0,1.e200,0); }
+    catch (const std::runtime_error&) { overflow=true; }
+    require(overflow,"Nonfinite halfspace minors");
     // Independently generated with vti_cowling_propagation.impedance at
     // 110 digits, k=1. Each pair straddles a 1/64 screening threshold.
     const struct {
@@ -171,8 +187,11 @@ static void check_initial() {
         p.c11=v.a; p.c33=v.c; p.c13=v.f; p.c44=v.l; p.c66=v.n; p.rho=v.rho;
         const auto y=whole_layer::initial(p,v.w,v.k,v.g);
         const Minors ref(v.z01,1,v.z11,v.z00,v.z00*v.z11-v.z01*v.z01);
-        require(y.isApprox(ref,1.e-9) && std::abs(y[I12]-v.z01)<=1.e-9*std::abs(v.z01),
-                "Halfspace impedance");
+        const auto compensated=vti_cowling::initial(p,v.w,v.k,v.g);
+        for (const auto& state : {y,compensated})
+            require(state[I13]==1 && state.isApprox(ref,1.e-9) &&
+                    std::abs(state[I12]-v.z01)<=1.e-9*std::abs(v.z01),
+                    "Halfspace impedance");
     }
     for (double f : {-4.,-2.,0.,2.,3.}) {
         for (double g : {0.,.25}) {

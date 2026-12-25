@@ -1,5 +1,6 @@
 #pragma once
 
+#include "cowling_minors.hpp"
 #include "elastic.hpp"
 #include "subspace.hpp"
 
@@ -11,8 +12,8 @@ namespace disper26::psv {
 // No surface correction or hydrostatic traction jump is needed here.
 class CowlingSolid {
 public:
-    using Reduced = Eigen::Matrix<double,5,5>;
-    using Minors = Eigen::Matrix<double,5,1>;
+    using Reduced = cowling::Reduced;
+    using Minors = cowling::Minors;
 
     explicit CowlingSolid(double gravity) : g(gravity) {
         if (!(g>=0 && std::isfinite(g)))
@@ -131,11 +132,7 @@ public:
     }
 
     Minors initial(const Material& p, double omega, double k) const {
-        const Two z=impedance(p,omega,k);
-        Minors y;
-        y << z(0,1),1,z(1,1),z(0,0),z.determinant();
-        if (!y.allFinite()) throw std::runtime_error("Nonfinite solid halfspace minors");
-        return y;
+        return cowling::initial_minors(impedance(p,omega,k),"Nonfinite solid halfspace minors");
     }
 
     // Positive normalization preserves orientation for later counting.

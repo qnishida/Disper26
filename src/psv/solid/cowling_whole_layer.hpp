@@ -1,12 +1,12 @@
 #pragma once
 
-#include "vti_cowling.hpp"
+#include "vti_cowling_spectrum.hpp"
 
 // Experimental phase-only action. No mode counting, field reconstruction
 // or implicit fallback to a subdivided layer.
 namespace disper26::psv::whole_layer {
 
-using Minors = VtiCowlingSolid::Minors;
+using Minors = cowling::Minors;
 constexpr double target=1.e-9;
 constexpr double roundoff=32*eps;
 
@@ -37,7 +37,7 @@ inline void check(const Material& p,double w,double k,double g) {
 
 inline Minors initial(const Material& p,double w,double k,double g) {
     check(p,w,k,g);
-    auto compensated=[&]() { return VtiCowlingSolid(g).initial(p,w,k); };
+    auto compensated=[&]() { return vti_cowling::initial(p,w,k,g); };
     const double c=p.c33,l=p.c44,f=p.c13,cl=c*l;
     const double d=p.rho*w*w,j=(f+l)*k,gamma=p.rho*g*k;
     const double x=l*k*k-d,z=p.c11*k*k-d,m=x*z-gamma*gamma;

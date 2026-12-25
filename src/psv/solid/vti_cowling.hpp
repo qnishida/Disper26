@@ -1,5 +1,7 @@
 #pragma once
 
+#include "elastic.hpp"
+#include "subspace.hpp"
 #include "vti_cowling_spectrum.hpp"
 
 namespace disper26::psv {
@@ -8,15 +10,9 @@ namespace disper26::psv {
 class VtiCowlingSolid {
     const double g;
 
-    static void check(const Material& p,double w,double k) {
-        vti_cowling::validate(p);
-        if (!(w>=0 && k>0 && std::isfinite(w) && std::isfinite(k)))
-            throw std::invalid_argument("Invalid VTI frequency or wavenumber");
-    }
-
 public:
-    using Reduced=CowlingSolid::Reduced;
-    using Minors=CowlingSolid::Minors;
+    using Reduced=cowling::Reduced;
+    using Minors=cowling::Minors;
     using Halfspace=vti_cowling::Halfspace;
     struct Trace {
         double k, gravity;
@@ -31,7 +27,7 @@ public:
     double gravity() const { return g; }
 
     vti_cowling::Spectrum spectrum(const Material& p,double w,double k) const {
-        check(p,w,k);
+        vti_cowling::check_wave(p,w,k);
         return vti_cowling::Polynomial(p,w,k,g).spectrum();
     }
 
@@ -39,7 +35,7 @@ public:
 
     // First untrapped binary64 speed. Zero denotes an empty low-speed sheet.
     double speed_limit(const Material& p,Fixed fixed,double value) const {
-        check(p,0,value);
+        vti_cowling::check_wave(p,0,value);
         using namespace vti_cowling;
         auto trapped=[&](double speed) {
             const Expansion c(speed);
@@ -61,22 +57,19 @@ public:
     }
 
     Halfspace halfspace(const Material& p,double w,double k) const {
-        check(p,w,k);
+        vti_cowling::check_wave(p,w,k);
         return vti_cowling::halfspace(p,w,k,g,true);
     }
     Two impedance(const Material& p,double w,double k) const {
-        check(p,w,k);
+        vti_cowling::check_wave(p,w,k);
         return vti_cowling::halfspace(p,w,k,g,false).z;
     }
     Minors initial(const Material& p,double w,double k) const {
-        const Two z=impedance(p,w,k);
-        Minors y(z(0,1),1,z(1,1),z(0,0),z.determinant());
-        if (!y.allFinite()) throw std::runtime_error("Unrepresentable VTI minors");
-        return y;
+        return vti_cowling::initial(p,w,k,g);
     }
 
     Mat state_generator(const Material& p,double w,double k) const {
-        check(p,w,k);
+        vti_cowling::check_wave(p,w,k);
         const double d=p.rho*w*w, gamma=p.rho*g*k, b=p.c13*k/p.c33;
         Mat a;
         a << 0,1/p.c33,b,0,
@@ -88,7 +81,7 @@ public:
     }
 
     Reduced generator(const Material& p,double w,double k) const {
-        check(p,w,k);
+        vti_cowling::check_wave(p,w,k);
         Reduced b=computeRayleighReducedGeneratorSolid(p,w,k);
         b(I14,I13)=b(I24,I23)=vti_cowling::horizontal(p)*k*k-p.rho*w*w;
         b(I12,I13)=p.rho*g*k;

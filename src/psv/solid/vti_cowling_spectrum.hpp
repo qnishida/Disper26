@@ -1,6 +1,6 @@
 #pragma once
 
-#include "cowling.hpp"
+#include "cowling_minors.hpp"
 
 namespace disper26::psv::vti_cowling {
 
@@ -90,6 +90,12 @@ inline void validate(const Material& p) {
         throw std::invalid_argument("Expected a stable VTI solid with explicit gravity");
 }
 
+inline void check_wave(const Material& p,double w,double k) {
+    validate(p);
+    if (!(w>=0 && k>0 && std::isfinite(w) && std::isfinite(k)))
+        throw std::invalid_argument("Invalid VTI frequency or wavenumber");
+}
+
 enum class Spectrum { Real, Repeated, Conjugate, Mixed, Imaginary, Zero };
 
 // CL q^4 + b q^2 + m. Use x=-X and z=-Z to keep the trapped side positive.
@@ -173,6 +179,12 @@ inline Halfspace halfspace(const Material& p,double w,double k,
     if (!(s>0 && t>0 && std::isfinite(s) && std::isfinite(t)))
         throw std::runtime_error("Unrepresentable VTI decay rates");
     return {z,s,t,d};
+}
+
+inline cowling::Minors initial(const Material& p,double w,double k,double g) {
+    if (!(g>=0 && std::isfinite(g))) throw std::invalid_argument("Invalid VTI gravity");
+    check_wave(p,w,k);
+    return cowling::initial_minors(halfspace(p,w,k,g,false).z,"Unrepresentable VTI minors");
 }
 
 } // namespace disper26::psv::vti_cowling
