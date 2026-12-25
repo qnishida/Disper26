@@ -27,6 +27,9 @@ struct Result {
     std::optional<double> loading;
     Count lower, upper; // always in increasing velocity order
     Field field;
+    // Secant of the normalized determinant from the accepted count probes.
+    // The coordinate is log(t) when present, otherwise velocity.
+    double probe_radius=0, residual_slope=0;
 
     int jump() const { return upper.order-lower.order; }
     std::optional<int> forward_order() const {
@@ -392,7 +395,8 @@ private:
                     continue;
                 return {origin,o.w,v.c,solid.gravity(),o.g,v.log_t,error,evaluations,
                         origin==Origin::Local ? std::nullopt : std::optional<double>(loading),
-                        std::move(lo.count),std::move(hi.count),std::move(result)};
+                        std::move(lo.count),std::move(hi.count),std::move(result),
+                        dx,std::abs(hi.f-lo.f)/(2*dx)};
             } catch (const Failure& e) {
                 if (e.reason!=Reason::Untrapped && e.reason!=Reason::Count) throw;
             }

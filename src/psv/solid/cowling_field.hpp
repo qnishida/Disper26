@@ -110,8 +110,9 @@ struct SolidField {
 
 // The same shear-free state supports a homogeneous eigenmode at a pressure
 // node or a forced unit-pressure evaluation. No downward transfer matrix.
+template<class Visitor=std::nullptr_t>
 inline SolidField reconstruct(const Stack& m,const CowlingSolid::Trace& trace,
-                              Amplitude factor,bool samples) {
+                              Amplitude factor,bool samples,Visitor* visitor=nullptr) {
     SolidField out;
     const double k=trace.k, gs=trace.gravity;
     auto [coeff,power]=scaled_pair(trace.plane.free_shear(),factor);
@@ -127,7 +128,10 @@ inline SolidField reconstruct(const Stack& m,const CowlingSolid::Trace& trace,
             coeff=s.r.triangularView<Eigen::Upper>().solve(coeff);
             rescale(coeff,power);
             const Vec y=s.bottom*coeff;
-            out.total.add(solid_terms(m.layers[i],unscale(moments(s,y),s.scale),k,gs,power));
+            const auto terms=solid_terms(m.layers[i],unscale(moments(s,y),s.scale),k,gs,power);
+            out.total.add(terms);
+            if constexpr (!std::is_same_v<Visitor,std::nullptr_t>)
+                if (visitor) visitor->slab(s,y,power,terms,slabs==trace.plane.slabs.rend() || slabs->index!=i);
             top=y;
             top[1]*=s.scale;
             top[3]*=s.scale;
@@ -137,6 +141,8 @@ inline SolidField reconstruct(const Stack& m,const CowlingSolid::Trace& trace,
     }
     if (samples) out.points.push_back({depth,-1,lift(trace.tail.z)*coeff,power});
     out.tail=solid_terms(m.hs,tail_moment(m.hs,trace.tail,k,coeff),k,gs,power);
+    if constexpr (!std::is_same_v<Visitor,std::nullptr_t>)
+        if (visitor) visitor->tail(trace.tail,coeff,power,out.tail);
     out.total.add(out.tail);
     const auto& e=out.total;
     if (!(e.i1>0 && std::isfinite(e.i1) && std::isfinite(e.i2) &&
