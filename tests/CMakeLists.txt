@@ -45,6 +45,11 @@ target_compile_options(test_solid_cowling_kernels PRIVATE ${DISPER26_MATH_FLAGS}
 target_link_libraries(test_solid_cowling_kernels PRIVATE Eigen3::Eigen disper26_autodiff_headers)
 add_test(NAME solid_cowling_kernels COMMAND test_solid_cowling_kernels)
 
+add_executable(test_vti_cowling_kernels test_vti_cowling_kernels.cpp)
+target_compile_options(test_vti_cowling_kernels PRIVATE ${DISPER26_MATH_FLAGS})
+target_link_libraries(test_vti_cowling_kernels PRIVATE Eigen3::Eigen disper26_autodiff_headers)
+add_test(NAME vti_cowling_kernels COMMAND test_vti_cowling_kernels)
+
 add_executable(test_dispersion_context test_dispersion_context.cpp)
 add_test(NAME dispersion_context COMMAND test_dispersion_context)
 

@@ -11,16 +11,17 @@ namespace sc=psv::coupled::solid_cowling;
 // observable and sample. A large shallow signal must not mask a weak tail.
 struct Sum {
     Scaled value, scale;
+    bool resolved=true;
 
     void add(Scaled term) {
         value=value+term;
         scale=scale+magnitude(term);
     }
     Sum times(Scaled factor) const {
-        return {value*factor,scale*magnitude(factor)};
+        return {value*factor,scale*magnitude(factor),resolved || !factor.fraction};
     }
     Sum operator+(const Sum& b) const {
-        return {value+b.value,scale+b.scale};
+        return {value+b.value,scale+b.scale,resolved && b.resolved};
     }
 };
 
@@ -47,6 +48,7 @@ inline Gradient material(const Material& p,const Mat& m,int power,
 }
 
 struct Accumulator {
+    using Traversal=Visitor<Accumulator>;
     double w,k,gs;
     std::vector<Gradient> layers;
     std::vector<std::optional<Gradient>> points;
@@ -74,23 +76,27 @@ struct Untrapped : std::domain_error {
     using std::domain_error::domain_error;
 };
 
-struct Sample {
-    Accumulator sums;
+template<class Acc>
+struct BasicSample {
+    Acc sums;
     double pressure=0, residual=0;
-    Scaled load{}, displacement{}, solid_flux{}, water_flux{};
+    Scaled load{}, displacement{}, solid_flux{}, water_flux{}, solid_inertia{};
     Scaled flux() const { return solid_flux+water_flux; }
     Scaled ratio() const { return displacement/load; }
 };
 
-inline Sample sample(const Stack& m,const std::vector<Location>& points,
-                     CowlingSolid solid,double w,double k,int mesh,
+using Sample=BasicSample<Accumulator>;
+
+template<class Acc=Accumulator,class Solid>
+inline BasicSample<Acc> sample(const Stack& m,const std::vector<Location>& points,
+                     Solid solid,double w,double k,int mesh,
                      const sc::Ocean* ocean=nullptr,const sc::Wave* wave=nullptr) {
     const auto t=[&] {
         try { return solid.trace_at_k(m,w,k,true,mesh); }
         catch (const std::domain_error& e) { throw Untrapped(e.what()); }
     }();
     const Vec bed=t.plane.bed();
-    Sample a{{w,k,solid.gravity(),{},{},{}}};
+    BasicSample<Acc> a{{w,k,solid.gravity(),{},{},{}}};
     a.pressure=cowling::pressure(t.plane);
     cowling::Amplitude factor{1.};
     if (wave) {
@@ -103,14 +109,15 @@ inline Sample sample(const Stack& m,const std::vector<Location>& points,
     }
     a.load=Scaled(-bed[1])*Scaled(factor.value,factor.exponent);
     a.displacement=Scaled(bed[0])*Scaled(factor.value,factor.exponent);
-    Visitor<Accumulator> visitor{m,points,w,t,a.sums};
+    typename Acc::Traversal visitor{m,points,w,t,a.sums};
     const auto field=cowling::reconstruct(m,t,factor,false,&visitor);
     a.solid_flux={field.total.i3,field.total.exponent};
+    a.solid_inertia={field.total.i1,field.total.exponent};
     // As in the mode solver, retain the inertia scale even when
     // horizontal flux terms cancel within every slab.
     const Scaled c=Scaled(w)/k;
     a.sums.flux_scale=std::max(a.sums.flux_scale,
-                              c*c*Scaled(field.total.i1,field.total.exponent));
+                              c*c*a.solid_inertia);
     return a;
 }
 
