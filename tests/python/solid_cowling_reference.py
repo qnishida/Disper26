@@ -102,24 +102,24 @@ def derivatives(model, omega, k, gs, gw):
 
 
 @lru_cache(None)
-def _quadrature(precision):
+def _quadrature(precision, order):
     # Recompute the nodes if a caller changes working precision.
     with mp.workprec(precision):
-        x, weight = mp.gauss_quadrature(40, "legendre")
+        x, weight = mp.gauss_quadrature(order, "legendre")
         return tuple(zip(x, weight))
 
 
-def integrate_layer(generator, height, bottom):
+def integrate_layer(generator, height, bottom, order=40):
     """Integrate yy^T by direct Gauss-Legendre samples of the wavefield."""
     moment = mp.zeros(bottom.rows)
     half = mp.mpf(height)/2
-    for x, weight in _quadrature(mp.prec):
+    for x, weight in _quadrature(mp.prec, order):
         y = mp.expm(half*(x+1)*generator)*bottom
         moment += (half*weight)*y*y.T
     return moment
 
 
-def energies(model, omega, k, gs, gw):
+def energies(model, omega, k, gs, gw, *, parts=False, order=40):
     """Return I1, I2, I3 and the solid integral of rho*w*r, including its tail."""
     _, ratio, rates, modes = forced(model, omega, k, gs, gw)
     # The reconstructed field is real. Integrate every modal cross term.
@@ -139,14 +139,16 @@ def energies(model, omega, k, gs, gw):
                           horizontal+(m[0, 3]-f*m[1, 2]/c+gs*wr)/k, wr])
 
     total = solid_terms(model.halfspace, tail)
+    tail_wr = total[3]
     bottom = modes[0]+modes[1]
     for layer in reversed(model.layers):
         gen = solid_generator(layer, omega, k, gs)
-        total += solid_terms(layer, integrate_layer(gen, layer[3], bottom))
+        total += solid_terms(layer, integrate_layer(gen, layer[3], bottom, order))
         bottom = mp.expm(layer[3]*gen)*bottom
 
+    solid_i3 = total[2]
     gen = fluid_generator(model, omega, k, gw)
-    m = integrate_layer(gen, model.water_depth, mp.matrix([ratio, -1]))
+    m = integrate_layer(gen, model.water_depth, mp.matrix([ratio, -1]), order)
     rho, vp = mp.mpf(model.water_density), mp.mpf(model.water_speed)
     # Free slip at the bed. The fluid horizontal displacement follows
     # from the fluid momentum equation, independently of the solid r.
@@ -155,4 +157,7 @@ def energies(model, omega, k, gs, gw):
     total[0] += rho*(m[0, 0]+rr)
     total[1] += m[1, 1]/(rho*vp**2)+2*rho*gw*k*(row*m)[0, 0]
     total[2] += rho*(omega/k)**2*rr
-    return tuple(map(mp.re, total))
+    values = tuple(map(mp.re, total))
+    if parts:
+        return values + (mp.re(solid_i3), mp.re(tail_wr))
+    return values

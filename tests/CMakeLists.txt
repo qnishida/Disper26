@@ -11,6 +11,11 @@ target_compile_options(test_solid_cowling PRIVATE ${DISPER26_MATH_FLAGS})
 target_link_libraries(test_solid_cowling PRIVATE Eigen3::Eigen disper26_autodiff_headers)
 add_test(NAME solid_cowling COMMAND test_solid_cowling)
 
+add_executable(test_coupled_cowling test_coupled_cowling.cpp)
+target_compile_options(test_coupled_cowling PRIVATE ${DISPER26_MATH_FLAGS})
+target_link_libraries(test_coupled_cowling PRIVATE Eigen3::Eigen disper26_autodiff_headers)
+add_test(NAME coupled_cowling COMMAND test_coupled_cowling)
+
 add_executable(test_dispersion_context test_dispersion_context.cpp)
 add_test(NAME dispersion_context COMMAND test_dispersion_context)
 

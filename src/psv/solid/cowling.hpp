@@ -19,6 +19,19 @@ public:
             throw std::invalid_argument("Expected finite nonnegative solid gravity");
     }
 
+    double gravity() const { return g; }
+
+    struct Halfspace {
+        Two z;
+        double sum, product; // physical q1+q2 and q1*q2 on the trapped sheet
+    };
+
+    struct Trace {
+        double k, gravity;
+        Halfspace tail;
+        Plane plane;
+    };
+
     Mat state_generator(const Material& p, double omega, double k) const {
         check(p,omega,k);
         const double d=p.rho*omega*omega, b=p.c13*k/p.c33, gamma=p.rho*g*k;
@@ -42,9 +55,18 @@ public:
         return b;
     }
 
+    Halfspace halfspace(const Material& p, double omega, double k) const {
+        return solve_halfspace(p,omega,k,true);
+    }
+
+    Two impedance(const Material& p, double omega, double k) const {
+        return solve_halfspace(p,omega,k,false).z;
+    }
+
+private:
     // On the decaying sheet u' = D u for u = [w, r]. Use the product
     // and sum of the two vertical rates, with no division by their gap.
-    Two impedance(const Material& p, double omega, double k) const {
+    Halfspace solve_halfspace(const Material& p, double omega, double k,bool need_rates) const {
         check(p,omega,k);
         const double c=p.c33, l=p.c44;
         const double vs=p.vs(), vp=p.vp();
@@ -62,9 +84,10 @@ public:
         const double z=p.rho*std::fma(-k,vp,omega)*(omega+k*vp);
         const double j=(p.c13+l)*k, gamma=p.rho*gravity*k;
         double margin=x*z-gamma*gamma;
-        // If cancellation loses half the significand, recover the discarded
-        // terms. This switch does not widen the boundary of the trapped sheet.
-        if (g>0 && std::abs(margin)<=std::sqrt(eps)*(x*z))
+        // Tail moments divide by the square root of the margin. Allow
+        // eight eps of roundoff on the uncancelled product before testing
+        // the 1e-9 relative target. This changes no trapping criterion.
+        if (g>0 && std::abs(margin)<=(8*eps/1.e-9)*(x*z))
             margin=p.rho*p.rho*cutoff_margin(vs,vp,omega,k,gravity);
         if (!(margin>0))
             throw std::domain_error("Solid Cowling halfspace requires two decaying modes");
@@ -84,9 +107,17 @@ public:
         result << c*a(0,0),coupling,coupling,l*a(1,1);
         for (int i=0;i<result.size();++i) result(i)=std::scalbn(result(i),exponent);
         if (!result.allFinite()) throw std::runtime_error("Nonfinite solid impedance");
-        return result;
+        // The physical rate product scales quadratically and may be out
+        // of range even if every impedance entry is representable.
+        if (!need_rates) return {result,0.,0.};
+        const double rate_sum=std::scalbn(sum,exponent);
+        const double rate_product=std::scalbn(product,2*exponent);
+        if (!(rate_sum>0 && rate_product>0 && std::isfinite(rate_sum) && std::isfinite(rate_product)))
+            throw std::runtime_error("Unrepresentable solid Cowling decay rates");
+        return {result,rate_sum,rate_product};
     }
 
+public:
     // Return physical Haskell matrices for short signed increments only.
     // Use the normalized stack operations below for thick layers.
     Mat state(const Material& p, const WaveVariables<double>& v) const {
@@ -114,6 +145,32 @@ public:
     // halfspace and omit the solid gravitational terms in the energy.
     Basis subspace_at_k(const Stack& model, double omega, double k) const {
         return advance(model,omega,k,lift(impedance(model.hs,omega,k)));
+    }
+
+    // The two isotropic squared vertical rates are real, also when one
+    // changes sign. Use the same phase and decay caps as the Bran counter.
+    int substeps(const Material& p,double omega,double k,double h,int refinement) const {
+        check(p,omega,k);
+        const double s=omega/p.vs(), a=omega/p.vp();
+        const double gap=std::hypot(.5*(s*s-a*a),g*k/(p.vs()*p.vp()));
+        const double mid=k*k-.5*(s*s+a*a);
+        const double phase=std::sqrt(std::max(0.,gap-mid));
+        const double slow=std::sqrt(std::max(0.,mid-gap));
+        const double fast=std::sqrt(std::max(0.,mid+gap));
+        const double rate=std::max({k,s,std::sqrt(g*k)/p.vs(),phase/.02,slow/.1,fast/.5});
+        const double n=refinement*std::ceil(h*rate);
+        if (!(n>=1 && n<=1000000))
+            throw std::runtime_error("Invalid or excessive solid propagation distance");
+        return int(n);
+    }
+
+    Trace trace_at_k(const Stack& model,double omega,double k,
+                     bool save=true,int refinement=1) const {
+        if (refinement<1) throw std::invalid_argument("Expected positive Cowling refinement");
+        Trace out{k,g,halfspace(model.hs,omega,k),{}};
+        out.plane.basis=advance(model,omega,k,lift(out.tail.z),refinement,
+                                save ? &out.plane.slabs : nullptr);
+        return out;
     }
 
 private:
@@ -228,24 +285,32 @@ private:
     }
 
     template<class Field>
-    Field advance(const Stack& model, double omega, double k, Field y) const {
+    Field advance(const Stack& model, double omega, double k, Field y,
+                  int refinement=0,std::vector<Slab>* slabs=nullptr) const {
         constexpr bool reduced_field=std::is_same_v<Field,Minors>;
         for (int i=int(model.layers.size())-1;i>=model.first;--i) {
             const auto layer=scaled_generator<Field::RowsAtCompileTime>(model.layers[i],omega,k);
-            const double n=std::ceil(model.h[i]*layer.rate);
+            const double n=refinement ? substeps(model.layers[i],omega,k,model.h[i],refinement)
+                                      : std::ceil(model.h[i]*layer.rate);
             if (!(n>=1 && n<=1000000))
                 throw std::runtime_error("Invalid or excessive solid propagation distance");
             const auto e=layer.step(model.h[i]/n);
             y=layer.scale.asDiagonal()*y;
             for (int step=0;step<int(n);++step) {
-                y=e*y;
                 if constexpr (reduced_field) {
+                    y=e*y;
                     const double norm=y.cwiseAbs().maxCoeff();
                     if (!(norm>0 && std::isfinite(norm)))
                         throw std::runtime_error("Lost the reduced solid subspace");
                     y/=norm;
                 } else {
-                    orthogonalize(y);
+                    const Basis bottom=y;
+                    y.noalias()=e*bottom;
+                    const Two r=orthogonalize(y);
+                    if (slabs) {
+                        const double dz=model.h[i]/n;
+                        slabs->push_back({i,dz,layer.inv[1],layer.a*dz,bottom,r});
+                    }
                 }
             }
             y=layer.inv.asDiagonal()*y;
