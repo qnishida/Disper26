@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <stdexcept>
 #include <utility>
 
@@ -9,9 +10,11 @@ namespace disper26::psv::coupled::solid_cowling {
 
 // Brent-Dekker on finite, signed samples. The caller retains any useful
 // intermediate samples and checks the physical residual and orientation.
-// A small residual alone does not resolve the coordinate.
+// A small residual alone does not resolve the coordinate. If the step
+// budget runs out, the caller must check the returned bracket width.
 template<class Sample,class Coord,class Eval>
-inline std::pair<Sample,Sample> refine_bracket(Sample a,Sample b,Coord x,Eval sample) {
+inline std::pair<Sample,Sample> refine_bracket(Sample a,Sample b,Coord x,Eval sample,
+                                              int max_steps=std::numeric_limits<int>::max()) {
     if (!(x(a)<x(b) && std::isfinite(a.f) && std::isfinite(b.f)))
         throw std::invalid_argument("Invalid Cowling bracket");
     if (a.f==0) return {a,a};
@@ -22,7 +25,7 @@ inline std::pair<Sample,Sample> refine_bracket(Sample a,Sample b,Coord x,Eval sa
     Sample c=a;
     double d=x(c);
     bool bisected=true;
-    for (;;) {
+    for (int i=0;i<max_steps;++i) {
         const double xa=x(a),xb=x(b),xc=x(c);
         const double lo=std::min(xa,xb),hi=std::max(xa,xb);
         const double mid=lo+.5*(hi-lo);

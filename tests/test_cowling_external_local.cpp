@@ -153,6 +153,28 @@ static void thick_crust() {
     check(a.derivatives()[1],.0056066837046910645,"Thick crust wavenumber partial");
 }
 
+static void log_refinement() {
+    using sc::external_local::Sample;
+    const Sample lo{-1000,3.e-15,1,2},hi{-998,-1.e-15,3,4};
+    auto coordinate=[](const Sample& s) { return s.x; };
+    int calls=0;
+    auto sample=[&](double x) {
+        ++calls;
+        return Sample{x,1.e-15,5,6};
+    };
+    // Both residuals are small and exp(x) vanishes throughout. The first
+    // secant step must preserve the signed bracket and its bed samples.
+    const auto p=sc::refine_bracket(lo,hi,coordinate,sample,1);
+    if (calls!=1 || p.first.x!=-998.5 || p.first.pressure!=5 ||
+        p.second.x!=hi.x || p.second.displacement!=hi.displacement)
+        throw std::runtime_error("Lost budgeted log bracket");
+    // An exact zero at a panel edge needs no further evaluation.
+    const Sample zero{-999,0,7,8};
+    const auto z=sc::refine_bracket(lo,zero,coordinate,sample,80);
+    if (calls!=1 || z.first.x!=zero.x || z.second.x!=zero.x)
+        throw std::runtime_error("Lost sampled log zero");
+}
+
 static void deep_water() {
     const double row[]={228.096,211.2,74.44799999999998,66.825,70.8345,3.3};
     const auto half=rock(row);
@@ -234,6 +256,7 @@ static void limits() {
 }
 
 int main() {
+    log_refinement();
     references();
     differentiated_beds();
     thick_crust();

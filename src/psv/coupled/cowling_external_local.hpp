@@ -1,6 +1,7 @@
 #pragma once
 
 #include "solid_cowling.hpp"
+#include "cowling_refine.hpp"
 #include "../solid/cowling_whole_layer_ad.hpp"
 
 namespace disper26::psv::coupled::solid_cowling {
@@ -165,13 +166,10 @@ inline ExternalCandidate external_candidate(const Stack& m,double omega,VtiCowli
         if (roots!=1 || std::abs(prev.f)<=brent_residual)
             fail(Reason::Ambiguous,"No isolated external-wave root inside the search interval");
 
-        for (int i=0;i<80 && hi.f!=0;++i) {
-            const double x=lo.x+(hi.x-lo.x)*.5;
-            if (x==lo.x || x==hi.x) break;
-            const Sample trial=sample(x);
-            if (trial.f==0 || std::signbit(lo.f)!=std::signbit(trial.f)) hi=trial;
-            else lo=trial;
-        }
+        // Refine log(t) even when both endpoints round to the same speed.
+        const auto bracket=refine_bracket(lo,hi,[](const Sample& s){ return s.x; },sample,80);
+        lo=bracket.first;
+        hi=bracket.second;
         const auto& root=std::abs(lo.f)<std::abs(hi.f) ? lo : hi;
         const double x=root.x,ratio=-root.displacement/root.pressure;
         const Wave wave(o,x,true);
