@@ -1,6 +1,7 @@
 #pragma once
 
 #include "cowling.hpp"
+#include "halfspace_moment.hpp"
 
 namespace disper26::psv::cowling {
 
@@ -25,17 +26,6 @@ struct Amplitude {
         return {std::copysign(std::exp(std::fma(-power,ln2,log_value)),sign),int(power)};
     }
 };
-
-// Separate the arbitrary basis scale from the physical amplitude before
-// forming products. This also covers a bare halfspace with no QR steps.
-inline void rescale(Pair& y,int& power) {
-    const double norm=y.cwiseAbs().maxCoeff();
-    if (!(norm>0 && std::isfinite(norm)))
-        throw std::runtime_error("Lost Cowling coefficients");
-    const int shift=std::ilogb(norm);
-    for (double& x : y) x=std::scalbn(x,-shift);
-    power+=shift;
-}
 
 inline std::pair<Pair,int> scaled_pair(Pair y,Amplitude factor) {
     auto a=factor.normalized();
@@ -85,24 +75,6 @@ inline Integrals solid_terms(const Material& p,const Mat& m,double k,double gs,i
     return {p.rho*(m(0,0)+m(2,2)),
             m(1,1)/p.c33+m(3,3)/p.c44+k*k*horizontal+2*gs*k*wr,
             horizontal+(m(0,3)-p.c13/p.c33*m(1,2)+gs*wr)/k,wr,2*power};
-}
-
-// Solve D M + M D^T = u u^T with the compensated halfspace product.
-// Recomputing det(D) from its entries loses accuracy at the cutoff.
-template<class Halfspace>
-inline Mat tail_moment(const Material& p,const Halfspace& hs,
-                       double k,const Pair& u) {
-    const Two d=hs.decay(p,k);
-    const Two adj=hs.sum*Two::Identity()-d;
-    const Two rhs=u*u.transpose();
-    const Two m=(rhs+adj*rhs*adj.transpose()/hs.product)/(2*hs.sum);
-    const Two dm=d*m;
-    const double scale=rhs.norm()+2*d.norm()*m.norm();
-    if (!(hs.sum>0 && hs.product>0 && m.allFinite() && std::isfinite(scale) &&
-          (dm+dm.transpose()-rhs).norm()<=128*eps*scale))
-        throw std::runtime_error("Unresolved solid Cowling halfspace integral");
-    const Basis v=lift(hs.z);
-    return v*m*v.transpose();
 }
 
 struct SolidField {

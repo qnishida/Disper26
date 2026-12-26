@@ -16,10 +16,11 @@ function(add_isolated_psv_test name)
     add_test(NAME ${name} COMMAND test_${name})
 endfunction()
 
-set(psv_base_headers
+set(psv_halfspace_headers
     core/physics.hpp eval_counters.hpp dispersion_hyperbolic.hpp dispersion_entire.hpp
-    psv/stack.hpp psv/solid/cowling_minors.hpp psv/solid/vti_cowling_spectrum.hpp)
-add_isolated_psv_test(cowling_common ${psv_base_headers}
+    psv/stack.hpp psv/solid/cowling_minors.hpp psv/solid/vti_cowling_spectrum.hpp
+    psv/solid/impedance.hpp psv/solid/cowling_halfspace.hpp psv/solid/halfspace_moment.hpp)
+add_isolated_psv_test(cowling_common ${psv_halfspace_headers}
     psv/fluid/cowling.hpp psv/fluid/gravity_coordinate.hpp psv/coupled/cowling_common.hpp)
 
 add_executable(test_compliance test_compliance.cpp)

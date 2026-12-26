@@ -1,4 +1,6 @@
 #include "../src/psv/coupled/cowling_common.hpp"
+#include "../src/psv/solid/cowling_halfspace.hpp"
+#include "../src/psv/solid/halfspace_moment.hpp"
 #include <stdexcept>
 
 using namespace disper26::psv;
@@ -50,11 +52,33 @@ static void check_partial_load(const fluid::Ocean& o) {
     require(std::abs(large.residual(.5,-2.)+.2)<=1.e-12,"Incorrect scaled residual");
 }
 
+static void check_halfspace(const Material& p,double w,double g) {
+    // The two rate calculations must agree in the isotropic limit.
+    const double k=w/4.;
+    const auto iso=isotropic_cowling::halfspace(p,w,k,g,true);
+    vti_cowling::check_wave(p,w,k);
+    const auto vti=vti_cowling::halfspace(p,w,k,g,true);
+    require(iso.z.isApprox(vti.z,1.e-12),"Halfspace impedance mismatch");
+    Pair u(8.,-4.);
+    int power=0;
+    cowling::rescale(u,power);
+    require(power==3 && u==Pair(1.,-.5),"Incorrect displacement scaling");
+    const Mat m=cowling::tail_moment(p,iso,k,u);
+    require(m.isApprox(cowling::tail_moment(p,vti,k,u),1.e-12),"Halfspace moment mismatch");
+}
+
 int main() {
     constexpr double g=.00980665;
     const double w=2*M_PI/100.;
     auto water=createIsotropicParameters(0.,1.5,1.03);
     auto hs=createIsotropicParameters(4.5,8.,3.3);
+    check_halfspace(hs,w,0.);
+    check_halfspace(hs,w,g);
+    for (double bad : {-g,std::numeric_limits<double>::quiet_NaN(),
+                       std::numeric_limits<double>::infinity()}) {
+        invalid([&] { isotropic_cowling::halfspace(hs,w,w/4.,bad,true); });
+        invalid([&] { vti_cowling::halfspace(hs,w,w/4.,bad,true); });
+    }
     const auto unloaded=sc::checked_ocean({{water},{3.},hs},w,SolidSymmetry::Isotropic);
     require(unloaded.g==0 && !sc::Wave(unloaded,4.).log_t,"Unexpected fluid gravity");
     invalid([&] { sc::Wave(unloaded,-1.,true); });

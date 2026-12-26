@@ -1,16 +1,11 @@
 #pragma once
 
 #include "halfspace.hpp"
+#include "impedance.hpp"
 
 // Flat isotropic solids. State [w,Tzz,r,Tzr], z upwards. Stress in GPa, length in km.
 
 namespace disper26::psv {
-
-inline Basis lift(const Two& z) {
-    Basis v;
-    v << 1,0, z(0,0),z(0,1), 0,1, z(1,0),z(1,1);
-    return v;
-}
 
 // Matrix exponential on a bounded substep. Scaling the traction rows
 // avoids any inverse P/SV wavenumber difference, including at cutoff.
@@ -120,14 +115,7 @@ inline Mat moments(const Slab& s,const Vec& y) {
     throw std::runtime_error("Solid moment series failed to converge");
 }
 
-// B is the upward displacement generator on the decaying subspace.
 // The infinite tail solves B M + M B^T = u u^T, including repeated roots.
-inline Two tail_generator(const Material& m,const Two& z,double k) {
-    Two b;
-    b << z(0,0)/m.c33,(z(0,1)+m.c13*k)/m.c33,
-         z(1,0)/m.c44-k,z(1,1)/m.c44;
-    return b;
-}
 inline Two tail_moments(const Two& b,const Pair& u) {
     const Two q=u*u.transpose();
     const Two adj=b.trace()*Two::Identity()-b;
