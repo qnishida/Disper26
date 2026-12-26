@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../fluid/gravity_coordinate.hpp"
 #include "../mode_count.hpp"
 #include "solution.hpp"
 
@@ -9,38 +10,6 @@ struct GravityRoot {
     Root root;
     double cx, rfx; // Derivatives with respect to log(t).
 };
-
-struct GravityPoint {
-    double c, cx, a, ax, loge, loge_x;
-    GravityPoint(const Ocean& o,double x) {
-        const double t=std::exp(x);
-        c=o.critical/std::sqrt(1+t);
-        cx=-0.5*c*(t/(1+t));
-        const double k=o.w/c, k2=k*k, base=o.w/o.critical;
-        const double nu=std::sqrt(k2+o.q*t), nu_x=(base*base+o.q)*t/(2*nu);
-        const double den=base*(1+t)+nu;
-        a=(k2-o.q)/den;
-        ax=(base*base*t-a*(base*t+nu_x))/den;
-        loge=o.log_e(nu);
-        loge_x=nu_x*(1/nu-2*o.h/(-std::expm1(-2*nu*o.h)));
-    }
-    double fluid_slope(const Ocean& o,double x) const {
-        return (std::exp(loge-x)*(loge_x-1)-ax)/o.rw2;
-    }
-};
-
-// kh*tanh(kh)=omega^2 h/g gives a starting x without forming coth(kh)-1.
-inline double incompressible_seed(const Ocean& o) {
-    const double d=o.h*o.w/o.critical;
-    double z=std::max(d,std::sqrt(d));
-    for (int j=0;j<16;++j) {
-        const double t=std::tanh(z);
-        const double step=(z*t-d)/(t+z*(1-t*t));
-        z-=step;
-        if (std::abs(step)<=4*eps*z) break;
-    }
-    return 2*(std::log(2.)-z-std::log(-std::expm1(-2*z)));
-}
 
 inline GravityRoot external_root(const Stack& m,double w) {
     const Ocean o(m,w);

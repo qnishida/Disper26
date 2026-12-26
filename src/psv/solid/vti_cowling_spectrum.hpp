@@ -90,6 +90,10 @@ inline void validate(const Material& p) {
         throw std::invalid_argument("Expected a stable VTI solid with explicit gravity");
 }
 
+inline void check_gravity(double g) {
+    if (!(g>=0 && std::isfinite(g))) throw std::invalid_argument("Invalid VTI gravity");
+}
+
 inline void check_wave(const Material& p,double w,double k) {
     validate(p);
     if (!(w>=0 && k>0 && std::isfinite(w) && std::isfinite(k)))
@@ -137,6 +141,7 @@ struct Halfspace {
 
 inline Halfspace halfspace(const Material& p,double w,double k,
                                         double g,bool rates) {
+    check_gravity(g);
     int power;
     k=std::frexp(k,&power);
     auto scale=[&](double value) {
@@ -182,7 +187,7 @@ inline Halfspace halfspace(const Material& p,double w,double k,
 }
 
 inline cowling::Minors initial(const Material& p,double w,double k,double g) {
-    if (!(g>=0 && std::isfinite(g))) throw std::invalid_argument("Invalid VTI gravity");
+    check_gravity(g);
     check_wave(p,w,k);
     return cowling::initial_minors(halfspace(p,w,k,g,false).z,"Unrepresentable VTI minors");
 }

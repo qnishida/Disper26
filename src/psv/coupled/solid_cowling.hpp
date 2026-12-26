@@ -1,5 +1,6 @@
 #pragma once
 
+#include "cowling_common.hpp"
 #include "cowling_count.hpp"
 #include "external_gravity.hpp"
 #include "../solid/cowling_whole_layer.hpp"
@@ -11,16 +12,7 @@ namespace disper26::psv::coupled::solid_cowling {
 
 enum class Coordinate { Velocity, LogT };
 enum class Origin { Local, ExternalGravity };
-enum class Reason { Untrapped, PressureNode, Count, Ambiguous, Fold, Budget, Numerical, Precision };
 enum class PhaseTrials { Subdivided, WholeLayer };
-
-struct Failure : std::runtime_error {
-    Reason reason;
-    int evaluations;
-    double loading;
-    Failure(Reason r,const char* message,int n,double load)
-        : std::runtime_error(message),reason(r),evaluations(n),loading(load) {}
-};
 
 struct Result {
     Origin origin;
@@ -49,38 +41,9 @@ inline constexpr bool supported_solid=std::is_same_v<Solid,CowlingSolid> ||
 template<class Solid=CowlingSolid>
 inline Ocean checked_ocean(const Stack& m,double w) {
     static_assert(supported_solid<Solid>,"Unsupported Cowling solid policy");
-    auto finite=[](const Material& p) {
-        for (double x : {p.rho,p.c11,p.c13,p.c33,p.c44,p.c66,p.gravity,
-                         p.gravity_internal_scale,p.gravity_surface_scale})
-            if (!std::isfinite(x)) return false;
-        return true;
-    };
-    auto valid_solid=[&](const Material& p) {
-        if constexpr (std::is_same_v<Solid,VtiCowlingSolid>) {
-            vti_cowling::validate(p);
-            return true;
-        } else {
-            return finite(p) && isotropic(p) && !isLiquidLayer(p) && p.gravity==0;
-        }
-    };
-    if (!(w>0 && std::isfinite(w) && m.first>0 && std::isfinite(m.water) && valid_solid(m.hs)))
-        throw std::invalid_argument("Expected positive frequency, a surface ocean and a compatible halfspace");
-    const auto& f=m.layers.front();
-    for (int i=0;i<int(m.layers.size());++i) {
-        const auto& p=m.layers[i];
-        if (!(m.h[i]>0 && std::isfinite(m.h[i])))
-            throw std::invalid_argument("Expected positive finite thicknesses");
-        if (i>=m.first) {
-            if (!valid_solid(p)) throw std::invalid_argument("Expected isotropic solids and explicit solid gravity");
-        } else if (!(finite(p) && p.rho>0 && p.c33>0 && p.c44==0 && p.c66==0 &&
-                     same(p.c11,p.c33,p.c33) && same(p.c13,p.c33,p.c33) &&
-                     p.gravity_surface_scale==0 && p.gravity>=0 && p.gravity_internal_scale>=0 &&
-                     std::isfinite(gravity(p)) && same(gravity(p),gravity(f),gravity(f)) &&
-                     same(p.rho,f.rho,f.rho) && same(p.c33,f.c33,f.c33))) {
-            throw std::invalid_argument("Expected uniform acoustic water without a surface correction");
-        }
-    }
-    return Ocean(m,w);
+    constexpr auto symmetry=std::is_same_v<Solid,VtiCowlingSolid> ?
+        SolidSymmetry::VTI : SolidSymmetry::Isotropic;
+    return checked_ocean(m,w,symmetry);
 }
 
 // The Stack is a non-owning view. Keep its materials and thicknesses
@@ -474,31 +437,6 @@ private:
             }
         }
         fail(Reason::Count,"Cannot resolve a signed local Cowling crossing");
-    }
-};
-
-// GravityPoint::loge is log(E) even when E and t both underflow.
-// Multiply E/t, A, rho*w^2 and the derivatives by the same positive
-// scale. The derivative here is that of the unscaled fluid response.
-struct LoadTerms {
-    double e, a, rw2, derivative;
-    LoadTerms(const Ocean& o,const GravityPoint& p,double x) {
-        const double d=p.loge-x;
-        const double scale=std::exp(-std::max(0.,d));
-        e=std::exp(std::min(0.,d));
-        a=p.a*scale;
-        rw2=o.rw2*scale;
-        derivative=e*(p.loge_x-1)-p.ax*scale;
-    }
-
-    double residual(double load,double ratio) const {
-        const double b=load*rw2*ratio;
-        const double scale=std::max({e,std::abs(a),std::abs(b)});
-        if (!(scale>0 && std::isfinite(scale)))
-            throw std::runtime_error("Invalid external-wave residual scale");
-        if (scale>std::numeric_limits<double>::max()/4)
-            return (e/scale-a/scale-b/scale)/(e/scale+std::abs(a)/scale+std::abs(b)/scale);
-        return (e-a-b)/(e+std::abs(a)+std::abs(b));
     }
 };
 

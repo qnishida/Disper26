@@ -1,99 +1,40 @@
 #pragma once
 
 #include "../solid/cowling_field.hpp"
-#include "../fluid/cowling.hpp"
-#include <optional>
+#include "cowling_common.hpp"
 
 namespace disper26::psv::coupled::solid_cowling {
 
 using cowling::Amplitude;
 using cowling::Integrals;
 using cowling::Point;
-using fluid::Ocean;
 
-// Keep x even when c rounds to g/omega or exp(x) vanishes. Above the
-// critical speed the ordinary (signed) fluid coordinate is sufficient.
-struct Wave {
-    double c, k, t, a, n2;
-    std::optional<double> log_t;
-    Pair row; // surface traction as a linear form on the bed state
-    double row22_scale; // keep the two terms before cancellation at a rigid root
-
-    Wave(const Ocean& o,double value,bool logarithmic=false) {
-        if (logarithmic && !(o.g>0))
-            throw std::invalid_argument("log_t requires positive fluid gravity");
-        c=logarithmic ? o.critical/std::sqrt(1+std::exp(value)) : value;
-        if (!(c>0 && std::isfinite(c) && std::isfinite(value)))
-            throw std::invalid_argument("Invalid wave coordinate");
-        k=o.w/c;
-        t=logarithmic ? std::exp(value) : o.coordinate(c);
-        if (logarithmic) log_t=value;
-        else if (t>0) log_t=std::log(t);
-        a=o.g/(c*c);
-        n2=k*k+o.q*t;
-        if (log_t) {
-            // Factor t*sinh(nu*h)/nu out of BOTH entries. At large
-            // positive log(E)-x divide by E/t before exponentiating.
-            const double nu=std::sqrt(n2), d=o.log_e(nu)-*log_t;
-            const double b=(k*k-o.q)/(a+nu);
-            const double scale=std::exp(-std::max(0.,d));
-            row << o.rw2*scale,std::exp(std::min(0.,d))-b*scale;
-            row22_scale=std::exp(std::min(0.,d))+std::abs(b)*scale;
-        } else if (n2>0) {
-            const double nu=std::sqrt(n2);
-            const double e=t==0 ? 1. : std::exp(o.log_e(nu));
-            const double b=t*(k*k-o.q)/(a+nu);
-            row << o.rw2*t,e-b;
-            row22_scale=e+std::abs(b);
-        } else {
-            const double q=std::sqrt(-n2);
-            const double s=q==0 ? o.h : std::sin(q*o.h)/q;
-            const double ch=std::cos(q*o.h);
-            row << o.rw2*t*s,ch-a*s;
-            row22_scale=std::abs(ch)+std::abs(a*s);
-        }
-        if (!row.allFinite() || !std::isfinite(n2))
-            throw std::runtime_error("Invalid Cowling water matrix");
+// Multiply the arbitrary shear-free bed state by this factor to
+// obtain surface w=1. Select the better conditioned endpoint equation.
+inline Amplitude water_normalization(const Ocean& o,const Wave& v,const Vec& bed,double pressure) {
+    const double b=(o.q-v.k*v.k)/o.rw2;
+    if (v.n2<=0) {
+        const double q=std::sqrt(-v.n2);
+        const double s=q==0 ? o.h : std::sin(q*o.h)/q;
+        const double surface=(std::cos(q*o.h)+v.a*s)*bed[0]+b*s*bed[1];
+        return Amplitude::exponential(-std::log(std::abs(surface)),surface);
     }
-
-    // The norm product stays finite at a pressure node where both terms
-    // of the determinant vanish separately. sigma has units of stress/length.
-    double secular(const Ocean& o,const Vec& bed) const {
-        const double sigma=o.rw2*o.h;
-        const double scale=std::hypot(row[0],sigma*row22_scale)*std::hypot(bed[0],bed[1]/sigma);
-        const double f=(row[0]*bed[0]+row[1]*bed[1])/scale;
-        if (!(scale>0 && std::isfinite(scale) && std::isfinite(f)))
-            throw std::domain_error("Degenerate coupled boundary state");
-        return f;
+    const double nu=std::sqrt(v.n2), z=nu*o.h;
+    const double sh=-std::expm1(-2*z)/(2*nu), ch=(1+std::exp(-2*z))/2;
+    const double u=(ch+v.a*sh)*bed[0], p=b*sh*bed[1];
+    const double up=std::abs(u+p)/(std::abs(u)+std::abs(p));
+    // With x=log(t), relative changes of t are changes of x even
+    // when exp(x) rounds to zero. In that coordinate a tiny t does
+    // not penalize the traction equation. The opposite endpoint may
+    // lose all digits from cancellation on a bed-localized mode.
+    const double down=std::abs(pressure)*(v.log_t ? 1. : std::abs(v.t)/(1+std::abs(v.t)));
+    if (down>up) {
+        const double log_abs_t=v.log_t ? *v.log_t : std::log(-v.t);
+        return Amplitude::exponential(log_abs_t+z+std::log(o.rw2*sh/std::abs(bed[1])),
+                                       v.log_t ? -bed[1] : bed[1]);
     }
-
-    // Multiply the arbitrary shear-free bed state by this factor to
-    // obtain surface w=1. Select the better conditioned endpoint equation.
-    Amplitude normalization(const Ocean& o,const Vec& bed,double pressure) const {
-        const double b=(o.q-k*k)/o.rw2;
-        if (n2<=0) {
-            const double q=std::sqrt(-n2);
-            const double s=q==0 ? o.h : std::sin(q*o.h)/q;
-            const double surface=(std::cos(q*o.h)+a*s)*bed[0]+b*s*bed[1];
-            return Amplitude::exponential(-std::log(std::abs(surface)),surface);
-        }
-        const double nu=std::sqrt(n2), z=nu*o.h;
-        const double sh=-std::expm1(-2*z)/(2*nu), ch=(1+std::exp(-2*z))/2;
-        const double u=(ch+a*sh)*bed[0], p=b*sh*bed[1];
-        const double up=std::abs(u+p)/(std::abs(u)+std::abs(p));
-        // With x=log(t), relative changes of t are changes of x even
-        // when exp(x) rounds to zero. In that coordinate a tiny t does
-        // not penalize the traction equation. The opposite endpoint may
-        // lose all digits from cancellation on a bed-localized mode.
-        const double down=std::abs(pressure)*(log_t ? 1. : std::abs(t)/(1+std::abs(t)));
-        if (down>up) {
-            const double log_abs_t=log_t ? *log_t : std::log(-t);
-            return Amplitude::exponential(log_abs_t+z+std::log(o.rw2*sh/std::abs(bed[1])),
-                                           log_t ? -bed[1] : bed[1]);
-        }
-        return Amplitude::exponential(-z-std::log(std::abs(u+p)),u+p);
-    }
-};
+    return Amplitude::exponential(-z-std::log(std::abs(u+p)),u+p);
+}
 
 // Integrate the two water basis functions on [0,h] analytically.
 // The evanescent basis uses both endpoints. For oscillatory water use
@@ -191,7 +132,7 @@ inline Field field(const Stack& m,const Ocean& o,const Wave& v,
     const Plane& plane=trace.plane;
     const Vec bed=plane.bed();
     const double p=cowling::pressure(plane);
-    const Amplitude factor=v.normalization(o,bed,p);
+    const Amplitude factor=water_normalization(o,v,bed,p);
     const auto s=cowling::reconstruct(m,trace,factor,true);
     Field out{};
     out.solid=s.total;

@@ -22,7 +22,7 @@ public:
     };
 
     explicit VtiCowlingSolid(double gravity) : g(gravity) {
-        if (!(g>=0 && std::isfinite(g))) throw std::invalid_argument("Invalid VTI gravity");
+        vti_cowling::check_gravity(g);
     }
     double gravity() const { return g; }
 

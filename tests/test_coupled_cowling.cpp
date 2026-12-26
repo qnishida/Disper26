@@ -616,7 +616,7 @@ static void check_localized_bed() {
         const sc::Wave v(o,x,true);
         const Vec bed(ratio,-1.,0.,0.);
         require(std::abs(v.secular(o,bed))<=1.e-12,"Localized water residual");
-        const auto scale=v.normalization(o,bed,-1.);
+        const auto scale=sc::water_normalization(o,v,bed,-1.);
         check(std::scalbn(scale.value,scale.exponent),pressure,"Localized bed pressure");
     }
 }

@@ -1,6 +1,27 @@
 # Eigen3 is found in root CMakeLists.txt
 include_directories(${EIGEN3_INCLUDE_DIR})
 
+# Compile the actual test and its allowed headers in a separate tree. Relative
+# includes must not be able to reach a solver through the source checkout.
+function(add_isolated_psv_test name)
+    string(MD5 selection "${ARGN}")
+    set(tree "${CMAKE_CURRENT_BINARY_DIR}/isolated/${name}-${selection}")
+    foreach(header IN LISTS ARGN)
+        configure_file("../src/${header}" "${tree}/src/${header}" COPYONLY)
+    endforeach()
+    configure_file("test_${name}.cpp" "${tree}/tests/test_${name}.cpp" COPYONLY)
+    add_executable(test_${name} "${tree}/tests/test_${name}.cpp")
+    target_compile_options(test_${name} PRIVATE ${DISPER26_MATH_FLAGS})
+    target_link_libraries(test_${name} PRIVATE Eigen3::Eigen disper26_autodiff_headers)
+    add_test(NAME ${name} COMMAND test_${name})
+endfunction()
+
+set(psv_base_headers
+    core/physics.hpp eval_counters.hpp dispersion_hyperbolic.hpp dispersion_entire.hpp
+    psv/stack.hpp psv/solid/cowling_minors.hpp psv/solid/vti_cowling_spectrum.hpp)
+add_isolated_psv_test(cowling_common ${psv_base_headers}
+    psv/fluid/cowling.hpp psv/fluid/gravity_coordinate.hpp psv/coupled/cowling_common.hpp)
+
 add_executable(test_compliance test_compliance.cpp)
 target_compile_options(test_compliance PRIVATE ${DISPER26_MATH_FLAGS})
 target_link_libraries(test_compliance PRIVATE Eigen3::Eigen disper26_autodiff_headers)

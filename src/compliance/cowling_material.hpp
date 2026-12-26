@@ -101,7 +101,7 @@ inline BasicSample<Acc> sample(const Stack& m,const std::vector<Location>& point
     cowling::Amplitude factor{1.};
     if (wave) {
         a.residual=wave->secular(*ocean,bed);
-        factor=wave->normalization(*ocean,bed,a.pressure);
+        factor=sc::water_normalization(*ocean,*wave,bed,a.pressure);
         // Keep the water flux directly. Subtraction from the total loses
         // the fluid response when a solid mode dominates the energy.
         const auto f=sc::WaterField(*ocean,*wave,bed,factor).energy(*ocean,*wave,m.layers.front());
