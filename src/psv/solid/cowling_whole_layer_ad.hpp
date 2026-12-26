@@ -15,7 +15,10 @@ inline void check_finite(const Scalar& a) {
         throw Unresolved(Unresolved::Reason::cancellation);
 }
 
-inline State initial(const Material& p,const Scalar& w,const Scalar& k,double g) {
+enum class Boundary { PressureRatio, Traction };
+
+inline State initial(const Material& p,const Scalar& w,const Scalar& k,double g,
+                     Boundary boundary=Boundary::PressureRatio) {
     const double c=p.c33,l=p.c44,f=p.c13,cl=c*l;
     const Scalar d=p.rho*w*w,j=(f+l)*k,gamma=p.rho*g*k;
     const Scalar x=l*k*k-d,z=p.c11*k*k-d;
@@ -40,7 +43,11 @@ inline State initial(const Material& p,const Scalar& w,const Scalar& k,double g)
         throw Unresolved(Unresolved::Reason::cancellation);
     const Scalar z11=c*(a+offset)/terms,z22=l*(b-offset)/terms,z12=l*cross/terms;
     const Scalar det=z11*z22-z12*z12;
-    if (!(std::abs(det.value())>(z11.value()*z22.value()+z12.value()*z12.value())/64))
+    // A homogeneous traction equation admits a pressure node. Its
+    // derivative is checked on the full boundary row, without division
+    // by this minor. Keep the relative screen for the pressure ratio.
+    if (boundary==Boundary::PressureRatio &&
+        !(std::abs(det.value())>(z11.value()*z22.value()+z12.value()*z12.value())/64))
         throw Unresolved(Unresolved::Reason::cancellation);
     const State y(z12,Scalar(1),z22,z11,det);
     for (int i=0;i<5;++i) check_finite(y[i]);
@@ -132,11 +139,16 @@ inline State apply(const Material& p,const Scalar& w,const Scalar& k,double g,
     return out/scale;
 }
 
-inline Scalar response(const Stack& m,double omega,double k,double g) {
-    const Scalar frequency(omega,Eigen::Vector2d(omega,0)),wave(k,Eigen::Vector2d(0,k));
-    State y=initial(m.hs,frequency,wave,g);
+inline State bed(const Stack& m,const Scalar& frequency,const Scalar& wave,double g,Boundary boundary) {
+    State y=initial(m.hs,frequency,wave,g,boundary);
     for (int i=int(m.layers.size())-1;i>=m.first;--i)
         y=apply(m.layers[i],frequency,wave,g,m.h[i],y);
+    return y;
+}
+
+inline Scalar response(const Stack& m,double omega,double k,double g) {
+    const Scalar frequency(omega,Eigen::Vector2d(omega,0)),wave(k,Eigen::Vector2d(0,k));
+    const State y=bed(m,frequency,wave,g,Boundary::PressureRatio);
     if (y[I24].value()==0) throw Unresolved(Unresolved::Reason::cancellation);
     const Scalar ratio=-y[I14]/y[I24];
     check_finite(ratio);
