@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <limits>
 #include <stdexcept>
 #include <utility>
 
@@ -14,8 +13,9 @@ namespace disper26::psv::coupled::solid_cowling {
 // budget runs out, the caller must check the returned bracket width.
 template<class Sample,class Coord,class Eval>
 inline std::pair<Sample,Sample> refine_bracket(Sample a,Sample b,Coord x,Eval sample,
-                                              int max_steps=std::numeric_limits<int>::max()) {
-    if (!(x(a)<x(b) && std::isfinite(a.f) && std::isfinite(b.f)))
+                                              int max_steps=80) {
+    const double width=x(b)-x(a);
+    if (!(std::isfinite(width) && width>0 && std::isfinite(a.f) && std::isfinite(b.f)))
         throw std::invalid_argument("Invalid Cowling bracket");
     if (a.f==0) return {a,a};
     if (b.f==0) return {b,b};
@@ -40,13 +40,17 @@ inline std::pair<Sample,Sample> refine_bracket(Sample a,Sample b,Coord x,Eval sa
             step=(xa-xb)*(b.f/(b.f-a.f));
         }
         const double previous=bisected ? xb-xc : xc-d;
-        const bool accept=std::isfinite(step) &&
-            (step==0 || std::signbit(step)==std::signbit(xa-xb)) &&
-            std::abs(step)<=.75*(hi-lo) && std::abs(step)<.5*std::abs(previous);
-        double s=accept ? xb+step : mid;
-        // Advance one representable value if interpolation rounds back to b.
+        double s=xb+step;
         if (s==xb) s=std::nextafter(xb,xa);
-        bisected=!accept || !(lo<s && s<hi);
+        // Test the actual displacement, including any one-ulp advance.
+        // Otherwise a nearly flat residual can cause repeated tiny steps.
+        const double moved=std::abs(s-xb);
+        // After 24 free trials, bisect whenever behind a halving
+        // schedule. This leaves 56 halvings in the usual 80 trials.
+        bisected=!(lo<s && s<hi &&
+                   (step==0 || std::signbit(step)==std::signbit(xa-xb)) &&
+                   moved<=.75*(hi-lo) && moved<.5*std::abs(previous)) ||
+                 (i>=24 && hi-lo>std::ldexp(width,23-i));
         if (bisected) s=mid;
         const Sample t=sample(s);
         if (!std::isfinite(t.f)) throw std::domain_error("Nonfinite Cowling residual");

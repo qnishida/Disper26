@@ -210,12 +210,15 @@ inline RayleighCandidate match(const Stack& m,const Ocean& o,VtiCowlingSolid sol
         // Keep the best residual even if later trials round worse.
         Sample root=std::abs(bracket.first.f)<=std::abs(bracket.second.f) ?
                     bracket.first : bracket.second;
-        refine_bracket(bracket.first,bracket.second,[](const Sample& s){ return s.c; },
+        const auto refined=refine_bracket(bracket.first,bracket.second,
+            [](const Sample& s){ return s.c; },
             [&](double c) {
                 const auto trial=sample(c);
                 if (std::abs(trial.f)<std::abs(root.f)) root=trial;
                 return trial;
             });
+        if (std::nextafter(refined.first.c,refined.second.c)<refined.second.c)
+            fail(MatchIssue::Precision,"Unresolved Rayleigh bracket");
         const double c=root.c,error=std::abs(root.f);
         // These probes bracket the computed determinant. They cannot
         // bound a systematic propagation error shared by both samples.

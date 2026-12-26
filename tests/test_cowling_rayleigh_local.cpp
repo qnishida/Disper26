@@ -60,6 +60,35 @@ static void refinement() {
     const auto exact=sc::refine_bracket(Sample{1,-1},Sample{2,1},speed,
         [&](double x) { ++calls; return Sample{x,x-1.5}; });
     assert(calls==1 && exact.first.c==1.5 && exact.second.c==1.5);
+
+    // A secant step rounding back to the better endpoint used to walk
+    // the plateau one ulp at a time. Exercise both endpoint orders.
+    auto resolve=[&](auto f) {
+        auto value=[&](double x) { return Sample{x,f(x)}; };
+        calls=0;
+        const auto p=sc::refine_bracket(value(1),value(2),speed,[&](double x) {
+            ++calls;
+            return value(x);
+        },80);
+        assert(calls<=80 && std::nextafter(p.first.c,2.)>=p.second.c);
+        assert(p.first.f*p.second.f<=0);
+    };
+    resolve([](double x){ return std::min(1.e-30,x-1.25); });
+    resolve([](double x){ return std::min(1.e-30,1.75-x); });
+    resolve([](double x){ return std::exp(-100*(x-1))-1.e-17; });
+
+    const double inf=std::numeric_limits<double>::infinity();
+    calls=0;
+    try {
+        sc::refine_bracket(Sample{-inf,-1},Sample{2,1},speed,quadratic);
+        assert(false);
+    } catch (const std::invalid_argument&) {}
+    assert(calls==0);
+    try {
+        sc::refine_bracket(Sample{1,-1},Sample{2,1},speed,
+            [inf](double x){ return Sample{x,inf}; });
+        assert(false);
+    } catch (const std::domain_error&) {}
 }
 
 static void isolation() {
@@ -238,8 +267,9 @@ static void trapping_window() {
     const std::vector<double> h{3,3};
     const Stack m(layers,h,hs);
     const auto o=sc::checked_ocean<VtiCowlingSolid>(m,w);
-    hold(Issue::Untrapped,[&] {
-        sc::rayleigh_local::match(m,o,solid,{w,0,4.48,{},{}});
+    // The first window is below the ordinary cap, the second is clipped.
+    for (double c:{4.426,4.48}) hold(Issue::Untrapped,[&] {
+        sc::rayleigh_local::match(m,o,solid,{w,0,c,{},{}});
     });
 }
 

@@ -173,6 +173,16 @@ static void log_refinement() {
     const auto z=sc::refine_bracket(lo,zero,coordinate,sample,80);
     if (calls!=1 || z.first.x!=zero.x || z.second.x!=zero.x)
         throw std::runtime_error("Lost sampled log zero");
+
+    // A flat crossing can exhaust 80 trials without sufficient bisection.
+    auto flat=[](double x) {
+        const double y=x+.0769;
+        return Sample{x,y*y*y+1.e-30*y,1,2};
+    };
+    const auto q=sc::refine_bracket(flat(-.08),flat(-.07),coordinate,flat,80);
+    if (!(q.first.x<=-.0769 && q.second.x>=-.0769 &&
+          q.second.x-q.first.x<=4*std::numeric_limits<double>::epsilon()))
+        throw std::runtime_error("Unresolved flat log crossing");
 }
 
 static void deep_water() {
