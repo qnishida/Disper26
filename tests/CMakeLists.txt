@@ -28,10 +28,13 @@ target_compile_options(test_compliance PRIVATE ${DISPER26_MATH_FLAGS})
 target_link_libraries(test_compliance PRIVATE Eigen3::Eigen disper26_autodiff_headers)
 add_test(NAME compliance COMMAND test_compliance)
 
-add_executable(test_gravity_analytical test_gravity_analytical.cpp)
-target_compile_options(test_gravity_analytical PRIVATE ${DISPER26_MATH_FLAGS})
-target_link_libraries(test_gravity_analytical PRIVATE Eigen3::Eigen disper26_autodiff_headers)
-add_test(NAME gravity_analytical COMMAND test_gravity_analytical)
+# The phase correction consumes a supplied ordinary mode. Neither the
+# ordinary root finder nor the two direct Cowling searches are available.
+add_isolated_psv_test(gravity_analytical ${psv_halfspace_headers}
+    gravity/analytical.hpp energy_entire.hpp energy_coefficients.hpp dispersion_rayleigh.hpp
+    psv/solid/elastic.hpp psv/solid/halfspace.hpp psv/solid/subspace.hpp
+    psv/fluid/acoustic.hpp psv/fluid/cowling.hpp psv/propagation.hpp
+    psv/coupled/secular.hpp psv/coupled/eigenfunctions.hpp psv/coupled/eigenstates.hpp)
 
 add_executable(test_solid_cowling test_solid_cowling.cpp)
 target_compile_options(test_solid_cowling PRIVATE ${DISPER26_MATH_FLAGS})

@@ -199,6 +199,26 @@ int main() {
     }
     std::cout << "Early Brent mode-order handoff certified within reduced mode counts\n";
 
+    // Verify the ordinary input to the isolated analytical gravity test
+    // here, where the mode search and group AD are available. A uniform
+    // dry VTI halfspace is nondispersive. The reference is an independent
+    // 85-digit root of the traction determinant.
+    {
+        auto hs = createIsotropicParameters(4.5, 8., 3.3);
+        hs.c11 *= 1.08;
+        hs.c13 *= .96;
+        hs.c66 *= 1.06;
+        const VelocityGridRefinement dry{{}, {}, hs};
+        const double omega = 2.0 * M_PI / 100.0;
+        constexpr double reference = 4.194347173061898;
+        const double c = find_dispersion_root_by_mode_order(dry, omega, WaveType::Rayleigh,
+            0, disper26::psv::coupled::brent_residual, 4., {});
+        const double u = forward_group_velocity(dry.layers, dry.thicknesses, hs, omega, c, WaveType::Rayleigh);
+        if (!(std::abs(c - reference) <= 1.e-12 * reference &&
+              std::abs(u - reference) <= 1.e-9 * reference))
+            throw std::runtime_error("Incorrect ordinary dry VTI halfspace reference");
+    }
+
     // Regression for dense-overtone Level-1 refinement: a 60 km homogeneous
     // Love layer over a faster halfspace at T = 0.5 s places modes 12, 13, and
     // 14 ~0.0038 km/s apart.  Splitting the homogeneous layer at Level 1..4

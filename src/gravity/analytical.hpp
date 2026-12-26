@@ -1,7 +1,9 @@
 #pragma once
 
-#include "../disper26.cpp"
-#include "../psv/solid/cowling_field.hpp"
+#include "../energy_entire.hpp"
+#include "../psv/coupled/eigenstates.hpp"
+#include "../psv/solid/cowling_halfspace.hpp"
+#include "../psv/solid/halfspace_moment.hpp"
 #include "../psv/solid/vti_cowling_spectrum.hpp"
 
 namespace disper26::gravity {
@@ -30,7 +32,7 @@ inline psv::Mat halfspace_moment(const psv::Material& p,double omega,double k,
     if (displacement.cwiseAbs().maxCoeff()>0)
         cowling::rescale(displacement,power);
     Mat m=iso
-        ? cowling::tail_moment(p,CowlingSolid(0).halfspace(p,omega,k),k,displacement)
+        ? cowling::tail_moment(p,isotropic_cowling::halfspace(p,omega,k,0,true),k,displacement)
         : cowling::tail_moment(p,vti_cowling::halfspace(p,omega,k,0,true),k,displacement);
     if (power!=0)
         for (int i=0;i<m.size();++i) m(i)=std::scalbn(m(i),2*power);

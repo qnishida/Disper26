@@ -1,5 +1,8 @@
 #pragma once
 
+#include "energy_coefficients.hpp"
+#include "psv/solid/elastic.hpp"
+
 // Shared finite-layer quadratic moments. The modal coefficients are scaled
 // before evaluation, as in the regular propagator. Only noncritical modes
 // are resolved into growing/decaying exponentials.

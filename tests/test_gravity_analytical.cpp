@@ -1,5 +1,4 @@
 #include "../src/gravity/analytical.hpp"
-#include "../src/dispersion_interface.hpp"
 
 using namespace disper26::psv;
 namespace kg=disper26::gravity;
@@ -45,11 +44,12 @@ int main() {
     anisotropic.c11*=1.08;
     anisotropic.c13*=.96;
     anisotropic.c66*=1.06;
-    const VelocityGridRefinement dry{{},{},anisotropic};
-    const double root=find_dispersion_root_by_mode_order(dry,w,WaveType::Rayleigh,0,
-        coupled::brent_residual,4.,{});
+    // The homogeneous ordinary halfspace is nondispersive (U = c).
+    // Use the independent 85-digit traction determinant and its derivative.
+    constexpr double root=4.194347173061898;
     const auto bare=kg::phase_sensitivity({{},{},anisotropic},w,root,root);
     const auto deeper=kg::phase_sensitivity({{anisotropic},{70.},anisotropic},w,root,root);
+    check(g*bare.halfspace,.00092173937381945707);
     check(g*bare.halfspace,g*deeper.total());
     check(bare.solid_layers,0);
     check(bare.fluid,0);
