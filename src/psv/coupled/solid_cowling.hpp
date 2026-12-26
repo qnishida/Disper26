@@ -2,6 +2,7 @@
 
 #include "cowling_count.hpp"
 #include "external_gravity.hpp"
+#include "../solid/cowling_whole_layer.hpp"
 #include "../solid/vti_cowling.hpp"
 #include <map>
 #include <type_traits>
@@ -10,7 +11,8 @@ namespace disper26::psv::coupled::solid_cowling {
 
 enum class Coordinate { Velocity, LogT };
 enum class Origin { Local, ExternalGravity };
-enum class Reason { Untrapped, PressureNode, Count, Ambiguous, Fold, Budget, Numerical };
+enum class Reason { Untrapped, PressureNode, Count, Ambiguous, Fold, Budget, Numerical, Precision };
+enum class PhaseTrials { Subdivided, WholeLayer };
 
 struct Failure : std::runtime_error {
     Reason reason;
@@ -83,7 +85,7 @@ inline Ocean checked_ocean(const Stack& m,double w) {
 
 // The Stack is a non-owning view. Keep its materials and thicknesses
 // alive and unchanged throughout the solve. No default solid selection.
-template<class Solid>
+template<class Solid, PhaseTrials trials=PhaseTrials::Subdivided>
 class BasicSolver {
     static_assert(supported_solid<Solid>,"Unsupported Cowling solid policy");
 public:
@@ -243,15 +245,30 @@ private:
         auto [lower,upper,a,b,fa,fb,log]=*interval;
         // Use only the homogeneous determinant at the root. The two
         // independent off-root counts in finish certify the signed jump.
+        std::optional<double> certified;
+        double best=brent_residual;
         for (int i=0;i<80;++i) {
             const double mid=a+(b-a)*.5;
             if (mid==a || mid==b) break;
-            const double f=probe(Wave(o,mid,log),Check::Residual).f;
+            const Wave v(o,mid,log);
+            const double f=phase_residual(v);
+            if constexpr (trials==PhaseTrials::WholeLayer) {
+                // Within the resolution of the final count probes, the
+                // smallest analytic residual can miss the QR tolerance.
+                // Keep the best jointly resolved midpoint. Only the
+                // analytic sign drives the bisection.
+                const double scale=log ? std::max(1.,std::abs(mid)) : mid;
+                if (b-a<=64*eps*scale && std::abs(f)<=best &&
+                    std::abs(v.secular(o,trace(v,false,2).plane.bed()))<=brent_residual) {
+                    certified=mid;
+                    best=std::abs(f);
+                }
+            }
             if (f==0) { a=b=mid; break; }
             if (crosses(fa,f)) { b=mid; fb=f; }
             else { a=mid; fa=f; }
         }
-        const double root=std::abs(fa)<std::abs(fb) ? a : b;
+        const double root=certified.value_or(std::abs(fa)<std::abs(fb) ? a : b);
         return finish(root,log,std::min(root-lower,upper-root),Origin::Local);
     }
 
@@ -279,9 +296,13 @@ private:
         return a!=0 && b!=0 && std::signbit(a)!=std::signbit(b);
     }
 
+    void check_speed(const Wave& v) const {
+        if (cutoff && v.c>=*cutoff) fail(Reason::Untrapped,"Speed outside the trapped sheet");
+    }
+
     typename Solid::Trace trace(const Wave& v,bool save=false,int refinement=1) const {
         // Check both the requested speed and the rounded wavenumber.
-        if (cutoff && v.c>=*cutoff) fail(Reason::Untrapped,"Speed outside the trapped sheet");
+        check_speed(v);
         try {
             return solid.trace_at_k(m,o.w,v.k,save,refinement);
         } catch (const std::domain_error&) {
@@ -297,6 +318,28 @@ private:
     };
 
     enum class Check { Residual, Scan, Count };
+
+    // Positive scaling of the five minors preserves the signed homogeneous
+    // residual, including at a pressure node. This pair is not a full field.
+    Vec whole_bed(const Wave& v) const {
+        check_speed(v);
+        try {
+            const auto y=whole_layer::propagate(m,o.w,v.k,solid.gravity()).direction;
+            return Vec(y[I14],y[I24],0,0);
+        } catch (const whole_layer::Unresolved& e) {
+            fail(Reason::Precision,e.what());
+        } catch (const std::domain_error&) {
+            fail(Reason::Untrapped,"Solid Cowling halfspace lost trapping");
+        }
+    }
+
+    double phase_residual(const Wave& v) {
+        if constexpr (trials==PhaseTrials::WholeLayer) {
+            charge();
+            return v.secular(o,whole_bed(v));
+        }
+        return probe(v,Check::Residual).f;
+    }
 
     Probe probe(const Wave& v,Check check=Check::Count) {
         charge();
@@ -350,13 +393,17 @@ private:
         }
     }
 
+    bool consistent_ratio(double a,double b) const {
+        return std::abs(a-b)<=1.e-9*std::max(std::abs(a),1/(o.rw2*o.h));
+    }
+
     // S = -dR/dc = 2 omega^2 I3_s / (c^3 P^2). At a flux zero
     // measure mesh error on c^2 I1_s, with the same pressure normalization.
     bool consistent_response(double c,const Response& a,const Response& b,
                              const Integrals& solid_energy,Amplitude pressure) const {
         const double scale=2*o.w*o.w*solid_energy.normalized(solid_energy.i1,pressure)/c;
         return std::isfinite(scale) && std::isfinite(a.slope) && std::isfinite(b.slope) &&
-            std::abs(a.ratio-b.ratio)<=1.e-9*std::max(std::abs(a.ratio),1/(o.rw2*o.h)) &&
+            consistent_ratio(a.ratio,b.ratio) &&
             std::abs(a.slope-b.slope)<=1.e-9*std::max(std::abs(a.slope),scale);
     }
 
@@ -368,6 +415,10 @@ private:
         const double error=std::abs(v.secular(o,fine.plane.bed()));
         if (!(error<=brent_residual))
             fail(Reason::Numerical,"Unresolved coupled Cowling residual");
+        if constexpr (trials==PhaseTrials::WholeLayer) {
+            if (!(std::abs(v.secular(o,whole_bed(v)))<=brent_residual))
+                fail(Reason::Precision,"Unresolved whole-layer Cowling residual");
+        }
         const double p=cowling::pressure(coarse.plane);
         auto result=field(m,o,v,fine,p);
         const auto base=field(m,o,v,coarse,cowling::pressure(fine.plane));
@@ -467,9 +518,13 @@ struct LoadingSample {
 
 using Solver=BasicSolver<CowlingSolid>;
 using VtiSolver=BasicSolver<VtiCowlingSolid>;
+// Experimental phase trials only. Both meshes still certify each branch
+// and supply all fields, energy integrals and derivatives.
+using WholeLayerSolver=BasicSolver<CowlingSolid,PhaseTrials::WholeLayer>;
+using WholeLayerVtiSolver=BasicSolver<VtiCowlingSolid,PhaseTrials::WholeLayer>;
 
-template<class Solid>
-inline Result BasicSolver<Solid>::loaded_root() {
+template<class Solid, PhaseTrials trials>
+inline Result BasicSolver<Solid,trials>::loaded_root() {
     int order=0, orientation=0;
     struct Bed {
         double ratio, slope, slope_error;
@@ -541,7 +596,20 @@ inline Result BasicSolver<Solid>::loaded_root() {
         charge();
         const GravityPoint p(o,x);
         const LoadTerms f(o,p,x);
-        const double r=load>0 ? bed_response(x,false).ratio : 0.;
+        // Keep both pressure and dry-count checks even on trial points.
+        // The rigid seed, loading tangents and endpoint checks stay on QR.
+        double r=load>0 ? bed_response(x,false).ratio : 0.;
+        if constexpr (trials==PhaseTrials::WholeLayer) {
+            if (load>0) {
+                const Vec bed=whole_bed(Wave(o,x,true));
+                if (!(orientation*bed[1]>0))
+                    fail(Reason::Precision,"Unresolved whole-layer pressure orientation");
+                const double ratio=-bed[0]/bed[1];
+                if (!(std::isfinite(ratio) && consistent_ratio(r,ratio)))
+                    fail(Reason::Precision,"Unresolved whole-layer compliance");
+                r=ratio;
+            }
+        }
         if (actual && load>0 && r!=0) *actual=(f.e-f.a)/(f.rw2*r);
         return f.residual(load,r);
     };
@@ -639,7 +707,8 @@ inline Result BasicSolver<Solid>::loaded_root() {
             step=std::min(.25,step*2);
         } catch (const Failure& e) {
             const double attempted=target-loading;
-            if (e.reason==Reason::Budget || attempted<=std::ldexp(1.,-12)) throw;
+            if (e.reason==Reason::Budget || e.reason==Reason::Precision ||
+                attempted<=std::ldexp(1.,-12)) throw;
             step=attempted*.5;
         }
     }

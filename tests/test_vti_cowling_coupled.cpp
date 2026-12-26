@@ -112,7 +112,8 @@ static void compare(const Stack& m,const sc::Result& mode,const VtiBedCase& b,co
 }
 
 // Independent inventories and static inertia in vti_cowling_inventory.py.
-static void inventory(const Stack& m,const std::string& name,sc::VtiSolver& solver,
+template<class Solver>
+static void inventory(const Stack& m,const std::string& name,Solver& solver,
                       const VtiBedCase& b) {
     const sc::Ocean ocean(m,b.omega);
     const VtiCowlingSolid solid(b.g);
@@ -156,8 +157,13 @@ static void inventory(const Stack& m,const std::string& name,sc::VtiSolver& solv
         root(.0544,.0548,.05448675844152209,-1);
         root(.0548,.0552,.05511982253981996,1);
         root(4.1,4.3,4.1884639267609565,1);
+        // With gravity on both sides, track the external branch from the
+        // rigid bed independently of the fluid-only pair above.
+        const auto external=Solver(m,b.omega,VtiCowlingSolid(g)).external_gravity();
+        check(external.c,.0861949595305811,"Soft-bed external speed");
+        require(external.loading==1 && external.forward_order()==0,"Soft-bed external branch");
         const std::vector<double> h{3.,3.};
-        sc::VtiSolver fold({m.layers,h,m.hs},2*M_PI/300,VtiCowlingSolid(0));
+        Solver fold({m.layers,h,m.hs},2*M_PI/300,VtiCowlingSolid(0));
         reject(sc::Reason::Fold,[&]{fold.external_gravity();});
     }
     if (order) {
@@ -181,6 +187,7 @@ static void stability() {
     }
 }
 
+template<class Solver>
 static void boundaries(const Material& hs) {
     const double w=2*M_PI/100;
     const Layers ocean{water(g)};
@@ -188,13 +195,13 @@ static void boundaries(const Material& hs) {
     const Stack m(ocean,depth,hs);
     const VtiCowlingSolid solid(g);
     const double cutoff=solid.speed_limit(hs,VtiCowlingSolid::Fixed::Frequency,w);
-    sc::VtiSolver solver(m,w,solid);
+    Solver solver(m,w,solid);
     reject(sc::Reason::Untrapped,[&]{solver.local(cutoff,4.6);});
-    reject(sc::Reason::Budget,[&]{sc::VtiSolver(m,w,solid,1).external_gravity();});
+    reject(sc::Reason::Budget,[&]{Solver(m,w,solid,1).external_gravity();});
     // High-precision roots from test_vti_cowling_reference.py::test_deep_coordinate.
     for (auto [period,x] : std::vector<std::pair<int,double>>{
             {10,-240.15428691212848},{5,-964.7764570706338}}) {
-        sc::VtiSolver deep(m,2*M_PI/period,solid);
+        Solver deep(m,2*M_PI/period,solid);
         auto mode=deep.external_gravity();
         auto local=deep.local(x-1,x+1,sc::Coordinate::LogT);
         for (const auto* r : {&mode,&local}) {
@@ -210,13 +217,13 @@ static void boundaries(const Material& hs) {
     const double dry=dry_speed;
     const Layers acoustic{water(0),water(0)};
     const std::vector<double> h(2,node_depth/2);
-    sc::VtiSolver node({acoustic,h,hs},w,solid);
+    Solver node({acoustic,h,hs},w,solid);
     const auto mode=node.local(4.19,4.2);
     check(mode.c,dry,"Pressure node");
     require(!mode.field.response && !mode.field.dc_dgs && std::abs(state(mode.field,1,0))<1.e-12,
             "Incorrect node state");
     const Layers seam{water(w*dry)};
-    reject(sc::Reason::Ambiguous,[&]{sc::VtiSolver({seam,depth,hs},w,solid).local(4.19,4.2);});
+    reject(sc::Reason::Ambiguous,[&]{Solver({seam,depth,hs},w,solid).local(4.19,4.2);});
 }
 
 // Use the first-order traction rows to check the derivative used by
@@ -265,6 +272,7 @@ static void invalid(F operation) {
     throw std::runtime_error("Invalid VTI input accepted");
 }
 
+template<class Solver,class IsotropicSolver>
 static void reference() {
     static_assert(std::size(beds)==std::size(modes));
     for (size_t i=0;i<std::size(modes);++i) {
@@ -279,19 +287,40 @@ static void reference() {
         }
         const auto hs=rock(b.stack[b.layers]);
         const Stack m(layers,h,hs);
-        sc::VtiSolver solver(m,b.omega,VtiCowlingSolid(b.g));
+        Solver solver(m,b.omega,VtiCowlingSolid(b.g));
         inventory(m,r.name,solver,b);
         hermite(m,b);
         if (!b.layers) thick(hs,b);
-        if (std::string(r.name)=="bare_horizontal") boundaries(hs);
+        if (std::string(r.name)=="bare_horizontal") boundaries<Solver>(hs);
         auto local=solver.local(r.lo,r.hi);
         require(local.origin==sc::Origin::Local && !local.loading,"Local identity");
         compare(m,local,b,r);
         if (std::string(r.name)=="crust_iso") {
-            const auto iso=sc::Solver(m,b.omega,CowlingSolid(b.g)).local(r.lo,r.hi);
+            IsotropicSolver isotropic(m,b.omega,CowlingSolid(b.g));
+            const auto iso=isotropic.local(r.lo,r.hi);
             check(local.c,iso.c,"Isotropic limit speed");
             check(local.field.group_velocity,iso.field.group_velocity,"Isotropic limit group speed");
             require(local.forward_order()==iso.forward_order(),"Isotropic limit count");
+            const auto external=isotropic.external_gravity();
+            check(external.c,solver.external_gravity().c,"Isotropic external speed");
+            require(external.forward_order()==0 && external.loading==1,"Isotropic external identity");
+        }
+        if (std::string(r.name)=="stack") {
+            // A short-period overtone with an isotropic halfspace. The
+            // analytic and QR residual minima differ by several ulps.
+            const auto base=createIsotropicParameters(4.5,8.,3.3);
+            const Stack stack(layers,h,base);
+            const double w=2*M_PI/5;
+            const auto mode=Solver(stack,w,VtiCowlingSolid(g)).local(2.025,2.05);
+            check(mode.c,2.0442855778216567,"Short-period overtone");
+            require(mode.residual<=1.e-12 && mode.forward_order()==5,"Overtone crossing");
+            if constexpr (std::is_same_v<Solver,sc::WholeLayerVtiSolver>) {
+                const sc::Ocean ocean(stack,w);
+                const sc::Wave wave(ocean,mode.c);
+                const auto y=whole_layer::propagate(stack,w,wave.k,g).direction;
+                require(std::abs(wave.secular(ocean,Vec(y[I14],y[I24],0,0)))<=1.e-12,
+                        "Analytic overtone residual");
+            }
         }
         if (!r.gw) invalid([&]{solver.external_gravity();});
         if (!b.g && !r.gw) elastic(m,r,local);
@@ -302,6 +331,21 @@ static void reference() {
             compare(m,loaded,b,r);
         }
     }
+}
+
+static void precision_hold() {
+    // Artificial VTI layer with Vs = 1 m/s. Cancellation in the whole-layer
+    // action must stop both searches even when a QR solution is available.
+    auto soft=createIsotropicParameters(.001,1.6,1.9);
+    soft.c11*=1.08;
+    soft.c13*=.96;
+    soft.c66*=1.06;
+    const Layers layers{water(.013823),soft};
+    const std::vector<double> h{.0119764,1.};
+    const auto hs=createIsotropicParameters(4.5,8.,3.3);
+    sc::WholeLayerVtiSolver solver({layers,h,hs},2*M_PI/5,VtiCowlingSolid(.00285));
+    reject(sc::Reason::Precision,[&]{solver.local(.0099999,.0100001);});
+    reject(sc::Reason::Precision,[&]{solver.external_gravity();});
 }
 
 static void conjugate() {
@@ -356,7 +400,9 @@ static void conjugate() {
 
 int main() {
     conjugate();
-    reference();
+    reference<sc::VtiSolver,sc::Solver>();
+    reference<sc::WholeLayerVtiSolver,sc::WholeLayerSolver>();
+    precision_hold();
     stability();
     std::cout<<"Maximum regular relative speed error "<<max_speed<<'\n'
              <<"Maximum regular relative group velocity error "<<max_group<<'\n'
