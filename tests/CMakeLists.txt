@@ -21,6 +21,11 @@ target_compile_options(test_cowling_whole_layer PRIVATE ${DISPER26_MATH_FLAGS})
 target_link_libraries(test_cowling_whole_layer PRIVATE Eigen3::Eigen disper26_autodiff_headers)
 add_test(NAME cowling_whole_layer COMMAND test_cowling_whole_layer)
 
+add_executable(test_cowling_external_local test_cowling_external_local.cpp)
+target_compile_options(test_cowling_external_local PRIVATE ${DISPER26_MATH_FLAGS})
+target_link_libraries(test_cowling_external_local PRIVATE Eigen3::Eigen disper26_autodiff_headers)
+add_test(NAME cowling_external_local COMMAND test_cowling_external_local)
+
 add_executable(test_vti_cowling_coupled test_vti_cowling_coupled.cpp)
 target_compile_options(test_vti_cowling_coupled PRIVATE ${DISPER26_MATH_FLAGS})
 target_link_libraries(test_vti_cowling_coupled PRIVATE Eigen3::Eigen disper26_autodiff_headers)
@@ -31,7 +36,7 @@ add_test(NAME vti_cowling_coupled COMMAND test_vti_cowling_coupled)
 if(NOT CMAKE_CROSSCOMPILING AND CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang)$"
    AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|aarch64)$")
     foreach(contract IN ITEMS off fast)
-        foreach(test_name IN ITEMS vti_cowling cowling_whole_layer)
+        foreach(test_name IN ITEMS vti_cowling cowling_whole_layer cowling_external_local)
             set(target test_${test_name}_fma_${contract})
             add_executable(${target} test_${test_name}.cpp)
             target_compile_options(${target} PRIVATE ${DISPER26_MATH_FLAGS}
