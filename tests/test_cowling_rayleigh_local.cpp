@@ -185,8 +185,37 @@ static void inputs() {
     Material oblique{};
     oblique.c11=3; oblique.c33=8; oblique.c13=-4;
     oblique.c44=4; oblique.c66=.5; oblique.rho=2;
+    assert(!sc::rayleigh_local::trapped_window(oblique,w,g,.9995*oblique.vs()));
     hold(Issue::Count,[&] {
         sc::rayleigh_candidate({{water()},{3},oblique},2*M_PI/100,solid,0);
+    });
+}
+
+static void trapping_window() {
+    using sc::rayleigh_local::trapped_window;
+    const VtiCowlingSolid solid(g);
+    const double w=2*M_PI/200,cap=.9995*hs.vs();
+    assert(trapped_window(hs,w,0,cap));
+    assert(trapped_window(hs,2*M_PI/100,g,cap));
+    assert(!trapped_window(hs,2*M_PI/150,g,cap));
+    assert(!trapped_window(hs,w,g,cap));
+    for (const auto& bed:{hs,horizontal(4.5,8.,3.3)}) {
+        const double limit=solid.speed_limit(bed,VtiCowlingSolid::Fixed::Frequency,w);
+        assert(trapped_window(bed,w,g,limit*(1-2*whole_layer::target)));
+        assert(!trapped_window(bed,w,g,limit*(1-.5*whole_layer::target)));
+    }
+    // A narrower window still fits at 200 s. Reference from the
+    // independent determinant and derivatives at 100 digits.
+    const Layers layers{water(),createIsotropicParameters(.08,1.6,1.7)};
+    check(sc::rayleigh_candidate({layers,{3,3},hs},w,solid,0),
+          4.129224145317745,4.09530444100226);
+
+    // Synthetic reference below the limit, but with an untrapped fast edge.
+    const std::vector<double> h{3,3};
+    const Stack m(layers,h,hs);
+    const auto o=sc::checked_ocean<VtiCowlingSolid>(m,w);
+    hold(Issue::Untrapped,[&] {
+        sc::rayleigh_local::match(m,o,solid,{w,0,4.48,{},{}});
     });
 }
 
@@ -232,6 +261,7 @@ static void boundaries() {
 int main() {
     isolation();
     inputs();
+    trapping_window();
     crust();
     overtones();
     backward_wave();

@@ -37,6 +37,13 @@ inline double ordinary_cap(const Stack& m) {
     return .9995*m.hs.vs();
 }
 
+// Test the fast edge at c/(1-target). Scale (omega,k,g) by c
+// to preserve the margin without rounding a quotient at the cutoff.
+inline bool trapped_window(const Material& hs,double omega,double g,double upper) {
+    const vti_cowling::Expansion c(upper),w(omega);
+    return vti_cowling::Polynomial(hs,w*c,w*(1-whole_layer::target),g*c).trapped();
+}
+
 struct Sample {
     double c,f;
     double displacement=0,traction=0;
@@ -172,11 +179,11 @@ inline RayleighCandidate match(const Stack& m,const Ocean& o,VtiCowlingSolid sol
         if (ref.upper) b=std::min(b,std::sqrt(*ref.upper*ref.c));
         constexpr double dc=whole_layer::target;
         const double g=solid.gravity();
-        const double trap=solid.speed_limit(m.hs,VtiCowlingSolid::Fixed::Frequency,o.w);
         a=std::max(a,o.critical*(1+dc));
-        b=std::min({b,ordinary_cap(m),trap*(1-dc)});
-        if (trap*(1-dc)<=ref.c*(1+dc))
-            fail(MatchIssue::Untrapped,"Rayleigh reference at the trapping limit");
+        b=std::min(b,ordinary_cap(m));
+        // Hold a window reaching the cutoff instead of clipping it.
+        if (!trapped_window(m.hs,o.w,g,b))
+            fail(MatchIssue::Untrapped,"Rayleigh window reaches the trapping limit");
         if (!(a<ref.c*(1-dc) && b>ref.c*(1+dc)))
             fail(MatchIssue::Ambiguous,"Unresolved ordinary Rayleigh interval");
 
