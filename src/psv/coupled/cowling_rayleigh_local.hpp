@@ -1,6 +1,7 @@
 #pragma once
 
 #include "solid_cowling.hpp"
+#include "cowling_refine.hpp"
 #include "../solid/cowling_whole_layer_ad.hpp"
 #include <array>
 
@@ -206,24 +207,15 @@ inline RayleighCandidate match(const Stack& m,const Ocean& o,VtiCowlingSolid sol
             points[i+panels]=sample(c);
         }
         const auto bracket=isolate(points,left,evaluations);
-        double lo=bracket.first.c,hi=bracket.second.c;
-
-        // Bisect to adjacent representable speeds. Keep the best residual
-        // in the isolated bracket even if later trials round worse.
-        Sample root=bracket.first;
-        auto consider=[&](const Sample& trial) {
-            if (std::abs(trial.f)<std::abs(root.f)) root=trial;
-        };
-        consider(bracket.second);
-        for (;;) {
-            const double mid=lo+(hi-lo)*.5;
-            if (mid==lo || mid==hi) break;
-            const auto trial=sample(mid);
-            consider(trial);
-            if (trial.f==0) break;
-            if (opposite(trial.f,bracket.first.f)) hi=mid;
-            else lo=mid;
-        }
+        // Keep the best residual even if later trials round worse.
+        Sample root=std::abs(bracket.first.f)<=std::abs(bracket.second.f) ?
+                    bracket.first : bracket.second;
+        refine_bracket(bracket.first,bracket.second,[](const Sample& s){ return s.c; },
+            [&](double c) {
+                const auto trial=sample(c);
+                if (std::abs(trial.f)<std::abs(root.f)) root=trial;
+                return trial;
+            });
         const double c=root.c,error=std::abs(root.f);
         // These probes bracket the computed determinant. They cannot
         // bound a systematic propagation error shared by both samples.

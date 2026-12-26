@@ -38,6 +38,30 @@ static void hold(Issue issue,F run) {
     throw std::runtime_error("Unexpected local Rayleigh acceptance");
 }
 
+static void refinement() {
+    using sc::rayleigh_local::Sample;
+    auto speed=[](const Sample& s){ return s.c; };
+    int calls=0;
+    auto quadratic=[&](double x) {
+        assert(x>1 && x<2);
+        ++calls;
+        return Sample{x,1.e-15*(x*x-2)};
+    };
+    // Both endpoint residuals already pass the tolerance. Resolve the
+    // coordinate anyway, with fewer trials than binary64 bisection.
+    const auto pair=sc::refine_bracket(Sample{1,-1.e-15},Sample{2,2.e-15},speed,quadratic);
+    assert(pair.first.f<=0 && pair.second.f>=0);
+    assert(std::nextafter(pair.first.c,2.)>=pair.second.c);
+    assert(calls>0 && calls<std::numeric_limits<double>::digits-1);
+    calls=0;
+    sc::refine_bracket(pair.first,pair.second,speed,quadratic);
+    assert(calls==0);
+    // A midpoint zero resolves both ends in one evaluation.
+    const auto exact=sc::refine_bracket(Sample{1,-1},Sample{2,1},speed,
+        [&](double x) { ++calls; return Sample{x,x-1.5}; });
+    assert(calls==1 && exact.first.c==1.5 && exact.second.c==1.5);
+}
+
 static void isolation() {
     using namespace sc::rayleigh_local;
     Scan s;
@@ -259,6 +283,7 @@ static void boundaries() {
 }
 
 int main() {
+    refinement();
     isolation();
     inputs();
     trapping_window();
