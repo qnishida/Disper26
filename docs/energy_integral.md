@@ -175,3 +175,51 @@ the fluid Cowling solver in
 [the gravity regression](../tests/python/test_gravity_kg_correction.py).
 Historical stationarity and Mineos comparison reports are retained in the
 research archive; they are not a requirement for running the public examples.
+
+### Internal analytical phase sensitivity
+
+The [analytical C++ path](../src/gravity/analytical.hpp) integrates the
+first-order phase correction for a flat, gravity-free Rayleigh reference.
+The public correction and inversion helper retain their sampled behavior.
+Supply a verified ordinary phase speed and its group speed at the same
+frequency. The returned fluid, finite-solid and halfspace coefficients
+are in seconds. Multiply each by its region's downward acceleration in
+km/s² and sum to obtain a shift in km/s. Reuse the coefficients only
+while the model, mode and frequency stay fixed.
+
+For each solid interval let $M=\int y y^T\,dz$ with upward state
+$y=(u_z,T_{zz},u_r,T_{zr})^T$ and positive integration measure. The
+existing analytical energy moments supply $\rho M_{13}$ for the numerator
+and $\rho(M_{11}+M_{33})$ for inertia (one-based indices). In a fluid
+$u_r=-kT_{zz}/(\rho\omega^2)$ on this reference. Integrate the mixed
+displacement and traction moment on the fluid side of each interface.
+Long solid layers reuse the analytical energy intervals to stabilize
+the eigenfunction reconstruction. This does not affect the direct
+whole-layer Cowling phase search.
+
+At the halfspace top let $u=(u_z,u_r)^T$. For depth $x$ into the
+halfspace the decaying displacement is $\exp(-Dx)u$. Integrating the
+derivative of its outer product gives
+
+$$
+D Q + Q D^T=u u^T,\qquad
+Q=\frac{u u^T+\operatorname{adj}(D)u u^T\operatorname{adj}(D)^T/\det D}
+{2\operatorname{tr} D}.
+$$
+
+The halfspace adds $\rho Q_{12}$ to the numerator and $\rho\operatorname{tr}Q$
+to inertia. This uses the trapped solution and requires no depth cutoff.
+All three numerator terms share the factor $c/(\omega U I_1)$.
+The implementation divides each numerator by inertia before multiplying
+by $1/(kU)$. It removes the arbitrary displacement scale by a power of
+two for the halfspace moment calculation and restores its square afterward.
+
+The calculation rejects an untrapped halfspace or a relative mismatch
+above $10^{-9}$ between the energy group speed and the supplied value.
+That check cannot establish mode identity, guarantee relative accuracy
+of cancelling mixed moments or bound the finite-gravity error of a linear
+approximation. In deep water at short periods, an evanescent fluid state
+can grow too large during reconstruction from the surface. The halfspace
+scaling does not protect that earlier step. Treat a failed integral as
+unresolved. No second-order or perturbed gravitational potential terms
+are included.
