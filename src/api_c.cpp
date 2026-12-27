@@ -469,7 +469,10 @@ int d26_api_apply_mineos_physical_dispersion(const d26_api_model* p,size_t n,con
 int d26_api_get_capabilities(const d26_api_model* p,const char* wave,d26_api_result** out,char* msg,size_t cap) {
     if(out) *out=nullptr;
     return guard(msg,cap,[&]{prepare(out); auto values=api::get_capabilities(model(p),text(wave,"Rayleigh")); auto r=std::make_unique<d26_api_result>(); std::vector<double> supported;
-        for(size_t i=0;i<values.size();++i) { const auto& v=values[i]; auto prefix="capability."+std::to_string(i)+".";
+        for(const auto& v:values) {
+            // Only the C++ and Python interfaces expose the phase-only operation.
+            if(v.operation=="gravity_phase_correction") continue;
+            auto prefix="capability."+std::to_string(supported.size())+".";
             r->strings[prefix+"operation"]=v.operation; r->strings[prefix+"basis"]=v.basis; r->strings[prefix+"method"]=v.method; r->strings[prefix+"reason"]=v.reason; supported.push_back(v.supported); }
         vector(*r,"supported",std::move(supported)); *out=r.release();});
 }

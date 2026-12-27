@@ -58,7 +58,7 @@ def test_solver_dependencies():
             for target in includes:
                 assert target not in validation, f"{name} -> {target}"
 
-    def check(entry, rules, required=()):
+    def check(entry, rules, required=(), stop_at=()):
         forbidden = targets(rules)
         pending = [(entry,)]
         seen = set()
@@ -68,6 +68,8 @@ def test_solver_dependencies():
             if name in seen:
                 continue
             seen.add(name)
+            if name in stop_at:
+                continue
             for target in graph[name]:
                 assert target not in forbidden, " -> ".join((*chain, target))
                 pending.append((*chain, target))
@@ -90,19 +92,23 @@ def test_solver_dependencies():
         check(entry, direct + lookup + separate + whole)
     for entry in whole:
         check(entry, direct + lookup + separate)
-    check("gravity/analytical.hpp",
-          direct + lookup + whole + (common, "compliance/", "gravity/correction.hpp"))
+    integral = "gravity/analytical.hpp"
+    sampled = "gravity/correction.hpp"
+    phase = "gravity/phase_correction.hpp"
+    check(integral, direct + lookup + whole + (common, "compliance/", sampled, phase))
     check(adapter, separate + (external, "psv/coupled/external_gravity.hpp"),
           required=("dispersion_interface.hpp", rayleigh))
     check(rayleigh, lookup + separate + (adapter, external))
     check(external, lookup + separate + (adapter, rayleigh))
 
-    # The public bindings use sampled gravity corrections. Compliance itself
-    # must not import either correction, even through the binding helpers.
+    # Only the analytical integral may reach the solid halfspace helpers from
+    # the public API. Check the integral's own dependencies separately above.
     internal = direct + whole + solid_helpers + (common,)
+    check(sampled, internal + (integral, phase))
+    check(phase, internal + (sampled, "compliance/"), required=(integral,), stop_at=(integral,))
     for entry in ("bindings.cpp", "disper26_c.cpp"):
-        check(entry, internal + ("gravity/analytical.hpp",), required=("gravity/correction.hpp",))
+        check(entry, internal + (integral,), required=(sampled, phase), stop_at=(phase,))
     for entry in ("api_c.cpp", "disper26.cpp"):
-        check(entry, internal + ("gravity/analytical.hpp",))
+        check(entry, internal + ("gravity/",))
     for entry in targets(("compliance/",)):
         check(entry, internal + ("gravity/",))

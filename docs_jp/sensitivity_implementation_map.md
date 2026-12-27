@@ -159,7 +159,12 @@ $K_x=H_m/(L_s c_x+R_{f,x})$、$K_c=c_x K_x$、$K_R=R_{f,x} K_x$ と計算すれ�
 [P-SV のモード計数](../src/psv/mode_count.hpp)は、対応する Cowling 海洋モデルで
 [海洋部分の計数](../src/psv/coupled/ocean_count.hpp)を使う。
 [SH のモード計数](../src/sh/mode_count.hpp)は独立している。
-[一次の重力補正](../src/gravity/correction.hpp)は重力を含まない Rayleigh 波の解を使って別途計算する。
+一次の重力補正には、重力なしの平面 Layer-cake モデルでモードを確認した Rayleigh 波の解を使う。
+[`compute_gravity_correction`](../src/gravity/correction.hpp) は有限層内で数値積分し、
+群速度補正のために隣接周波数の解も求める。
+[`compute_gravity_phase_correction`](../src/gravity/phase_correction.hpp) は保存した根と
+同じ周波数の群速度を使い、群速度がなければ AD で求める。
+[解析積分](../src/gravity/analytical.hpp)により、位相速度補正に再利用できる有限層ごとの係数と半無限層の係数を返す。
 
 コンプライアンスモジュールは[物性微分](../src/compliance/solid.hpp)と
 [連成カーネルの組み立て](../src/compliance/kernels.hpp)を担う。

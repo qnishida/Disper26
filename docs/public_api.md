@@ -456,7 +456,8 @@ error estimate.
 | `compute_interface_kernels` | All-solid layer-cake or stiffness GRID, flat or spherical |
 | `compute_interface_hessian_row` | All-solid stiffness GRID (flat or spherical) |
 | `compute_eigenfunctions`, `compute_energy_integrals`, `compute_frequency_curvature` | Models with a stored solution. GRID wavefields and integrals use the accepted mesh. |
-| `compute_gravity_correction` | Rayleigh in a flat, non-Cowling layer-cake model, with `region="fluid"`, `"solid"` or `"all"` |
+| `compute_gravity_phase_correction` | Analytical Rayleigh phase shift, including the halfspace, for a flat gravity-free layer-cake reference. C++ and Python only. |
+| `compute_gravity_correction` | Sampled Rayleigh phase and group shifts for the same class of reference models. All four languages. |
 
 Moving a stiffness GRID interface shifts both coincident nodes together, holding
 each node's **material values in the input coordinates** fixed.
@@ -664,9 +665,77 @@ direct $q=-2.275$. Rebuild spherical inversion caches after changing the EFT.
 
 ### Gravity correction
 
-The first-order corrections are `delta_c = c(g) − c(0)` and `delta_u = U(g) − U(0)`. Subtract them from the observations for comparison with the reference model. The defaults are `gravity=9.80665e-3` km/s² and `region="solid"`.
+Start from a gravity-free Rayleigh solution on a flat layer-cake model.
+The first-order shifts estimate `delta_c = c(g) − c(0)` and, where available,
+`delta_u = U(g) − U(0)`. Add a shift to the reference prediction or subtract
+it from an observation. Both functions take a finite, nonnegative downward
+acceleration (`gravity=9.80665e-3` km/s²) constant over the selected region
+(`"solid"` by default, `"fluid"` or `"all"`).
 
-The gravity correction uses the perturbation formula with 40 subdivisions per
+#### Analytical phase shift
+
+In C++ and Python, `compute_gravity_phase_correction` returns a
+`GravityPhaseCorrection`. It uses the saved mode at one frequency. It reuses
+the reference group speed when available and otherwise computes it by AD at
+that root. `phase_velocity` and `group_velocity` are reference speeds in km/s.
+Only `delta_c` is a correction. The input solution is unchanged.
+
+```python
+import numpy as np
+import disper26 as d26
+
+water = d26.create_fluid_parameters(1.5, 1.03)
+crust = d26.create_isotropic_parameters(3.2, 5.8, 2.7)
+mantle = d26.create_isotropic_parameters(4.5, 8.0, 3.3)
+model = d26.create_layer_cake_model([water, crust], [3.0, 20.0], mantle)
+ref = d26.compute_dispersion(model, period=100.0)
+kg = d26.compute_gravity_phase_correction(ref, region="all")
+c_uniform = kg.phase_velocity + kg.delta_c
+
+g_layers = np.array([0.00980, 0.00981])
+g_halfspace = 0.00990
+delta_profile = (np.dot(kg.layer_coefficients, g_layers)
+                 + kg.halfspace_coefficient * g_halfspace)
+c_profile = kg.phase_velocity + delta_profile
+```
+
+The C++ call is `disper26::api::compute_gravity_phase_correction(ref, 9.80665e-3, "all")`.
+The result records `gravity` and `region`. All integrated coefficients are in
+seconds and independent of those two arguments. Reuse them only for the
+same model, mode and frequency.
+
+| Field | Contribution |
+|---|---|
+| `layer_coefficients` | One value per finite input layer, top to bottom. Python returns a NumPy copy. |
+| `fluid_coefficient` | All fluid layers, zero on land |
+| `solid_layers_coefficient` | Finite solid layers |
+| `halfspace_coefficient` | The decaying solid tail integrated to infinite depth |
+| `solid_coefficient` | Finite solids plus the halfspace, used for `"solid"` |
+| `total_coefficient` | Fluid plus all solids, used for `"all"` |
+
+The example assigns a separate constant acceleration to each layer and one
+to the halfspace. The coefficients already include depth integration.
+Do not multiply by thickness again. After an explicit Earth-flattening
+transformation, supply accelerations in the flat coordinates. The operation
+does not transform gravity. Spherical models, GRID models and solutions
+with the CPS spherical correction applied are unsupported.
+
+`get_capabilities` lists `gravity_phase_correction` with method `analytical`
+in these two interfaces. The [energy consistency check](energy_integral.md#analytical-phase-sensitivity)
+compares the energy and reference group speeds at the saved root. It can
+fail in very slow sediments or when the root is imprecise, even for a
+verified mode. A failure raises `numerical_failure` without switching methods.
+If you used a loose `root_tolerance`, recompute the reference solution with
+a tighter tolerance before retrying.
+
+Passing this check does not guarantee the relative accuracy of individual
+layer or halfspace coefficients. The result carries `convergence="not_evaluated"`.
+The error of the linear approximation is unknown. Self-gravity is outside
+the model.
+
+#### Sampled phase and group shifts
+
+`compute_gravity_correction` uses the perturbation formula with 40 subdivisions per
 layer and a relative angular-frequency difference step of 0.005 by default.
 Check convergence on the target model when changing these values. The result
 reports the original velocities and `delta_c` and `delta_u` separately.
@@ -749,8 +818,9 @@ For GRID add `interpolation="stiffness"` or `"velocity"`. See
 bindings. The [core headers](../src/core/) prepare models, retain solution
 data, verify saved roots and manage diagnostics. `api_impl.hpp` and
 `api_related_impl.hpp` dispatch operations to the [P-SV](../src/psv/) and
-[SH](../src/sh/) solvers. The [gravity correction](../src/gravity/correction.hpp)
-uses a saved Rayleigh solution. `api_python.hpp` and `api_c.cpp` convert types.
+[SH](../src/sh/) solvers. The [sampled correction](../src/gravity/correction.hpp)
+and [analytical phase shift](../src/gravity/phase_correction.hpp) share
+[reference checks](../src/gravity/reference.hpp). `api_python.hpp` and `api_c.cpp` convert types.
 Fortran delegates to the C ABI. The inversion and long-period Taylor surrogate modules use the same
 numerical implementation through their own adapters, parameterization and cache
 contracts. Full-AD Hessian work dimensions are thread-local. Parallel tests

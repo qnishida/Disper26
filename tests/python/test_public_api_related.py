@@ -75,15 +75,17 @@ class RelatedPublicAPI(unittest.TestCase):
 
     def test_strict_solution_and_gravity_mode_validation(self):
         sol = dp.compute_dispersion(self.model, period=5., options=dp.Options(strict=True))
-        for operation in (dp.compute_eigenfunctions, dp.compute_gravity_correction):
+        corrections = (dp.compute_gravity_correction, dp.compute_gravity_phase_correction)
+        for operation in (dp.compute_eigenfunctions, *corrections):
             self.assertEqual(operation(sol).diagnostics.convergence, "not_evaluated")
         missing = dp.compute_dispersion_curve(self.model, periods=[5.], mode=99).solutions[0]
         unchecked = dp.compute_dispersion(self.model, period=5., mode=1,
             options=dp.Options(method="continuation", c_guess=sol.phase_velocity, verify_mode=False))
         for invalid, code in ((missing, "missing_solution"), (unchecked, "mode_mismatch")):
-            with self.assertRaises(dp.Error) as raised:
-                dp.compute_gravity_correction(invalid)
-            self.assertEqual(raised.exception.code, code)
+            for correction in corrections:
+                with self.assertRaises(dp.Error) as raised:
+                    correction(invalid)
+                self.assertEqual(raised.exception.code, code)
 
     def test_fluid_energy_uses_analytical_and_keeps_fluid_flags(self):
         solution = dp.compute_dispersion(self.ocean, period=5.)

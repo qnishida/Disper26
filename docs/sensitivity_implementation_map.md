@@ -162,8 +162,13 @@ keeps the branch and logarithmic coordinate separately from the velocity order.
 The [P-SV counter](../src/psv/mode_count.hpp) uses a dedicated
 [ocean count](../src/psv/coupled/ocean_count.hpp) for the supported Cowling
 ocean. [SH counting](../src/sh/mode_count.hpp) is independent of that path.
-The [first-order gravity correction](../src/gravity/correction.hpp) is a
-separate calculation on a non-gravitating Rayleigh solution.
+Both first-order gravity corrections use a verified, gravity-free flat
+Rayleigh layer-cake solution. [`compute_gravity_correction`](../src/gravity/correction.hpp)
+samples the finite layers and uses neighboring frequencies for the group shift.
+[`compute_gravity_phase_correction`](../src/gravity/phase_correction.hpp)
+uses the saved root and group speed (AD if needed) at one frequency. Its
+[analytical integrals](../src/gravity/analytical.hpp) give reusable finite-layer
+and halfspace coefficients for the phase shift.
 
 The compliance module computes the
 [material derivatives](../src/compliance/solid.hpp), assembles the

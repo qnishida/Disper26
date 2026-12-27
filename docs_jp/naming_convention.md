@@ -33,6 +33,8 @@ Python の利用文書では **高水準 API**（`disper26`）と **低水準 AP
 |---|---|
 | `dispersion` | c（および U, H/V）をまとめて返す値 |
 | `dispersion_curve` | 単調な周期列に沿う位相速度cと収束・fallback診断の一括値 |
+| `gravity_correction` | 数値積分による位相速度と群速度の一次重力補正 |
+| `gravity_phase_correction` | 解析積分による位相速度の一次重力補正と積分済みの係数 |
 | `group_velocity` / `hv_ratio` | U または H/V を単独で返す関数の量（`dispersion` の部分成分を単独公開する場合はこちらを使う） |
 | `frequency_curvature` | 実数解のモードブランチ（mode branch）に沿って求めた dU/dω、d²k/dω²、および無次元曲率診断をまとめて返す値 |
 | `kernels` | ∂c/∂p の深さ分布（LAYER_CAKE の層別、または GRID のノード別） |

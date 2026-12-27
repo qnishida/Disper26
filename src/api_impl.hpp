@@ -1004,9 +1004,11 @@ std::vector<Capability> get_capabilities(const Model& m,const std::string& wave)
     add("eigenfunctions","","propagation",base_reason);
     add("energy_integrals","","standard",base_reason);
     add("frequency_curvature","","ad",base_reason);
-    add("gravity_correction","","kg",first_reason(base_reason,
+    const auto gravity_reason=first_reason(base_reason,
         !layer_cake || d.geometry.kind!="flat" || w!="Rayleigh"?"Kg correction requires flat Rayleigh Layer-cake":
-        (cowling?"Kg correction requires a non-gravitating reference model":std::string{})));
+        (cowling?"Kg correction requires a non-gravitating reference model":std::string{}));
+    add("gravity_correction","","kg",gravity_reason);
+    add("gravity_phase_correction","","analytical",gravity_reason);
     add("earth_flattening_transformation","","",!d.flattened && d.geometry.kind!="flat"?
         std::string{}:"EFT requires an unflattened spherical model");
     add("cps_spherical_correction","","",first_reason(base_reason,
@@ -1017,3 +1019,4 @@ std::vector<Capability> get_capabilities(const Model& m,const std::string& wave)
 }} // namespace disper26::api
 #include "api_related_impl.hpp"
 #include "gravity/correction.hpp"
+#include "gravity/phase_correction.hpp"

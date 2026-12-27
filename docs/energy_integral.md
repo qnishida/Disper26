@@ -176,16 +176,28 @@ the fluid Cowling solver in
 Historical stationarity and Mineos comparison reports are retained in the
 research archive; they are not a requirement for running the public examples.
 
-### Internal analytical phase sensitivity
+### Analytical phase sensitivity
 
 The [analytical C++ path](../src/gravity/analytical.hpp) integrates the
 first-order phase correction for a flat, gravity-free Rayleigh reference.
-The public correction and inversion helper retain their sampled behavior.
-Supply a verified ordinary phase speed and its group speed at the same
-frequency. The returned fluid, finite-solid and halfspace coefficients
-are in seconds. Multiply each by its region's downward acceleration in
-km/s² and sum to obtain a shift in km/s. Reuse the coefficients only
-while the model, mode and frequency stay fixed.
+[`compute_gravity_phase_correction`](public_api.md#analytical-phase-shift)
+uses the saved phase speed and the reference group speed at the same
+frequency. The existing `compute_gravity_correction` and inversion helper
+retain their sampled behavior.
+
+For a downward acceleration $g_i$ constant on each finite layer $i$ and
+$g_\infty$ constant in the halfspace, define $B_i=\int_{z_i}^{z_{i+1}}K_g(z)\,dz$.
+The returned `layer_coefficients` contain the $B_i$ and `halfspace_coefficient`
+contains $B_\infty=\int_{z_{\mathrm{hs}}}^\infty K_g(z)\,dz$. Their units are
+seconds. The shift in km/s is
+
+$$
+\delta c = \sum_i B_i g_i + B_\infty g_\infty .
+$$
+
+Use accelerations in km/s². Keep the model, mode and frequency fixed when
+reusing the coefficients. The regional sums retain the original order of
+accumulation, so summing the normalized layer values can differ by roundoff.
 
 For each solid interval let $M=\int y y^T\,dz$ with upward state
 $y=(u_z,T_{zz},u_r,T_{zr})^T$ and positive integration measure. The
@@ -223,3 +235,19 @@ can grow too large during reconstruction from the surface. The halfspace
 scaling does not protect that earlier step. Treat a failed integral as
 unresolved. No second-order or perturbed gravitational potential terms
 are included.
+
+The [layer tests](../tests/python/test_gravity_phase_correction.py) compare
+individual coefficients and a nonuniform profile with high-precision
+derivatives of the loaded boundary determinant. Very slow sediments warrant
+particular care. For example, take 3 km of water over 5.2 km of sediment
+and a solid halfspace. In that order, $(V_S,V_P,\rho)$ in km/s and g/cm³ are
+$(0,1.5,1.03)$, $(0.08,1.6,1.7)$ and $(4.5,8,3.3)$.
+In a double-precision test, the first overtone at 200 s passed the
+group-speed check but the halfspace shift at $g=0.00980665$ km/s² differed
+from the shift based on the determinant derivative by $5.37\times10^{-12}$
+km/s. This exceeds the component tolerance
+of $4.63\times10^{-12}$ km/s for that case. To reproduce the comparison,
+pass the ordinary solution for this model and mode to the layer test helper
+`determinant_shifts(solution, [[0., 0., 0.00980665]])[0]`. Compare it with
+`0.00980665 * result.halfspace_coefficient`. A small error in a first-order
+coefficient gives no bound on the higher-order terms.

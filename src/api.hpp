@@ -254,6 +254,20 @@ struct GravityCorrection {
 GravityCorrection compute_gravity_correction(const ModeSolution& solution,
     double gravity = 9.80665e-3, const std::string& region = "solid",
     int num_sub_layers = 40, double domega_relative = 5e-3);
+// First-order phase shift (km/s) at a fixed ordinary Rayleigh mode and frequency.
+// All coefficients are in seconds, independent of the selected gravity and region.
+struct GravityPhaseCorrection {
+    double phase_velocity = missing_value, group_velocity = missing_value;
+    std::vector<double> layer_coefficients; // One per finite layer, in model order.
+    double fluid_coefficient = missing_value, solid_layers_coefficient = missing_value;
+    double halfspace_coefficient = missing_value, solid_coefficient = missing_value;
+    double total_coefficient = missing_value;
+    double gravity = missing_value, delta_c = missing_value;
+    std::string region;
+    Diagnostics diagnostics;
+};
+GravityPhaseCorrection compute_gravity_phase_correction(const ModeSolution& solution,
+    double gravity = 9.80665e-3, const std::string& region = "solid");
 // The one-argument overload requires a wave-independent exponent.
 Model earth_flattening_transformation(const Model& model);
 Model earth_flattening_transformation(const Model& model, const std::string& wave);

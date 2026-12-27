@@ -29,6 +29,7 @@ Eigenfunctions = _api.Eigenfunctions
 EnergyIntegrals = _api.EnergyIntegrals
 FrequencyCurvature = _api.FrequencyCurvature
 GravityCorrection = _api.GravityCorrection
+GravityPhaseCorrection = _api.GravityPhaseCorrection
 Capability = _api.Capability
 Error = _api.Error
 
@@ -303,6 +304,23 @@ def compute_gravity_correction(solution: ModeSolution, *, gravity: float = 9.806
         solution, gravity, region, num_sub_layers, domega_relative))
 
 
+def compute_gravity_phase_correction(solution: ModeSolution, *, gravity: float = 9.80665e-3,
+                                     region: str = "solid") -> GravityPhaseCorrection:
+    """Compute the analytical first-order phase shift for a flat Rayleigh layer-cake solution.
+
+    Start with a gravity-free reference. The returned speeds are those of the
+    reference at its saved root. Add delta_c (km/s) to predict the phase speed
+    with downward gravity (km/s²) in the selected region. "solid" includes
+    the halfspace. "fluid" and "all" select the water and full stack.
+
+    All regions return the same integrated coefficients in seconds. For
+    layerwise gravity, use np.dot(result.layer_coefficients, g_layers) +
+    result.halfspace_coefficient * g_halfspace at the same model, mode and
+    frequency. No Earth-flattening correction is applied to gravity.
+    """
+    return _checked(_api.compute_gravity_phase_correction(solution, gravity, region))
+
+
 def earth_flattening_transformation(model: Model, *, wave: Optional[str] = None) -> Model:
     """Flatten a spherical model once and retain its transformation metadata.
 
@@ -348,13 +366,14 @@ __all__ = [
     "Material", "EftInfo", "Geometry", "Options", "Model", "ModeSolution", "DispersionCurve",
     "Parameter", "DerivativeResult", "Diagnostics", "Eigenfunctions", "EnergyIntegrals",
     "LoveNormalizationDiagnostics", "compute_love_normalization_diagnostics",
-    "FrequencyCurvature", "GravityCorrection", "Capability", "Error", "ConvergenceWarning",
+    "FrequencyCurvature", "GravityCorrection", "GravityPhaseCorrection", "Capability", "Error", "ConvergenceWarning",
     "create_isotropic_parameters", "create_fluid_parameters", "create_velocity_vti_parameters",
     "DispersionContext", "create_dispersion_context",
     "create_model", "create_layer_cake_model", "create_pancake_model", "create_grid_model", "compute_dispersion", "compute_dispersion_curve", "compute_mode_count",
     "compute_kernels", "compute_hessian", "compute_hessian_reduced", "compute_interface_kernels",
     "compute_interface_hessian_row", "compute_eigenfunctions", "compute_energy_integrals",
-    "compute_frequency_curvature", "compute_gravity_correction", "earth_flattening_transformation",
+    "compute_frequency_curvature", "compute_gravity_correction", "compute_gravity_phase_correction",
+    "earth_flattening_transformation",
     "apply_cps_spherical_correction", "apply_mineos_physical_dispersion", "get_capabilities",
     "load_prem_flat", "load_prem_spherical",
 ]

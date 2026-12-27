@@ -1,5 +1,12 @@
 # Unreleased
 
+- C++ and Python add [`compute_gravity_phase_correction`](public_api.md#analytical-phase-shift)
+  for gravity-free flat Rayleigh layer-cake solutions. It returns the
+  first-order phase shift and reusable coefficients for every finite layer
+  and the halfspace. The existing sampled phase and group correction keeps
+  its original defaults and integration range.
+- Both gravity corrections now report `mode_mismatch` in C++ and Python
+  when a saved continuation root exists but the requested mode is absent.
 - A uniform ocean with positive internal Cowling gravity and the standard
   free surface now includes the external gravity wave in the
   [mode order](mode_counting.md#uniform-cowling-ocean). Check the requested

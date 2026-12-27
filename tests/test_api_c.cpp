@@ -386,7 +386,14 @@ int main() {
     d26_api_result_release(info);
     d26_api_model_release(corrected);
     success(d26_api_get_capabilities(model,"Rayleigh",&info,message,sizeof message));
-    check(!numeric(info,"supported").empty(),"Capabilities missing");
+    const auto supported=numeric(info,"supported");
+    bool sampled=false;
+    for(size_t i=0;i<supported.size();++i) {
+        const auto name=text(info,("capability."+std::to_string(i)+".operation").c_str());
+        check(name!="gravity_phase_correction","Unbound C operation advertised");
+        if(name=="gravity_correction") sampled=true;
+    }
+    check(sampled,"Gravity correction missing from C capabilities");
     d26_api_result_release(info);
     d26_api_solution_release(solution);
     d26_api_model_release(model);

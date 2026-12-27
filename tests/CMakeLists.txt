@@ -67,6 +67,10 @@ add_isolated_psv_test(gravity_analytical ${psv_ordinary_headers} ${cowling_halfs
     gravity/analytical.hpp energy_entire.hpp energy_coefficients.hpp
     psv/coupled/eigenfunctions.hpp psv/coupled/eigenstates.hpp)
 
+add_executable(test_gravity_phase_api test_gravity_phase_api.cpp)
+target_link_libraries(test_gravity_phase_api PRIVATE disper26::api)
+add_test(NAME gravity_phase_api COMMAND test_gravity_phase_api)
+
 # The following comparison tests may include src/validation. WholeLayerSolver
 # and WholeLayerVtiSolver still use subdivided propagation to certify roots.
 add_executable(test_solid_cowling test_solid_cowling.cpp)

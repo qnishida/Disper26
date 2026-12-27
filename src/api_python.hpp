@@ -311,6 +311,26 @@ requested quantity needs verified accuracy. The default is strict=False.
         .def_readonly("omega_delta_c_omega_derivative", &GravityCorrection::omega_delta_c_omega_derivative)
         .def_readonly("region", &GravityCorrection::region)
         .def_readonly("diagnostics", &GravityCorrection::diagnostics);
+    py::class_<GravityPhaseCorrection>(m, "GravityPhaseCorrection",
+            "First-order phase shift in km/s and integrated gravity coefficients in seconds.")
+        .def("__repr__", [](const GravityPhaseCorrection& x) {
+            return py::str("GravityPhaseCorrection(region={!r}, delta_c={}, layers={})").format(
+                x.region, x.delta_c, x.layer_coefficients.size());
+        })
+        .def_readonly("phase_velocity", &GravityPhaseCorrection::phase_velocity)
+        .def_readonly("group_velocity", &GravityPhaseCorrection::group_velocity)
+        .def_property_readonly("layer_coefficients", [](const GravityPhaseCorrection& x) {
+            return array_copy(x.layer_coefficients);
+        }, "Integrated coefficients in seconds, one per finite input layer from the surface down.")
+        .def_readonly("fluid_coefficient", &GravityPhaseCorrection::fluid_coefficient)
+        .def_readonly("solid_layers_coefficient", &GravityPhaseCorrection::solid_layers_coefficient)
+        .def_readonly("halfspace_coefficient", &GravityPhaseCorrection::halfspace_coefficient)
+        .def_readonly("solid_coefficient", &GravityPhaseCorrection::solid_coefficient)
+        .def_readonly("total_coefficient", &GravityPhaseCorrection::total_coefficient)
+        .def_readonly("gravity", &GravityPhaseCorrection::gravity)
+        .def_readonly("region", &GravityPhaseCorrection::region)
+        .def_readonly("delta_c", &GravityPhaseCorrection::delta_c)
+        .def_readonly("diagnostics", &GravityPhaseCorrection::diagnostics);
     m.def("create_isotropic_parameters", &create_isotropic_parameters, py::arg("vs"), py::arg("vp"), py::arg("rho"),
         "Create an isotropic material from Vs, Vp (km/s) and density (g/cm³).");
     m.def("create_model", [](const std::vector<double>& depths,const std::string& kind,
@@ -404,6 +424,9 @@ requested quantity needs verified accuracy. The default is strict=False.
     m.def("compute_gravity_correction", &compute_gravity_correction, py::arg("solution"),
         py::arg("gravity") = 9.80665e-3, py::arg("region") = "solid", py::arg("num_sub_layers") = 40,
         py::arg("domega_relative") = 5e-3, py::call_guard<py::gil_scoped_release>());
+    m.def("compute_gravity_phase_correction", &compute_gravity_phase_correction,
+        py::arg("solution"), py::arg("gravity") = 9.80665e-3, py::arg("region") = "solid",
+        py::call_guard<py::gil_scoped_release>());
     m.def("apply_mineos_physical_dispersion", &apply_mineos_physical_dispersion,
         py::arg("reference_model"), py::arg("qkappa"), py::arg("qmu"),
         py::arg("reference_period"), py::arg("period"));

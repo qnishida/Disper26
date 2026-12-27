@@ -35,6 +35,8 @@ Established verbs for other operations include `create_*`, `search_roots`,
 | `dispersion` | Phase velocity c, optionally with group velocity U and H/V |
 | `dispersion_curve` | Phase velocities along a monotonic period sequence with convergence and fallback diagnostics |
 | `group_velocity`, `hv_ratio` | U or H/V returned individually |
+| `gravity_correction` | Sampled first-order gravity shifts of phase and group velocities |
+| `gravity_phase_correction` | Analytical first-order phase shift and integrated gravity coefficients |
 | `frequency_curvature` | dU/dω, d²k/dω² and dimensionless curvature diagnostics on a real dispersion branch |
 | `kernels` | Depth distribution of ∂c/∂p by layer or GRID node |
 | `gradient` | Assembled vector of ∂c/∂p |

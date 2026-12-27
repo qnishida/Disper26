@@ -378,7 +378,8 @@ flat の界面 Hessian 行にも同じ判定を適用する。元のメッシュ
 | `compute_interface_kernels` | 全層が固体の Layer-cake または弾性定数補間 GRID（flat・球面） |
 | `compute_interface_hessian_row` | 全層が固体の弾性定数補間 GRID（flat・球面） |
 | `compute_eigenfunctions`、`compute_energy_integrals`、`compute_frequency_curvature` | 解を保持する各モデル。GRIDの波動場と積分は採用メッシュ上の量 |
-| `compute_gravity_correction` | 非Cowling、flat LayerCakeのRayleigh。`region="fluid"/"solid"/"all"` |
+| `compute_gravity_phase_correction` | 重力なしの平面 Layer-cake モデルの Rayleigh 波。半無限層を含む解析的な位相速度補正。C++ と Python で利用できる。 |
+| `compute_gravity_correction` | 同じ基準モデルに対する数値積分による位相速度と群速度の補正。4 言語に対応。 |
 
 弾性定数補間 GRID で界面を動かすときは、同じ深さにある上下のノードを一緒に動かし、各ノードの**入力座標系での物性値**を固定する。
 `compute_interface_kernels` は各界面の深さに対する位相速度勾配を返す。`compute_interface_hessian_row` の各列は、指定した基底のノード物性、続いて全界面の深さに対応する。
@@ -561,8 +562,70 @@ EFT を変更したときは球面モデルの逆解析キャッシュを再生�
 
 ### 重力補正
 
-補正量は `delta_c = c(g) − c(0)`、`delta_u = U(g) − U(0)` で、観測値から引く。既定は `gravity=9.80665e-3` km/s²、`region="solid"`。既定は層内40分割、角周波数の相対差分幅
-0.005で、これらの値を変える場合は対象モデルで収束を確認する。結果は元の解を
+重力なしの平面 Layer-cake モデルで求めた Rayleigh 波の解を基準にする。
+`delta_c = c(g) − c(0)`、群速度も補正するときは `delta_u = U(g) − U(0)` を一次摂動で近似する。
+予測値を求めるときは基準値に足し、観測値を基準モデルと比較するときは観測値から引く。
+両関数とも、指定領域で下向きの重力加速度を一定とする。`gravity` は有限の非負値で、
+既定値は `9.80665e-3` km/s²。`region` は `"solid"`（既定）、`"fluid"`、`"all"` から選ぶ。
+
+#### 位相速度の解析的補正
+
+C++ と Python の `compute_gravity_phase_correction` は `GravityPhaseCorrection` を返す。
+保存したモードの根をその周波数で使い、基準解に群速度があれば再利用する。
+なければ同じ根で自動微分（AD）により求める。`phase_velocity` と `group_velocity` は
+補正前の速度（km/s）で、補正量は `delta_c` のみ。元の解は変更しない。
+
+```python
+import numpy as np
+import disper26 as d26
+
+water = d26.create_fluid_parameters(1.5, 1.03)
+crust = d26.create_isotropic_parameters(3.2, 5.8, 2.7)
+mantle = d26.create_isotropic_parameters(4.5, 8.0, 3.3)
+model = d26.create_layer_cake_model([water, crust], [3.0, 20.0], mantle)
+ref = d26.compute_dispersion(model, period=100.0)
+kg = d26.compute_gravity_phase_correction(ref, region="all")
+c_uniform = kg.phase_velocity + kg.delta_c
+
+g_layers = np.array([0.00980, 0.00981])
+g_halfspace = 0.00990
+delta_profile = (np.dot(kg.layer_coefficients, g_layers)
+                 + kg.halfspace_coefficient * g_halfspace)
+c_profile = kg.phase_velocity + delta_profile
+```
+
+C++ では `disper26::api::compute_gravity_phase_correction(ref, 9.80665e-3, "all")` と呼び出す。
+結果には指定した `gravity` と `region` が残る。どちらを変えても係数（単位は秒）は同じで、
+モデル、モード、周波数を固定したまま再利用できる。
+
+| フィールド | 積分範囲 |
+|---|---|
+| `layer_coefficients` | 入力した有限層ごとに上から順に 1 個。Python では NumPy 配列のコピー |
+| `fluid_coefficient` | 流体層の合計。流体がなければゼロ |
+| `solid_layers_coefficient` | 有限の固体層の合計 |
+| `halfspace_coefficient` | 半無限層の上端から無限深までの減衰成分 |
+| `solid_coefficient` | 有限の固体層と半無限層の合計。`"solid"` に対応 |
+| `total_coefficient` | 流体層と全固体層の合計。`"all"` に対応 |
+
+例では、有限層ごとに異なる重力加速度を与え、半無限層にも 1 つの値を指定した。
+各係数は深さ方向に積分済みなので、層厚を再度掛ける必要はない。
+明示的に地球平坦化変換（EFT）したモデルを使う場合、平面座標での重力加速度を指定する。
+重力加速度の変換は行わない。球面モデル、GRID、CPS 球面補正を適用済みの解は対象外である。
+
+C++ と Python の `get_capabilities` では `gravity_phase_correction` の手法を `analytical` と表示する。
+[エネルギー積分との整合性検査](../docs/energy_integral.md#analytical-phase-sensitivity)では、
+保存した根でエネルギー積分から求めた群速度と基準解の群速度を比較する。
+モードが確認できても、極端に遅い堆積層がある場合や保存した根の精度が低い場合に検査に失敗することがある。
+このときは他の手法に切り替えずに `numerical_failure` を返す。
+`root_tolerance` を緩めていた場合は、値を小さくして基準解を求め直してから再試行する。
+
+検査に合格しても、個々の有限層や半無限層の係数の相対精度は保証されない。
+結果は `convergence="not_evaluated"` で、一次近似の誤差は評価しない。自己重力は対象外である。
+
+#### 数値積分による位相速度と群速度の補正
+
+`compute_gravity_correction` の既定値は層内 40 分割、角周波数の相対差分幅
+0.005 で、これらの値を変える場合は対象モデルで収束を確認する。結果は元の解を
 変更せず、補正前の速度と `delta_c` / `delta_u` を別フィールドで返す。
 [重力カーネルの数値積分](../docs/energy_integral.md#rayleigh-gravity-post-correction)は半無限層の上端までである。
 固体の補正を求めるときは、半無限層と同じ物性の有限層を加え、対象周期帯で
@@ -636,7 +699,8 @@ GRIDでは `interpolation="stiffness"` または `"velocity"` を追加する。
 [共通部分](../src/core/) はモデルの準備、解の保持、保存した根の検証、診断を担う。
 `api_impl.hpp` と `api_related_impl.hpp` は要求に応じて
 [P-SV](../src/psv/) と [SH](../src/sh/) の計算を呼び分ける。
-[重力補正](../src/gravity/correction.hpp) は保存した Rayleigh 波の解を使う。
+[数値積分による重力補正](../src/gravity/correction.hpp)と[解析的な位相速度補正](../src/gravity/phase_correction.hpp)は
+[基準解の検査](../src/gravity/reference.hpp)を共用する。
 `api_python.hpp` と `api_c.cpp` は型変換、FortranモジュールはC ABIへの委譲のみを行う。
 逆解析と長周期 Taylor サロゲートは逆解析パッケージのアダプターを介して同じ数値実装を利用する。
 Full AD Hessianの作業次元はスレッドごとに保持し、異なるモデルの並列計算で

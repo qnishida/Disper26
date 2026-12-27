@@ -1,4 +1,5 @@
 #include "../src/gravity/analytical.hpp"
+#include <limits>
 
 using namespace disper26::psv;
 namespace kg=disper26::gravity;
@@ -25,10 +26,15 @@ int main() {
     check(g*v.fluid,-.000016184350203555957);
     check(g*v.solid_layers,-.008314138140924681);
     check(g*v.halfspace,.005471679803546515);
+    check(g*v.layers.at(0),g*v.fluid);
+    check(g*v.layers.at(1),g*v.solid_layers);
     const auto split=kg::phase_sensitivity(
         {{water,water,crust,crust,hs},{1.,2.,8.,12.,100.},hs},w,c,u);
     check(g*split.fluid,g*v.fluid);
     check(g*split.total(),g*v.total());
+    check(g*(split.layers.at(0)+split.layers.at(1)),g*v.fluid);
+    check(g*(split.layers.at(2)+split.layers.at(3)),g*v.solid_layers);
+    check(g*(split.layers.at(4)+split.halfspace),g*v.halfspace);
 
     // The fluid and solid terms have opposite signs in this slow mode.
     const auto mud=createIsotropicParameters(.08,1.6,1.7);
@@ -37,6 +43,9 @@ int main() {
     check(g*slow.fluid,-.001306764101570208);
     check(g*slow.solid_layers,.002139317113324671);
     check(g*slow.halfspace,0);
+    // Many short integration intervals belong to the same 3 km solid layer.
+    if (slow.layers.size()!=2) throw std::runtime_error("Exposed virtual layers");
+    check(g*slow.layers[1],g*slow.solid_layers);
 
     // A uniform dry halfspace must be invariant under translating the
     // boundary between an identical finite layer and the tail.
@@ -53,6 +62,7 @@ int main() {
     check(g*bare.halfspace,g*deeper.total());
     check(bare.solid_layers,0);
     check(bare.fluid,0);
+    if (!bare.layers.empty()) throw std::runtime_error("Spurious finite layer");
 
     // Independent 85-digit determinant derivatives, with no finite solid.
     const auto ocean=kg::phase_sensitivity({{water},{3.},anisotropic},w,
@@ -90,6 +100,27 @@ int main() {
         kg::phase_sensitivity({{water,crust},{3.,20.},hs},w,c,u*.9);
         throw std::logic_error("Accepted inconsistent group velocity");
     } catch (const std::runtime_error&) {}
+    // Invalid computed quantities must propagate as numerical failures.
+    const double nan=std::numeric_limits<double>::quiet_NaN();
+    for (double invalid : {0.,nan,std::numeric_limits<double>::infinity()}) {
+        try {
+            kg::phase_sensitivity({{water,crust},{3.,20.},hs},w,c,invalid);
+            throw std::logic_error("Accepted invalid reference group velocity");
+        } catch (const std::runtime_error&) {}
+    }
+    try {
+        kg::halfspace_moment(hs,w,w/c,Pair(nan,1.));
+        throw std::logic_error("Accepted nonfinite halfspace displacement");
+    } catch (const std::runtime_error&) {}
+    try {
+        kg::phase_sensitivity({{},{},hs},std::numeric_limits<double>::max(),.5,u);
+        throw std::logic_error("Accepted overflowing Rayleigh wavenumber");
+    } catch (const std::runtime_error&) {}
+    // Stack construction checks the lengths before the integral reads them.
+    try {
+        kg::phase_sensitivity({{water,crust},{3.},hs},w,c,u);
+        throw std::logic_error("Accepted a layer without a thickness");
+    } catch (const std::invalid_argument&) {}
     water.gravity=g;
     try {
         kg::phase_sensitivity({{water,crust},{3.,20.},hs},w,c,u);

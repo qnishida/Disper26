@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../core/verification.hpp"
+#include "reference.hpp"
 
 namespace disper26::api {
 
@@ -64,27 +64,11 @@ inline double gravity_delta_c(const VelocityGridRefinement& stack, double omega,
 GravityCorrection compute_gravity_correction(const ModeSolution& solution,
     double gravity, const std::string& region, int num_sub_layers,
     double domega_relative) {
-    const auto& data = Access::solution(solution);
-    if (data.eft.cps_corrected)
-        detail::unsupported("Use the uncorrected flat solution for the separate gravity correction.");
-    if (data.wave != "Rayleigh")
-        detail::unsupported("The gravity correction is applicable to Rayleigh waves only.");
-    if (!detail::is_layer_cake_kind(data.model.data().kind) || data.model.data().geometry.kind != "flat")
-        detail::unsupported("The adopted gravity correction requires a flat Layer-cake model.");
-    detail::require(std::isfinite(gravity) && gravity >= 0.0,
-        "gravity must be a finite nonnegative magnitude in km/s^2");
-    detail::require(region == "all" || region == "solid" || region == "fluid",
-        "region must be all, solid or fluid");
+    const auto& data = detail::gravity_reference(solution, gravity, region);
     detail::require(num_sub_layers > 0, "num_sub_layers must be positive");
     detail::require(std::isfinite(domega_relative) && domega_relative > 0.0 &&
         domega_relative < 1.0, "domega_relative must lie strictly between zero and one");
-    const auto stack = detail::mesh(data.solver, 0);
-    detail::require(stack.halfspace.gravity == 0.0,
-        "Gravity correction requires a non-gravitating reference model.");
-    for (const auto& material : stack.layers)
-        detail::require(material.gravity == 0.0,
-            "Gravity correction requires a non-gravitating reference model.");
-    detail::ensure_mode_verified(solution);
+    const auto stack = detail::gravity_stack(solution);
     auto at = [&](double omega, double near) {
         const auto roots = py_searchRoots(stack.layers, stack.thicknesses,
             stack.halfspace, omega, near * 0.99, near * 1.01, 6000, "Rayleigh");
