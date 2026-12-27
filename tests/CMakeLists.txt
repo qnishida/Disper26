@@ -42,6 +42,18 @@ set(psv_ordinary_headers ${psv_base_headers} dispersion_rayleigh.hpp
     psv/fluid/acoustic.hpp psv/fluid/cowling.hpp psv/propagation.hpp
     psv/coupled/solution.hpp psv/coupled/secular.hpp)
 
+# Only the Rayleigh adapter combines the local search with ordinary mode
+# lookup. The mixed comparison test also imports validation and the other search.
+set(rayleigh_adapter_headers ${psv_ordinary_headers} ${cowling_local_headers})
+list(REMOVE_DUPLICATES rayleigh_adapter_headers)
+add_isolated_psv_test(cowling_rayleigh_adapter ${rayleigh_adapter_headers}
+    cowling_rayleigh.hpp psv/coupled/cowling_rayleigh_local.hpp
+    core/mode_count_types.hpp psv/mode_count.hpp psv/coupled/ocean_count.hpp
+    dispersion_interface.hpp disper26.cpp energy_entire.hpp energy_coefficients.hpp
+    psv/coupled/eigenfunctions.hpp psv/coupled/eigenstates.hpp psv/coupled/energy.hpp
+    sh/halfspace.hpp sh/mode_count.hpp sh/propagation.hpp
+    grid_refinement_geometry.hpp romberg_engine.hpp sensitivity_utils.hpp velocity_grid.hpp)
+
 # Public compliance uses ordinary Rayleigh roots and fluid loading. Keep
 # both direct searches and experimental solid-gravity kernels unavailable.
 add_isolated_psv_test(compliance ${psv_ordinary_headers}
