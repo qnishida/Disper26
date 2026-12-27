@@ -320,6 +320,10 @@ static void finite_layers() {
 static void coupled_roots() {
     static_assert(std::size(beds)==std::size(modes));
     double direction=0,log_error=0,speed=0,residual=0,ratio=0;
+    auto record=[](double& largest,double error,double tolerance,const char* what) {
+        require(error<tolerance,what);
+        largest=std::max(largest,error);
+    };
     for (size_t i=0;i<std::size(beds);++i) {
         const auto& b=beds[i];
         const auto& r=modes[i];
@@ -351,11 +355,11 @@ static void coupled_roots() {
         const auto a=whole_layer::propagate(m,b.omega,b.k,b.g);
         double log=0;
         const auto y=VtiCowlingSolid(b.g).propagate_at_k(m,b.omega,b.k,2,&log);
-        direction=std::max(direction,(a.direction-y).norm());
-        log_error=std::max(log_error,std::abs(a.log_norm-log));
+        record(direction,(a.direction-y).norm(),1.e-9,"Whole-layer direction");
+        record(log_error,std::abs(a.log_norm-log),1.e-9,"Whole-layer log norm");
         const double response=-a.direction[I14]/a.direction[I24];
         require(std::isfinite(response),"Invalid bed response");
-        ratio=std::max(ratio,std::abs(response/b.ratio-1));
+        record(ratio,std::abs(response/b.ratio-1),1.e-9,"Whole-layer bed response");
         const sc::Ocean ocean(m,b.omega);
         auto value=[&](double c) {
             const sc::Wave wave(ocean,c);
@@ -370,13 +374,11 @@ static void coupled_roots() {
             else hi=mid;
         }
         const double root=std::abs(value(lo))<std::abs(value(hi)) ? lo : hi;
-        speed=std::max(speed,std::abs(root/r.c-1));
-        residual=std::max(residual,std::abs(value(root)));
+        record(speed,std::abs(root/r.c-1),1.e-9,"Whole-layer phase speed");
+        record(residual,std::abs(value(root)),1.e-12,"Whole-layer residual");
     }
     std::cout<<"Maximum direction, log, response, phase and residual errors "
              <<direction<<" "<<log_error<<" "<<ratio<<" "<<speed<<" "<<residual<<std::endl;
-    require(direction<1.e-9 && log_error<1.e-9 && ratio<1.e-9 && speed<1.e-9 &&
-            residual<1.e-12,"Whole-layer coupled roots");
 }
 
 int main() {

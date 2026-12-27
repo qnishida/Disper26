@@ -170,6 +170,25 @@ The compliance module computes the
 [coupled kernels](../src/compliance/kernels.hpp) and registers both Python
 names in [one binding](../src/compliance/bindings.hpp).
 
+#### Limits of the solid Cowling validation kernels
+
+The [subdivided solid Cowling kernels](../src/validation/compliance/)
+are for comparison only. The public compliance calculation and the
+analytical gravity correction do not call them.
+
+* In the isotropic halfspace, nearly equal decay rates and opposing
+  amplitudes can cause cancellation near a dilatation node. This affects
+  the integrated $V_p$ sensitivity over a slab or the entire halfspace.
+  At a shear-free bed, a tiny residual shear traction can also trigger
+  `Status::Mesh` for a nearly zero point sensitivity to $V_s$.
+* At depth in a VTI halfspace, roundoff in a vanishing slow component
+  can overwhelm the faster decaying signal. A point sensitivity can
+  then have a large relative error even with `Status::Ready`. Cancellation
+  during state reconstruction can also produce `Status::Numerical`.
+
+Check these cases against an analytical solution or a higher-precision
+calculation before using the kernels as a reference.
+
 ### Layer-cake kernel options
 
 | Keyword | Default | Effect |

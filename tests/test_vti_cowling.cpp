@@ -117,7 +117,7 @@ static void reference() {
         m << v.m00,v.m01,v.m01,v.m11;
         const double error=(hs.z-z).norm()/z.norm();
         coupling=std::max(coupling,std::abs(hs.z(1,0)/v.z01-1));
-        require(error<1.e-9 && (hs.z-z).cwiseQuotient(z).cwiseAbs().maxCoeff()<1.e-9,
+        require(error<1.e-9 && ((hs.z-z).cwiseQuotient(z).array().abs()<1.e-9).all(),
                 "VTI impedance");
         const Mat tail=cowling::tail_moment(p,hs,v.k,Pair(1,-.5));
         const Mat target=lift(z)*m*lift(z).transpose();
@@ -227,7 +227,7 @@ static void isotropic_limit() {
         return Vec(a.i1,a.i2,a.i3,a.wr)*std::scalbn(1.,a.exponent);
     };
     const Vec a=check(iso), b=check(vti);
-    require((a-b).cwiseQuotient(a).cwiseAbs().maxCoeff()<1.e-9,"VTI isotropic energy");
+    require(((a-b).cwiseQuotient(a).array().abs()<1.e-9).all(),"VTI isotropic energy");
     using coupled::solid_cowling::solid_count;
     require(solid_count(stack,iso,w,k,1).order==solid_count(stack,vti,w,k,1).order,
             "VTI isotropic count");
@@ -254,11 +254,12 @@ static void bed_cases() {
             const auto trace=solid.trace_at_k(stack,row.omega,row.k,true,mesh);
             const Vec bed=trace.plane.bed();
             const auto y=solid.propagate_at_k(stack,row.omega,row.k,mesh);
-            const auto error=std::max({std::abs(-bed[0]/bed[1]/row.ratio-1),
-                                       std::abs(-bed[2]/bed[1]/row.radial-1),
-                                       std::abs(-y[I14]/y[I24]/row.ratio-1)});
-            require(error<1.e-9,"VTI bed response");
-            worst=std::max(worst,error);
+            for (double error : {std::abs(-bed[0]/bed[1]/row.ratio-1),
+                                 std::abs(-bed[2]/bed[1]/row.radial-1),
+                                 std::abs(-y[I14]/y[I24]/row.ratio-1)}) {
+                require(error<1.e-9,"VTI bed response");
+                worst=std::max(worst,error);
+            }
             const auto m=cowling::reconstruct(stack,trace,{-1/bed[1]},false).total;
             const Vec expected(row.i1,row.i2,row.i3,row.wr);
             const Vec actual=Vec(m.i1,m.i2,m.i3,m.wr)*std::scalbn(1.,m.exponent);

@@ -226,3 +226,37 @@ Note: In the limit $\nu \to 0$, ratio terms are handled as:
 $$
 \lim_{\nu \to 0} \frac{\sinh(\nu H)}{\nu} = H
 $$
+
+## 3. Whole-layer Cowling propagation
+
+The internal Rayleigh and external gravity wave searches that include
+background gravity in the solid use the
+[whole-layer propagator](../src/psv/solid/cowling_whole_layer.hpp).
+It applies one analytical update per homogeneous solid layer, without
+automatic subdivision. The intended frequency range is roughly **10 Hz
+and below** (periods of 0.1 s and longer). There is no hard frequency
+cutoff. Accuracy also depends on the model and the branch.
+
+Above 10 Hz, or for unusually thick layers at any frequency, choose the
+thickness $H$ of each finite **solid** layer with the vertical scales of
+the target wave in mind. For a vertical exponent $\nu_j$ in that layer,
+the wavelength is $2\pi/|\operatorname{Im}\nu_j|$ and the decay length
+is $1/|\operatorname{Re}\nu_j|$ where the respective denominators are
+nonzero. Use the exponents for the frequency, horizontal wavenumber and
+gravity of the calculation.
+
+Exponential scaling controls growth across many decay lengths. Roundoff
+can still affect the phase of oscillatory terms and cause loss of
+precision when terms nearly cancel, especially near a critical speed.
+The error check on the five-component state can pass even when the
+normalized seabed pair derived from $Y_{14}$ and $Y_{24}$ has an error
+above $10^{-9}$. This intermediate error alone does not determine the
+phase-speed error.
+
+To check a sensitive case, repeat the calculation with thinner identical
+sublayers, preserving the total thickness, material properties and
+gravity. Each extra propagation step introduces roundoff, so thinner
+sublayers can also increase the error. Compare phase and group speeds on
+the same branch, and the bed response when available. Treat a rejected
+or unstable result as unresolved. It does not establish that the mode
+is absent.

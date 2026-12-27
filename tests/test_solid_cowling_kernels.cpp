@@ -159,9 +159,11 @@ static void check_refs() {
                     continue;
                 }
                 const auto err=relative(ready(*e[n]),{target.fraction,target.power});
-                if (!(err<=1.e-9))
+                if (!(err<=1.e-9)) {
                     std::cerr<<"model "<<r.model<<" T "<<r.period<<" gs "<<r.gs<<" layer "
                              <<r.layer<<" parameter "<<j<<" output "<<n<<" error "<<err<<'\n';
+                    throw std::runtime_error("High precision material reference");
+                }
                 worst[n]=std::max(worst[n],err);
             }
             require(relative(ready(logs.eta[j]),ready(logs.ratio[j])-ready(logs.c[j]))<=1.e-9,
@@ -176,7 +178,6 @@ static void check_refs() {
     std::cout<<"Largest trial count "<<max_trials<<", errors H/c/R/eta/x";
     for (double e : worst) std::cout<<" "<<e;
     std::cout<<std::endl;
-    for (double e : worst) require(e<=1.e-9,"High precision material reference");
 }
 
 static void check_legacy() {
@@ -207,11 +208,15 @@ static void check_legacy() {
         auto compare=[&](const std::vector<ck::Row>& rows,const legacy::KernelSet& original) {
             for (int j=0;j<3;++j) {
                 auto column=[&](ck::Column ck::Row::*key,const Eigen::MatrixXd& matrix) {
+                    require(!rows.empty() && int(rows.size())==matrix.rows(),"Legacy column size");
+                    require(matrix.col(j).allFinite(),"Nonfinite legacy column");
                     const double scale=matrix.col(j).cwiseAbs().maxCoeff();
-                    require(scale>0 && int(rows.size())==matrix.rows(),"Empty legacy column");
+                    require(scale>0,"Empty legacy column");
                     for (size_t i=0;i<rows.size();++i) {
                         const double x=ready((rows[i].*key)[j]).project().value;
-                        worst=std::max(worst,std::abs(x-matrix(i,j))/scale);
+                        const double error=std::abs(x-matrix(i,j))/scale;
+                        require(error<=1.e-9,"Zero solid gravity limit");
+                        worst=std::max(worst,error);
                     }
                 };
                 column(&ck::Row::ratio,original.ratio);
@@ -224,7 +229,6 @@ static void check_legacy() {
         compare(current.layers,old.layers);
     }
     std::cout<<"Legacy column error "<<worst<<std::endl;
-    require(worst<=1.e-9,"Zero solid gravity limit");
 }
 
 static void check_nodes() {

@@ -195,7 +195,7 @@ $u_r=-kT_{zz}/(\rho\omega^2)$ on this reference. Integrate the mixed
 displacement and traction moment on the fluid side of each interface.
 Long solid layers reuse the analytical energy intervals to stabilize
 the eigenfunction reconstruction. This does not affect the direct
-whole-layer Cowling phase search.
+[whole-layer Cowling phase search](compound_matrix.md#3-whole-layer-cowling-propagation).
 
 At the halfspace top let $u=(u_z,u_r)^T$. For depth $x$ into the
 halfspace the decaying displacement is $\exp(-Dx)u$. Integrating the
