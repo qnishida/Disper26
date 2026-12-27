@@ -2,10 +2,14 @@
 #include "../src/psv/solid/cowling_halfspace.hpp"
 #include "../src/psv/solid/halfspace_moment.hpp"
 #include <stdexcept>
+#include <type_traits>
 
 using namespace disper26::psv;
 namespace sc=disper26::psv::coupled::solid_cowling;
 using sc::SolidSymmetry;
+
+static_assert(!std::is_convertible_v<double,sc::SolidGravity>);
+static_assert(std::is_copy_assignable_v<sc::SolidGravity>);
 
 static void require(bool ok,const char* message) {
     if (!ok) throw std::runtime_error(message);
@@ -76,6 +80,7 @@ int main() {
     check_halfspace(hs,w,g);
     for (double bad : {-g,std::numeric_limits<double>::quiet_NaN(),
                        std::numeric_limits<double>::infinity()}) {
+        invalid([&] { (void)sc::SolidGravity(bad); });
         invalid([&] { isotropic_cowling::halfspace(hs,w,w/4.,bad,true); });
         invalid([&] { vti_cowling::halfspace(hs,w,w/4.,bad,true); });
     }
@@ -97,8 +102,5 @@ int main() {
     invalid([&] { sc::checked_ocean({{water,other},{1.,2.},hs},w,SolidSymmetry::VTI); });
     hs.gravity=g;
     invalid([&] { sc::checked_ocean({{water},{3.},hs},w,SolidSymmetry::VTI); });
-    vti_cowling::check_gravity(0.);
-    vti_cowling::check_gravity(g);
-    invalid([] { vti_cowling::check_gravity(-g); });
-    invalid([] { vti_cowling::check_gravity(std::numeric_limits<double>::infinity()); });
+    require(sc::SolidGravity(0.).value()==0. && sc::SolidGravity(g).value()==g,"Solid gravity changed");
 }

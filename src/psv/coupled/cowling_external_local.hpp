@@ -1,7 +1,8 @@
 #pragma once
 
-#include "solid_cowling.hpp"
+#include "cowling_common.hpp"
 #include "cowling_refine.hpp"
+#include "solution.hpp"
 #include "../solid/cowling_whole_layer_ad.hpp"
 
 namespace disper26::psv::coupled::solid_cowling {
@@ -103,11 +104,11 @@ inline bool deep_coordinate(const Ocean& o,const Wave& wave,double ratio,double 
 // crossings and poles, but cannot exclude an unresolved pair between probes.
 // Use gravity in both media for external waves. Explicit zero solid gravity
 // is useful for controls. There is no retry through the counting solver.
-inline ExternalCandidate external_candidate(const Stack& m,double omega,VtiCowlingSolid solid) {
+inline ExternalCandidate external_candidate(const Stack& m,double omega,SolidGravity solid) {
     using external_local::Sample;
-    const Ocean o=checked_ocean<VtiCowlingSolid>(m,omega);
+    const Ocean o=checked_ocean(m,omega,SolidSymmetry::VTI);
     if (!(o.g>0)) throw std::invalid_argument("Expected positive ocean gravity");
-    const double g=solid.gravity();
+    const double g=solid.value();
     int evaluations=0;
     auto fail=[&](Reason r,const char* message) {
         throw Failure(r,message,evaluations,1);

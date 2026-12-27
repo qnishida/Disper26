@@ -1,4 +1,6 @@
 #include "../src/cowling_rayleigh.hpp"
+#include "../src/psv/coupled/cowling_external_local.hpp"
+#include "../src/psv/solid/vti_cowling.hpp"
 #include "fixtures/vti_cowling_propagation.hpp"
 #include "fixtures/vti_cowling_coupled.hpp"
 #include <cassert>
@@ -139,7 +141,7 @@ static void crust() {
         p.c44=row[3]; p.c66=row[4]; p.rho=row[5];
         const Layers layers{water(r.gw),p};
         const std::vector<double> h{r.depth,row[6]};
-        const auto result=sc::rayleigh_candidate({layers,h,hs},b.omega,VtiCowlingSolid(b.g),0);
+        const auto result=sc::rayleigh_candidate({layers,h,hs},b.omega,sc::SolidGravity(b.g),0);
         check(result,r.c,r.u);
         const auto& ref=result.reference;
         assert(ref.mode==0 && ref.omega==b.omega && !ref.lower && !ref.upper);
@@ -157,7 +159,7 @@ static void overtones() {
     for (double gravity:{0.,g}) {
         layers[0].gravity=gravity;
         auto solve=[&](int period,int n) {
-            const auto r=sc::rayleigh_candidate({layers,h,hs},2*M_PI/period,VtiCowlingSolid(gravity),n);
+            const auto r=sc::rayleigh_candidate({layers,h,hs},2*M_PI/period,sc::SolidGravity(gravity),n);
             const auto& ref=r.reference;
             assert(ref.mode==n && ref.lower && ref.upper && *ref.lower<ref.c && ref.c<*ref.upper);
             if (gravity==0) assert(std::abs(r.c-ref.c)<=1.e-9*ref.c);
@@ -188,7 +190,7 @@ static void backward_wave() {
     const Layers layers{water(),bed};
     const std::vector<double> h{1.,10.};
     const Stack m(layers,h,hs);
-    const auto o=sc::checked_ocean<VtiCowlingSolid>(m,M_PI);
+    const auto o=sc::checked_ocean(m,M_PI,sc::SolidSymmetry::VTI);
     const double c=1.2698756479306294,u=-.10455912269667861;
     using namespace sc::rayleigh_local;
     const double left=sample_at(m,o,g,c*(1-1.e-9)).f;
@@ -205,16 +207,45 @@ static void backward_wave() {
     // At the rounded fold neither orientation supplies a resolved U.
     const std::vector<double> folded{1.,9.950074338588662};
     const Stack fold(layers,folded,hs);
-    const auto water_column=sc::checked_ocean<VtiCowlingSolid>(fold,M_PI);
+    const auto water_column=sc::checked_ocean(fold,M_PI,sc::SolidSymmetry::VTI);
     const auto at_fold=sample_at(fold,water_column,g,1.1300560661042881);
     for (double sign:{-1.,1.})
         hold(Issue::Precision,[&] { group(fold,water_column,g,at_fold,sign,0); });
 }
 
+// With unloaded solids we can check both local speeds against the public
+// phase ordering. This example does not define an offset for other stacks.
+static void ocean_orders() {
+    const double w=2*M_PI/100;
+    const auto crust=createIsotropicParameters(3.2,5.8,2.7);
+    const Layers layers{water(),crust},ordinary{water(0),crust};
+    const std::vector<double> h{3.,20.};
+    const Stack m(layers,h,hs);
+    const sc::SolidGravity unloaded(0.);
+    const auto ray=sc::rayleigh_candidate(m,w,unloaded,0);
+    const auto ext=sc::external_candidate(m,w,unloaded);
+    if (!(ray.reference.mode==0 &&
+          coupled::coupled_mode_index({ordinary,h,hs},w,ray.reference.c)==0 &&
+          coupled::coupled_mode_index(m,w,ext.c)==0 &&
+          coupled::coupled_mode_index(m,w,ray.c)==1))
+        throw std::runtime_error("Ordinary Rayleigh reference and ocean phase order confused");
+
+    // The local searches require a surface ocean even at zero solid gravity.
+    for (bool external:{false,true}) {
+        try {
+            if (external) sc::external_candidate({{crust},{20.},hs},w,unloaded);
+            else sc::rayleigh_candidate({{crust},{20.},hs},w,unloaded,0);
+        } catch (const std::invalid_argument&) {
+            continue;
+        }
+        throw std::runtime_error("Dry input accepted by a local ocean search");
+    }
+}
+
 static void inputs() {
     Layers layers{water(),water(),horizontal(3.2,5.8,2.7)};
     const std::vector<double> h{1,2,20};
-    const VtiCowlingSolid solid(g);
+    const sc::SolidGravity solid(g);
     auto solve=[&](double w,int mode) {
         return sc::rayleigh_candidate({layers,h,hs},w,solid,mode);
     };
@@ -246,14 +277,14 @@ static void inputs() {
 
 static void trapping_window() {
     using sc::rayleigh_local::trapped_window;
-    const VtiCowlingSolid solid(g);
+    const sc::SolidGravity solid(g);
     const double w=2*M_PI/200,cap=.9995*hs.vs();
     assert(trapped_window(hs,w,0,cap));
     assert(trapped_window(hs,2*M_PI/100,g,cap));
     assert(!trapped_window(hs,2*M_PI/150,g,cap));
     assert(!trapped_window(hs,w,g,cap));
     for (const auto& bed:{hs,horizontal(4.5,8.,3.3)}) {
-        const double limit=solid.speed_limit(bed,VtiCowlingSolid::Fixed::Frequency,w);
+        const double limit=VtiCowlingSolid(g).speed_limit(bed,VtiCowlingSolid::Fixed::Frequency,w);
         assert(trapped_window(bed,w,g,limit*(1-2*whole_layer::target)));
         assert(!trapped_window(bed,w,g,limit*(1-.5*whole_layer::target)));
     }
@@ -266,7 +297,7 @@ static void trapping_window() {
     // Synthetic reference below the limit, but with an untrapped fast edge.
     const std::vector<double> h{3,3};
     const Stack m(layers,h,hs);
-    const auto o=sc::checked_ocean<VtiCowlingSolid>(m,w);
+    const auto o=sc::checked_ocean(m,w,sc::SolidSymmetry::VTI);
     // The first window is below the ordinary cap, the second is clipped.
     for (double c:{4.426,4.48}) hold(Issue::Untrapped,[&] {
         sc::rayleigh_local::match(m,o,solid,{w,0,c,{},{}});
@@ -274,7 +305,7 @@ static void trapping_window() {
 }
 
 static void boundaries() {
-    const VtiCowlingSolid solid(g);
+    const sc::SolidGravity solid(g);
     const auto half=horizontal(4.5,8.,3.3);
     const Layers ocean{water()};
     // At the water propagation threshold the entire S derivative has
@@ -293,7 +324,7 @@ static void boundaries() {
         sc::rayleigh_candidate({ocean,{42.3851271424627},half},.06283185307179587,solid,1);
     });
     hold(Issue::Untrapped,[&] {
-        sc::rayleigh_candidate({crust,{3,20},hs},2*M_PI/100,VtiCowlingSolid(1),0);
+        sc::rayleigh_candidate({crust,{3,20},hs},2*M_PI/100,sc::SolidGravity(1),0);
     });
     const Layers soft{water(),createIsotropicParameters(.08,1.6,1.7)};
     auto bed=[&](int period) {
@@ -316,6 +347,7 @@ int main() {
     refinement();
     isolation();
     inputs();
+    ocean_orders();
     trapping_window();
     crust();
     overtones();

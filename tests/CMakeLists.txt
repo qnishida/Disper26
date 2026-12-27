@@ -16,12 +16,24 @@ function(add_isolated_psv_test name)
     add_test(NAME ${name} COMMAND test_${name})
 endfunction()
 
-set(psv_halfspace_headers
+set(psv_base_headers
     core/physics.hpp eval_counters.hpp dispersion_hyperbolic.hpp dispersion_entire.hpp
-    psv/stack.hpp psv/solid/cowling_minors.hpp psv/solid/vti_cowling_spectrum.hpp
+    psv/stack.hpp psv/solid/cowling_minors.hpp psv/solid/vti_cowling_spectrum.hpp)
+set(psv_halfspace_headers ${psv_base_headers}
     psv/solid/impedance.hpp psv/solid/cowling_halfspace.hpp psv/solid/halfspace_moment.hpp)
-add_isolated_psv_test(cowling_common ${psv_halfspace_headers}
+set(cowling_water_headers
     psv/fluid/cowling.hpp psv/fluid/gravity_coordinate.hpp psv/coupled/cowling_common.hpp)
+add_isolated_psv_test(cowling_common ${psv_halfspace_headers} ${cowling_water_headers})
+
+# Neither local search can import the ordinary lookup, the other search,
+# the subdivided solver or an analytical gravity correction.
+set(cowling_local_headers ${psv_base_headers} ${cowling_water_headers}
+    psv/coupled/solution.hpp psv/coupled/cowling_refine.hpp
+    psv/solid/cowling_whole_layer.hpp psv/solid/cowling_whole_layer_ad.hpp)
+add_isolated_psv_test(cowling_rayleigh_isolated ${cowling_local_headers}
+    psv/coupled/cowling_rayleigh_local.hpp)
+add_isolated_psv_test(cowling_external_isolated ${cowling_local_headers}
+    psv/coupled/cowling_external_local.hpp)
 
 add_executable(test_compliance test_compliance.cpp)
 target_compile_options(test_compliance PRIVATE ${DISPER26_MATH_FLAGS})
@@ -34,7 +46,8 @@ add_isolated_psv_test(gravity_analytical ${psv_halfspace_headers}
     gravity/analytical.hpp energy_entire.hpp energy_coefficients.hpp dispersion_rayleigh.hpp
     psv/solid/elastic.hpp psv/solid/halfspace.hpp psv/solid/subspace.hpp
     psv/fluid/acoustic.hpp psv/fluid/cowling.hpp psv/propagation.hpp
-    psv/coupled/secular.hpp psv/coupled/eigenfunctions.hpp psv/coupled/eigenstates.hpp)
+    psv/coupled/solution.hpp psv/coupled/secular.hpp
+    psv/coupled/eigenfunctions.hpp psv/coupled/eigenstates.hpp)
 
 add_executable(test_solid_cowling test_solid_cowling.cpp)
 target_compile_options(test_solid_cowling PRIVATE ${DISPER26_MATH_FLAGS})

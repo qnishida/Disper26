@@ -1,4 +1,5 @@
 #include "../src/psv/coupled/cowling_external_local.hpp"
+#include "../src/psv/coupled/solid_cowling.hpp"
 #include "fixtures/solid_cowling_modes.hpp"
 #include "fixtures/vti_cowling_propagation.hpp"
 #include "fixtures/vti_cowling_coupled.hpp"
@@ -39,7 +40,7 @@ static void reject(sc::Reason expected,F run,std::string_view detail={}) {
 // References use 100 digits for the same binary64 inputs.
 static void coordinate_or_hold(const Stack& m,double w,double x) {
     try {
-        const auto r=sc::external_candidate(m,w,VtiCowlingSolid(g));
+        const auto r=sc::external_candidate(m,w,sc::SolidGravity(g));
         if (!(std::abs(r.log_t-x)<=1.e-12))
             throw std::runtime_error("Accepted an inaccurate external-wave coordinate");
     } catch (const sc::Failure& e) {
@@ -68,7 +69,7 @@ static void references() {
         if ((r.gs!=g && r.gs!=0) || r.c>=r.gw*r.period/(2*M_PI)) continue;
         const Layers layers{water(),createIsotropicParameters(r.vs,r.vp,r.rho)};
         const std::vector<double> h{r.water,r.height};
-        auto run=[&]{return sc::external_candidate({layers,h,hs},2*M_PI/r.period,VtiCowlingSolid(r.gs));};
+        auto run=[&]{return sc::external_candidate({layers,h,hs},2*M_PI/r.period,sc::SolidGravity(r.gs));};
         if (r.gs==0 && r.period==500) {
             // This fluid-only control has three reference modes outside the local interval.
             reject(sc::Reason::Ambiguous,run,"No isolated external-wave root inside the search interval");
@@ -95,7 +96,7 @@ static void references() {
         check(a.derivatives()[0],-2*b.omega*b.omega*b.i1,"Frequency partial");
         check(a.derivatives()[1],2*b.k*b.k*b.i3,"Wavenumber partial");
         if (b.g && r.gw && r.c<r.gw/b.omega)
-            compare(sc::external_candidate(m,b.omega,VtiCowlingSolid(b.g)),r);
+            compare(sc::external_candidate(m,b.omega,sc::SolidGravity(b.g)),r);
         if (r.u<0) {
             const sc::Ocean o(m,b.omega);
             const sc::Wave wave(o,std::log(o.coordinate(r.c)),true);
@@ -103,7 +104,7 @@ static void references() {
                    "Expected positive external-wave group velocity");
             // Turning on solid gravity at this frequency moves the regular
             // external root about 13% in log speed from the rigid seed.
-            const auto local=sc::external_candidate(m,b.omega,VtiCowlingSolid(g));
+            const auto local=sc::external_candidate(m,b.omega,sc::SolidGravity(g));
             const auto ref=sc::VtiSolver(m,b.omega,VtiCowlingSolid(g)).external_gravity();
             check(local.c,ref.c,"Soft sediment with full gravity");
             check(local.group_velocity,ref.field.group_velocity,"Soft sediment group velocity");
@@ -144,7 +145,7 @@ static void thick_crust() {
     const auto half=rock(bed.stack[1]);
     const Stack m(layers,h,half);
     const double w=2*M_PI/30;
-    const auto r=sc::external_candidate(m,w,VtiCowlingSolid(g));
+    const auto r=sc::external_candidate(m,w,sc::SolidGravity(g));
     check(r.c,.045859462766898076,"Thick crust phase velocity");
     check(r.group_velocity,.025108310827810402,"Thick crust group velocity");
     check(r.ratio,-.005605147690614302,"Thick crust response");
@@ -193,7 +194,7 @@ static void deep_water() {
     const Stack m(layers,h,half);
     for (double period : {5.,10.}) {
         const double w=2*M_PI/period;
-        const auto r=sc::external_candidate(m,w,VtiCowlingSolid(g));
+        const auto r=sc::external_candidate(m,w,sc::SolidGravity(g));
         const auto ref=sc::VtiSolver(m,w,VtiCowlingSolid(g)).external_gravity();
         if (!(r.c==g/w && std::abs(r.log_t-ref.log_t.value())<=1.e-12 &&
               r.residual<=coupled::brent_residual && (period!=5 || std::exp(r.log_t)==0)))
@@ -204,7 +205,7 @@ static void deep_water() {
     // At 1.5 s, a single log-coordinate ulp exceeds 1e-12. Only the
     // nearest binary64 value to the independent root meets the tolerance.
     coordinate_or_hold(m,2*M_PI/1.5,-10733.755701448072);
-    reject(sc::Reason::Precision,[&]{sc::external_candidate(m,2*M_PI/.1,VtiCowlingSolid(g));});
+    reject(sc::Reason::Precision,[&]{sc::external_candidate(m,2*M_PI/.1,sc::SolidGravity(g));});
 }
 
 static void limits() {
@@ -226,7 +227,7 @@ static void limits() {
     const double vs=wave.c/std::sqrt(2.-2./std::sqrt(3.));
     reject(sc::Reason::PressureNode,[&]{
         const auto p=createIsotropicParameters(vs,std::sqrt(3.)*vs,2.);
-        sc::external_candidate({{water()},{3.},p},w,VtiCowlingSolid(0));
+        sc::external_candidate({{water()},{3.},p},w,sc::SolidGravity(0));
     });
     // Choose dR/dlog(k) to cancel the fluid tangent to eleven digits.
     const sc::LoadTerms z(o,coupled::GravityPoint(o,x),x);
@@ -237,7 +238,7 @@ static void limits() {
     auto soft=createIsotropicParameters(.05,1.6,1.7);
     auto hold=[&](double t,double h,std::string_view detail) {
         reject(sc::Reason::Ambiguous,[&]{
-            sc::external_candidate({{water(),soft},{3.,h},hs},2*M_PI/t,VtiCowlingSolid(g));
+            sc::external_candidate({{water(),soft},{3.,h},hs},2*M_PI/t,sc::SolidGravity(g));
         },detail);
     };
     // Positive group velocity at both 54.627 and 51.177 m/s. A pressure
@@ -249,7 +250,7 @@ static void limits() {
     hold(100,3.,"No isolated external-wave root inside the search interval");
     coordinate_or_hold({{water(),soft},{3.,3.6310000000000002},hs},2*M_PI/100,-2.092619458267764);
     reject(sc::Reason::Untrapped,[&]{
-        sc::external_candidate({{water()},{3.},soft},2*M_PI/100,VtiCowlingSolid(g));
+        sc::external_candidate({{water()},{3.},soft},2*M_PI/100,sc::SolidGravity(g));
     });
     // An analytic cancellation at Vs=1 m/s must not trigger a QR retry.
     auto ocean=water();
@@ -257,10 +258,10 @@ static void limits() {
     soft=createIsotropicParameters(.001,1.6,1.9);
     soft.c11*=1.08; soft.c13*=.96; soft.c66*=1.06;
     reject(sc::Reason::Precision,[&]{
-        sc::external_candidate({{ocean,soft},{.0119764,1.},hs},2*M_PI/5,VtiCowlingSolid(.00285));
+        sc::external_candidate({{ocean,soft},{.0119764,1.},hs},2*M_PI/5,sc::SolidGravity(.00285));
     });
     ocean.gravity=0;
-    try { sc::external_candidate({{ocean},{3.},hs},2*M_PI/100,VtiCowlingSolid(g)); }
+    try { sc::external_candidate({{ocean},{3.},hs},2*M_PI/100,sc::SolidGravity(g)); }
     catch (const std::invalid_argument&) { return; }
     throw std::runtime_error("Missing fluid gravity accepted");
 }

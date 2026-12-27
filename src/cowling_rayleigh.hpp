@@ -49,8 +49,8 @@ inline RayleighReference reference(const Stack& m,double omega,int mode) {
 // Mode numbers always refer to the corresponding gravity-free ocean/solid
 // stack. Never add a first-order correction to this direct calculation.
 inline RayleighCandidate rayleigh_candidate(const Stack& m,double omega,
-                                            VtiCowlingSolid solid,int mode) {
-    const Ocean o=checked_ocean<VtiCowlingSolid>(m,omega);
+                                            SolidGravity solid,int mode) {
+    const Ocean o=checked_ocean(m,omega,SolidSymmetry::VTI);
     return rayleigh_local::match(m,o,solid,rayleigh_local::reference(m,omega,mode));
 }
 

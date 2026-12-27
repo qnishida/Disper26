@@ -4,6 +4,11 @@
 
 namespace disper26::psv::coupled {
 
+// brents_method_with_values can stop at this residual before its interval
+// reaches machine precision. At a deep-water root the scaled traction is
+// asymptotic to -t/2, or (c-c_critical)/c_critical.
+constexpr double brent_residual=1.e-12;
+
 enum class Branch { Rayleigh, ExternalGravity };
 
 // A velocity order can recur along a physical branch. The external wave also

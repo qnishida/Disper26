@@ -1,16 +1,12 @@
 #pragma once
 
 #include "../propagation.hpp"
+#include "solution.hpp"
 
 namespace disper26::psv::coupled {
 
 using fluid::Ocean;
 using fluid::gravity;
-
-// brents_method_with_values can stop at this residual before its interval
-// reaches machine precision. At a deep-water root the scaled traction is
-// asymptotic to -t/2, or (c-c_critical)/c_critical.
-constexpr double brent_residual=1.e-12;
 
 inline bool cowling_ocean(const Layers& layers, const Material& hs) {
     if (layers.empty() || !isLiquidLayer(layers.front())) return false;

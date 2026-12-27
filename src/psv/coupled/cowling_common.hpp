@@ -22,6 +22,15 @@ struct Failure : std::runtime_error {
 // Gravity in the ocean does not select or set the solid acceleration.
 enum class SolidSymmetry { Isotropic, VTI };
 
+// An explicit acceleration in km/s^2, independent of ocean gravity.
+// Zero selects unloaded solids without selecting a propagation policy.
+class SolidGravity {
+    double g;
+public:
+    explicit SolidGravity(double gravity) : g(gravity) { vti_cowling::check_gravity(g); }
+    double value() const noexcept { return g; }
+};
+
 inline Ocean checked_ocean(const Stack& m,double w,SolidSymmetry symmetry) {
     auto finite=[](const Material& p) {
         for (double x : {p.rho,p.c11,p.c13,p.c33,p.c44,p.c66,p.gravity,

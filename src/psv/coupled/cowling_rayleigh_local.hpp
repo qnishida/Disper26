@@ -1,7 +1,8 @@
 #pragma once
 
-#include "solid_cowling.hpp"
+#include "cowling_common.hpp"
 #include "cowling_refine.hpp"
+#include "solution.hpp"
 #include "../solid/cowling_whole_layer_ad.hpp"
 #include <array>
 
@@ -165,8 +166,14 @@ inline std::pair<Sample,Sample> isolate(const Scan& samples,double left,int eval
 // The reference and ocean must come from the same stack and frequency.
 // Search only the fast side of the water critical speed. The finite scan
 // is a local isolation check and cannot exclude a hidden pair of roots.
-inline RayleighCandidate match(const Stack& m,const Ocean& o,VtiCowlingSolid solid,
+inline RayleighCandidate match(const Stack& m,const Ocean& o,SolidGravity solid,
                                const RayleighReference& ref) {
+    // A NaN neighbor could silently disappear when clipping the window.
+    // Checking root identity and neighbor availability belongs to the adapter.
+    auto speed=[](double c) { return c>0 && std::isfinite(c); };
+    if (!(ref.omega==o.w && ref.mode>=0 && speed(ref.c) &&
+          (!ref.lower || speed(*ref.lower)) && (!ref.upper || speed(*ref.upper))))
+        throw std::invalid_argument("Invalid ordinary Rayleigh reference");
     int evaluations=0;
     auto fail=[&](MatchIssue reason,const char* message) {
         throw RayleighFailure(reason,message,evaluations);
@@ -179,7 +186,7 @@ inline RayleighCandidate match(const Stack& m,const Ocean& o,VtiCowlingSolid sol
         if (ref.lower) a=std::max(a,std::sqrt(*ref.lower*ref.c));
         if (ref.upper) b=std::min(b,std::sqrt(*ref.upper*ref.c));
         constexpr double dc=whole_layer::target;
-        const double g=solid.gravity();
+        const double g=solid.value();
         a=std::max(a,o.critical*(1+dc));
         b=std::min(b,ordinary_cap(m));
         // Hold a window reaching the cutoff instead of clipping it.
