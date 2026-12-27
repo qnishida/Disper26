@@ -1,7 +1,7 @@
 #pragma once
 
 #include "cowling.hpp"
-#include "halfspace_moment.hpp"
+#include "../../../psv/solid/halfspace_moment.hpp"
 
 namespace disper26::psv::cowling {
 

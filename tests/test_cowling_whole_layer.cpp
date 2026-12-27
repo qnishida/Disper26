@@ -1,7 +1,7 @@
 #include "../src/psv/solid/cowling_whole_layer.hpp"
-#include "../src/psv/solid/cowling.hpp"
-#include "../src/psv/solid/vti_cowling.hpp"
-#include "../src/psv/coupled/cowling_wave.hpp"
+#include "../src/validation/psv/solid/cowling.hpp"
+#include "../src/validation/psv/solid/vti_cowling.hpp"
+#include "../src/validation/psv/coupled/cowling_wave.hpp"
 #include "fixtures/vti_cowling_propagation.hpp"
 #include "fixtures/vti_cowling_coupled.hpp"
 

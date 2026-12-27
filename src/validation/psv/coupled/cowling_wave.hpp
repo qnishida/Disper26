@@ -1,7 +1,7 @@
 #pragma once
 
 #include "../solid/cowling_field.hpp"
-#include "cowling_common.hpp"
+#include "../../../psv/coupled/cowling_common.hpp"
 
 namespace disper26::psv::coupled::solid_cowling {
 

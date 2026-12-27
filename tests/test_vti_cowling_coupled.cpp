@@ -1,4 +1,4 @@
-#include "../src/psv/coupled/solid_cowling.hpp"
+#include "../src/validation/psv/coupled/solid_cowling.hpp"
 #include "../src/disper26.cpp"
 #include "fixtures/vti_cowling_propagation.hpp"
 #include "fixtures/vti_cowling_coupled.hpp"

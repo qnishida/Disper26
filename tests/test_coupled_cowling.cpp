@@ -1,4 +1,4 @@
-#include "../src/psv/coupled/solid_cowling.hpp"
+#include "../src/validation/psv/coupled/solid_cowling.hpp"
 #include "fixtures/solid_cowling_modes.hpp"
 
 using namespace disper26::psv;

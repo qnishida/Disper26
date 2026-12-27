@@ -1,7 +1,7 @@
 #pragma once
 
 #include "cowling_wave.hpp"
-#include "../mode_count.hpp"
+#include "../../../psv/mode_count.hpp"
 
 namespace disper26::psv::coupled::solid_cowling {
 

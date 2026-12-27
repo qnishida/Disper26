@@ -1,9 +1,9 @@
 #pragma once
 
-#include "cowling_halfspace.hpp"
-#include "cowling_minors.hpp"
-#include "elastic.hpp"
-#include "subspace.hpp"
+#include "../../../psv/solid/cowling_halfspace.hpp"
+#include "../../../psv/solid/cowling_minors.hpp"
+#include "../../../psv/solid/elastic.hpp"
+#include "../../../psv/solid/subspace.hpp"
 
 namespace disper26::psv {
 

@@ -1,6 +1,6 @@
 #include "../src/cowling_rayleigh.hpp"
 #include "../src/psv/coupled/cowling_external_local.hpp"
-#include "../src/psv/solid/vti_cowling.hpp"
+#include "../src/validation/psv/solid/vti_cowling.hpp"
 #include "fixtures/vti_cowling_propagation.hpp"
 #include "fixtures/vti_cowling_coupled.hpp"
 #include <cassert>

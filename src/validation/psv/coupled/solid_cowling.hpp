@@ -1,9 +1,9 @@
 #pragma once
 
-#include "cowling_common.hpp"
+#include "../../../psv/coupled/cowling_common.hpp"
 #include "cowling_count.hpp"
-#include "external_gravity.hpp"
-#include "../solid/cowling_whole_layer.hpp"
+#include "../../../psv/coupled/external_gravity.hpp"
+#include "../../../psv/solid/cowling_whole_layer.hpp"
 #include "../solid/vti_cowling.hpp"
 #include <map>
 #include <type_traits>

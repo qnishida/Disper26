@@ -1,5 +1,5 @@
 #include "../src/psv/coupled/cowling_external_local.hpp"
-#include "../src/psv/coupled/solid_cowling.hpp"
+#include "../src/validation/psv/coupled/solid_cowling.hpp"
 #include "fixtures/solid_cowling_modes.hpp"
 #include "fixtures/vti_cowling_propagation.hpp"
 #include "fixtures/vti_cowling_coupled.hpp"

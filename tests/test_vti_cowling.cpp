@@ -1,6 +1,6 @@
-#include "../src/psv/solid/vti_cowling.hpp"
-#include "../src/psv/solid/cowling.hpp"
-#include "../src/psv/coupled/cowling_count.hpp"
+#include "../src/validation/psv/solid/vti_cowling.hpp"
+#include "../src/validation/psv/solid/cowling.hpp"
+#include "../src/validation/psv/coupled/cowling_count.hpp"
 #include "fixtures/vti_cowling_propagation.hpp"
 
 using namespace disper26::psv;

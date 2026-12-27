@@ -1,8 +1,8 @@
 #pragma once
 
-#include "elastic.hpp"
-#include "subspace.hpp"
-#include "vti_cowling_spectrum.hpp"
+#include "../../../psv/solid/elastic.hpp"
+#include "../../../psv/solid/subspace.hpp"
+#include "../../../psv/solid/vti_cowling_spectrum.hpp"
 
 namespace disper26::psv {
 

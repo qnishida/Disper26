@@ -1,4 +1,4 @@
-#include "../src/compliance/vti_cowling.hpp"
+#include "../src/validation/compliance/vti_cowling.hpp"
 #include "fixtures/vti_cowling_coupled.hpp"
 #include "fixtures/vti_cowling_propagation.hpp"
 #include "fixtures/vti_cowling_kernels.hpp"

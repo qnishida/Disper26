@@ -1,5 +1,5 @@
 #include "../src/compliance/kernels.hpp"
-#include "../src/compliance/solid_cowling.hpp"
+#include "../src/validation/compliance/solid_cowling.hpp"
 #include "fixtures/solid_cowling_kernels.hpp"
 #include <iostream>
 
