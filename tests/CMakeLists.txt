@@ -18,16 +18,18 @@ endfunction()
 
 set(psv_base_headers
     core/physics.hpp eval_counters.hpp dispersion_hyperbolic.hpp dispersion_entire.hpp
-    psv/stack.hpp psv/solid/cowling_minors.hpp psv/solid/vti_cowling_spectrum.hpp)
-set(psv_halfspace_headers ${psv_base_headers}
-    psv/solid/impedance.hpp psv/solid/cowling_halfspace.hpp psv/solid/halfspace_moment.hpp)
+    psv/stack.hpp)
+set(cowling_spectrum_headers psv/solid/cowling_minors.hpp psv/solid/vti_cowling_spectrum.hpp)
+set(cowling_halfspace_headers ${cowling_spectrum_headers}
+    psv/solid/cowling_halfspace.hpp psv/solid/halfspace_moment.hpp)
 set(cowling_water_headers
     psv/fluid/cowling.hpp psv/fluid/gravity_coordinate.hpp psv/coupled/cowling_common.hpp)
-add_isolated_psv_test(cowling_common ${psv_halfspace_headers} ${cowling_water_headers})
+add_isolated_psv_test(cowling_common ${psv_base_headers} ${cowling_halfspace_headers}
+    psv/solid/impedance.hpp ${cowling_water_headers})
 
 # Neither local search can import the ordinary lookup, the other search,
 # the subdivided solver or an analytical gravity correction.
-set(cowling_local_headers ${psv_base_headers} ${cowling_water_headers}
+set(cowling_local_headers ${psv_base_headers} ${cowling_spectrum_headers} ${cowling_water_headers}
     psv/coupled/solution.hpp psv/coupled/cowling_refine.hpp
     psv/solid/cowling_whole_layer.hpp psv/solid/cowling_whole_layer_ad.hpp)
 add_isolated_psv_test(cowling_rayleigh_isolated ${cowling_local_headers}
@@ -35,20 +37,26 @@ add_isolated_psv_test(cowling_rayleigh_isolated ${cowling_local_headers}
 add_isolated_psv_test(cowling_external_isolated ${cowling_local_headers}
     psv/coupled/cowling_external_local.hpp)
 
-add_executable(test_compliance test_compliance.cpp)
-target_compile_options(test_compliance PRIVATE ${DISPER26_MATH_FLAGS})
-target_link_libraries(test_compliance PRIVATE Eigen3::Eigen disper26_autodiff_headers)
-add_test(NAME compliance COMMAND test_compliance)
+set(psv_ordinary_headers ${psv_base_headers} dispersion_rayleigh.hpp
+    psv/solid/elastic.hpp psv/solid/halfspace.hpp psv/solid/impedance.hpp psv/solid/subspace.hpp
+    psv/fluid/acoustic.hpp psv/fluid/cowling.hpp psv/propagation.hpp
+    psv/coupled/solution.hpp psv/coupled/secular.hpp)
+
+# Public compliance uses ordinary Rayleigh roots and fluid loading. Keep
+# both direct searches and experimental solid-gravity kernels unavailable.
+add_isolated_psv_test(compliance ${psv_ordinary_headers}
+    core/mode_count_types.hpp psv/mode_count.hpp psv/coupled/ocean_count.hpp
+    psv/fluid/gravity_coordinate.hpp psv/coupled/external_gravity.hpp
+    compliance/solid.hpp compliance/kernels.hpp)
 
 # The phase correction consumes a supplied ordinary mode. Neither the
 # ordinary root finder nor the two direct Cowling searches are available.
-add_isolated_psv_test(gravity_analytical ${psv_halfspace_headers}
-    gravity/analytical.hpp energy_entire.hpp energy_coefficients.hpp dispersion_rayleigh.hpp
-    psv/solid/elastic.hpp psv/solid/halfspace.hpp psv/solid/subspace.hpp
-    psv/fluid/acoustic.hpp psv/fluid/cowling.hpp psv/propagation.hpp
-    psv/coupled/solution.hpp psv/coupled/secular.hpp
+add_isolated_psv_test(gravity_analytical ${psv_ordinary_headers} ${cowling_halfspace_headers}
+    gravity/analytical.hpp energy_entire.hpp energy_coefficients.hpp
     psv/coupled/eigenfunctions.hpp psv/coupled/eigenstates.hpp)
 
+# The following comparison tests may include src/validation. WholeLayerSolver
+# and WholeLayerVtiSolver still use subdivided propagation to certify roots.
 add_executable(test_solid_cowling test_solid_cowling.cpp)
 target_compile_options(test_solid_cowling PRIVATE ${DISPER26_MATH_FLAGS})
 target_link_libraries(test_solid_cowling PRIVATE Eigen3::Eigen disper26_autodiff_headers)
