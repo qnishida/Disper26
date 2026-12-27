@@ -41,3 +41,14 @@ third-party licenses, data attribution, source fingerprints, and descriptions
 of changes. Review the terms of new or replaced third-party inputs before
 including them. Do not publish, push, issue a release or DOI without the owner's
 authorization.
+
+## Numerical scope and limitations
+
+Prefer the simplest implementation that meets the accuracy requirements for
+the intended use. Test representative cases and probe the limits of
+applicability. Document the validated conditions and known failure modes
+for users. Make clear when accuracy or mode identity remains uncertain.
+
+For cases outside the agreed scope, documenting the limitation can be
+sufficient. Add special cases or fallbacks only when a concrete need justifies
+the complexity. Treat regressions within the supported scope as defects.
