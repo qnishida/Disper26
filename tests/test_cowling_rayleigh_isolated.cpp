@@ -26,6 +26,18 @@ int main() {
           r.residual<=coupled::brent_residual && r.evaluations>0))
         throw std::runtime_error("Incorrect isolated Rayleigh match");
 
+    // Use the same crust with a traction-free surface and its own ordinary root.
+    const Layers land{crust};
+    const std::vector<double> depth{20.};
+    const Stack dry(land,depth,hs);
+    const sc::rayleigh_local::DrySurface surface(dry,w);
+    const sc::RayleighReference unloaded{w,0,4.072802929445358,{},{}};
+    const auto d=sc::rayleigh_local::match(dry,surface,sc::SolidGravity(g),unloaded);
+    if (!(std::abs(d.c-4.068867622113546)<=1.e-9*d.c &&
+          std::abs(d.group_velocity-4.008516945058268)<=1.e-9*d.group_velocity &&
+          d.residual<=coupled::brent_residual))
+        throw std::runtime_error("Incorrect isolated free-surface match");
+
     auto invalid=[&](const sc::RayleighReference& bad) {
         try { sc::rayleigh_local::match(m,o,sc::SolidGravity(g),bad); }
         catch (const std::invalid_argument&) { return; }

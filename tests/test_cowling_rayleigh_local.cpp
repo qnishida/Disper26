@@ -203,6 +203,23 @@ static void backward_wave() {
     root.traction=-root.traction;
     hold(Issue::Precision,[&]{ group(m,o,g,root,left,0); });
 
+    // With no water and a 9.5 km layer, the traction determinant also
+    // has a backward crossing. Check the signed tangent without a count.
+    const Layers land{bed};
+    const std::vector<double> thickness{9.5};
+    const Stack dry(land,thickness,hs);
+    const DrySurface surface(dry,M_PI);
+    const double cd=1.5663479655796513,ud=-.12569511927822002;
+    const auto crossing=sample_at(dry,surface,g,cd);
+    const double before=sample_at(dry,surface,g,cd*(1-1.e-9)).f;
+    assert(std::abs(crossing.f)<=1.e-12);
+    assert(opposite(before,sample_at(dry,surface,g,cd*(1+1.e-9)).f));
+    assert(std::abs(group(dry,surface,g,crossing,before,0)-ud)<=1.e-9*std::abs(ud));
+    // Supply the independent zero-load crossing to exercise the entire
+    // local search. The mode field here is only a placeholder.
+    const sc::RayleighReference reference{M_PI,0,1.566641433861471,{},{}};
+    check(match(dry,surface,sc::SolidGravity(g),reference),cd,ud);
+
     // Solve F = dF/dc = 0 for speed and solid thickness at fixed omega.
     // At the rounded fold neither orientation supplies a resolved U.
     const std::vector<double> folded{1.,9.950074338588662};
@@ -211,6 +228,16 @@ static void backward_wave() {
     const auto at_fold=sample_at(fold,water_column,g,1.1300560661042881);
     for (double sign:{-1.,1.})
         hold(Issue::Precision,[&] { group(fold,water_column,g,at_fold,sign,0); });
+
+    // The dry fold uses the same solid and frequency with a different
+    // thickness. The traction residual alone would accept this point.
+    const std::vector<double> dry_thickness{9.587338268386725};
+    const Stack dry_fold(land,dry_thickness,hs);
+    const DrySurface free_surface(dry_fold,M_PI);
+    const auto at_dry_fold=sample_at(dry_fold,free_surface,g,1.8469536457086486);
+    assert(std::abs(at_dry_fold.f)<=coupled::brent_residual);
+    for (double sign:{-1.,1.})
+        hold(Issue::Precision,[&] { group(dry_fold,free_surface,g,at_dry_fold,sign,0); });
 }
 
 // With unloaded solids we can check both local speeds against the public
@@ -230,16 +257,204 @@ static void ocean_orders() {
           coupled::coupled_mode_index(m,w,ray.c)==1))
         throw std::runtime_error("Ordinary Rayleigh reference and ocean phase order confused");
 
-    // The local searches require a surface ocean even at zero solid gravity.
-    for (bool external:{false,true}) {
-        try {
-            if (external) sc::external_candidate({{crust},{20.},hs},w,unloaded);
-            else sc::rayleigh_candidate({{crust},{20.},hs},w,unloaded,0);
-        } catch (const std::invalid_argument&) {
-            continue;
-        }
-        throw std::runtime_error("Dry input accepted by a local ocean search");
+    // The external wave still requires an ocean.
+    try { sc::external_candidate({{crust},{20.},hs},w,unloaded); }
+    catch (const std::invalid_argument&) { return; }
+    throw std::runtime_error("Dry input accepted by the external wave search");
+}
+
+// Binary64 inputs, 100-digit propagate() in tests/python/vti_cowling_reference.py.
+// Take the determinant of rows 2 and 4 of the surface basis. Centered
+// relative steps of 1e-28 in k and omega give U = -F_k / F_omega.
+static void dry_surface() {
+    const double w=2*M_PI/100;
+    const sc::SolidGravity solid(g),zero(0.);
+    const auto crust=createIsotropicParameters(3.2,5.8,2.7);
+    const auto vti=horizontal(3.2,5.8,2.7),half=horizontal(4.5,8.,3.3);
+    const Layers empty;
+    const std::vector<double> h;
+    const Stack bare(empty,h,hs);
+    for (double omega:{w,2*M_PI/.1}) {
+        const auto r=sc::rayleigh_candidate(bare,omega,zero,0);
+        check(r,4.150909460643234,4.150909460643234);
+        assert(!r.reference.lower && !r.reference.upper);
+        assert(std::abs(r.c-r.reference.c)<=1.e-9*r.c);
     }
+    const auto loaded=sc::rayleigh_candidate(bare,w,solid,0);
+    check(loaded,4.151316714312679,4.151931503717042);
+    check(sc::rayleigh_candidate({empty,h,half},w,solid,0),4.194322494566881,4.195293599571032);
+    check(sc::rayleigh_candidate({{crust},{20.},hs},w,solid,0),4.054841182727214,3.982382042227073);
+    check(sc::rayleigh_candidate({{vti},{20.},hs},w,solid,0),4.068867622113546,4.008516945058268);
+    check(sc::rayleigh_candidate({{crust},{20.},hs},2*M_PI/.1,solid,0),
+          2.95823445911516,2.9582320809824734);
+
+    const Layers mixed{createIsotropicParameters(1.2,2.8,2.2),vti};
+    const std::vector<double> thickness{1,20};
+    const Stack m(mixed,thickness,half);
+    const auto overtone=sc::rayleigh_candidate(m,2*M_PI,solid,1);
+    check(overtone,2.1671701263000083,1.6313327344334638);
+    const auto& ref=overtone.reference;
+    assert(ref.mode==1 && ref.lower && ref.upper);
+    assert(coupled::coupled_mode_index(m,2*M_PI,*ref.lower)==0);
+    assert(coupled::coupled_mode_index(m,2*M_PI,ref.c)==1);
+    assert(coupled::coupled_mode_index(m,2*M_PI,*ref.upper)==2);
+    check(sc::rayleigh_candidate(m,2*M_PI,zero,1),2.1671650238929825,1.6308287221650233);
+    const Layers deep{horizontal(1.2,2.8,2.2),horizontal(.3,2.,1.9),vti};
+    check(sc::rayleigh_candidate({deep,{1.,3.,20.},hs},2*M_PI,solid,28),
+          3.485689741272088,2.7128592605286372);
+
+    // Reversing the state leaves the zero in place but breaks orientation.
+    using namespace sc::rayleigh_local;
+    const DrySurface surface(bare,w);
+    auto shifted=loaded.reference;
+    shifted.c*=1+1.e-7;
+    hold(Issue::Precision,[&]{ match(bare,surface,zero,shifted); });
+    auto coincident=loaded.reference;
+    coincident.upper=coincident.c;
+    hold(Issue::Ambiguous,[&]{ match(bare,surface,solid,coincident); });
+    const double left=sample_at(bare,surface,g,loaded.c*(1-1.e-9)).f;
+    auto root=sample_at(bare,surface,g,loaded.c);
+    assert(opposite(left,sample_at(bare,surface,g,loaded.c*(1+1.e-9)).f));
+    root.direction=-root.direction;
+    hold(Issue::Precision,[&]{ group(bare,surface,g,root,left,0); });
+    hold(Issue::Missing,[&]{ sc::rayleigh_candidate(bare,w,solid,1); });
+    hold(Issue::Neighbor,[&]{
+        const Layers soft{createIsotropicParameters(.05,1.6,1.7)};
+        sc::rayleigh_candidate({soft,{1.},hs},2*M_PI/5,solid,1);
+    });
+    hold(Issue::Untrapped,[&]{ sc::rayleigh_candidate(bare,w,sc::SolidGravity(1.),0); });
+    hold(Issue::Lost,[&]{
+        const Layers soft{createIsotropicParameters(.08,1.6,1.7)};
+        sc::rayleigh_candidate({soft,{3.},hs},2*M_PI/10,solid,0);
+    });
+}
+
+static void dry_precision() {
+    using namespace sc::rayleigh_local;
+    const sc::SolidGravity solid(g);
+    const double w=2*M_PI/10;
+    const auto crust=createIsotropicParameters(3.2,5.8,2.7);
+    const Layers layers{crust};
+    const std::vector<double> h{20.};
+    const Stack m(layers,h,hs);
+    const DrySurface surface(m,w);
+    // The overtone crosses zero, but the differentiated halfspace
+    // initial state fails its separation check near the trapping limit.
+    const double c=4.4000695432113014;
+    const auto root=sample_at(m,surface,g,c);
+    const double left=sample_at(m,surface,g,c*(1-1.e-9)).f;
+    assert(std::abs(root.f)<=coupled::brent_residual);
+    assert(opposite(left,sample_at(m,surface,g,c*(1+1.e-9)).f));
+    try {
+        group(m,surface,g,root,left,0);
+        throw std::runtime_error("Unexpected tangent near halfspace cutoff");
+    } catch (const whole_layer::Unresolved& e) {
+        assert(e.reason==whole_layer::Unresolved::Reason::cancellation);
+    }
+    hold(Issue::Precision,[&]{ sc::rayleigh_candidate(m,w,solid,1); });
+    hold(Issue::Precision,[&]{
+        const auto soft=createIsotropicParameters(.2,1.6,1.8);
+        sc::rayleigh_candidate({{},{},soft},w,sc::SolidGravity(0.),0);
+    });
+    // A stiff 1 cm cap suppresses the normalized slope of the dry root.
+    const auto slow=createIsotropicParameters(.25,.43,1.6);
+    hold(Issue::Precision,[&]{ sc::rayleigh_candidate({layers,{1.e-5},slow},w,solid,0); });
+    // Loss of accuracy accumulated in the finite layers also maps to Precision.
+    hold(Issue::Precision,[&]{
+        sc::rayleigh_candidate({Layers(20,hs),std::vector<double>(20,1.),hs},20*M_PI,solid,0);
+    });
+}
+
+// Displace the trial speed to either side of the independent 10 Hz root.
+// Common growth across the thick layer must not bias U at a nonzero F.
+static void dry_tangent() {
+    using namespace sc::rayleigh_local;
+    const Layers layers{createIsotropicParameters(3.2,5.8,2.7)};
+    const std::vector<double> h{80.};
+    const Stack m(layers,h,hs);
+    const DrySurface surface(m,20*M_PI);
+    const double c=2.95823445911516,u=2.9582320809824734;
+    const double left=sample_at(m,surface,g,c*(1-1.e-9)).f;
+    for (double offset:{-1.9e-12,1.9e-12}) {
+        const auto trial=sample_at(m,surface,g,c+offset);
+        assert(std::abs(trial.f)>.9*coupled::brent_residual);
+        assert(std::abs(trial.f)<=coupled::brent_residual);
+        assert(std::abs(group(m,surface,g,trial,left,0)-u)<=1.e-9*u);
+    }
+}
+
+static void dry_limits() {
+    const sc::SolidGravity solid(g);
+    const double w=2*M_PI/100;
+    // Moving an interface inside a homogeneous halfspace leaves both
+    // the free-surface root and the signed derivative unchanged.
+    for (const auto& p:{hs,horizontal(4.5,8.,3.3)}) {
+        const auto bare=sc::rayleigh_candidate({{},{},p},w,solid,0);
+        check(sc::rayleigh_candidate({{p},{20.},p},w,solid,0),bare.c,bare.group_velocity);
+    }
+
+    // Long-period flat-model diagnostics only. At 900 s the independent
+    // roots lie below the local log-speed window in both models.
+    const auto crust=createIsotropicParameters(3.2,5.8,2.7);
+    auto solve=[&](int n,double period) {
+        const Layers layers(n,crust);
+        const std::vector<double> h(n,20.);
+        return sc::rayleigh_candidate({layers,h,hs},2*M_PI/period,solid,0);
+    };
+    check(solve(0,800),4.098564990768589,4.21425445142873);
+    check(solve(1,800),4.080686773968902,4.182026450469224);
+    for (int n:{0,1}) hold(Issue::Lost,[&]{ solve(n,900); });
+}
+
+static void dry_inputs() {
+    const auto crust=createIsotropicParameters(3.2,5.8,2.7);
+    const double w=2*M_PI/100;
+    auto invalid=[](const Stack& m,double omega,int mode=0) {
+        try { sc::rayleigh_candidate(m,omega,sc::SolidGravity(g),mode); }
+        catch (const std::invalid_argument&) { return; }
+        throw std::runtime_error("Invalid dry input accepted");
+    };
+    invalid({{},{},hs},w,-1);
+    invalid({{},{},hs},w,std::numeric_limits<int>::max()-1);
+    for (double x:{0.,-1.,std::numeric_limits<double>::quiet_NaN(),
+                   std::numeric_limits<double>::infinity()}) {
+        invalid({{crust},{x},hs},w);
+        invalid({{},{},hs},x);
+    }
+    invalid({{crust,water()},{20.,1.},hs},w);
+    invalid({{},{},water()},w);
+    auto bad=crust;
+    bad.gravity=g;
+    invalid({{bad},{20.},hs},w);
+    invalid({{},{},bad},w);
+    bad=crust;
+    bad.c13=bad.c33;
+    invalid({{bad},{20.},hs},w);
+
+    using namespace sc::rayleigh_local;
+    try {
+        DrySurface({{water()},{3.},hs},w);
+        throw std::runtime_error("Dry boundary accepted an ocean");
+    } catch (const std::invalid_argument&) {}
+    // Valid finite arguments can give an unresolved k or stress scale.
+    auto range=[](double omega,double c) {
+        const Layers layers;
+        const std::vector<double> h;
+        const Stack bare(layers,h,hs);
+        try { sample_at(bare,DrySurface(bare,omega),g,c); }
+        catch (const std::domain_error&) { return; }
+        throw std::runtime_error("Unresolved wavenumber accepted");
+    };
+    const double largest=std::numeric_limits<double>::max();
+    const double smallest=std::numeric_limits<double>::min();
+    range(smallest,largest);
+    range(smallest,4.);
+    range(largest,.5);
+    range(largest/10.,1.);
+    const auto extreme=createIsotropicParameters(1.,std::sqrt(3.),1.e200);
+    hold(Issue::Precision,[&]{
+        sc::rayleigh_candidate({{},{},extreme},w,sc::SolidGravity(0.),0);
+    });
 }
 
 static void inputs() {
@@ -272,6 +487,9 @@ static void inputs() {
     assert(!sc::rayleigh_local::trapped_window(oblique,w,g,.9995*oblique.vs()));
     hold(Issue::Count,[&] {
         sc::rayleigh_candidate({{water()},{3},oblique},2*M_PI/100,solid,0);
+    });
+    hold(Issue::Count,[&] {
+        sc::rayleigh_candidate({{},{},oblique},2*M_PI/100,solid,0);
     });
 }
 
@@ -348,6 +566,11 @@ int main() {
     isolation();
     inputs();
     ocean_orders();
+    dry_inputs();
+    dry_surface();
+    dry_precision();
+    dry_tangent();
+    dry_limits();
     trapping_window();
     crust();
     overtones();

@@ -237,6 +237,46 @@ automatic subdivision. The intended frequency range is roughly **10 Hz
 and below** (periods of 0.1 s and longer). There is no hard frequency
 cutoff. Accuracy also depends on the model and the branch.
 
+### 3.1 Rayleigh boundary conditions
+
+The [internal Rayleigh search](../src/psv/coupled/cowling_rayleigh_local.hpp)
+uses the acoustic traction condition for a uniform surface ocean. For a
+dry stack it propagates to the free surface, including the case of a
+bare solid halfspace. Vanishing normal and shear traction require
+$Y_{24}=0$. With $s=k\sqrt{c_{33}c_{44}}$ evaluated in the top solid,
+the signed residual is
+
+$$
+F=\frac{Y_{24}/s}
+{\left\|(Y_{12},sY_{13},Y_{14},Y_{23},Y_{24}/s)\right\|_2}.
+$$
+
+This scaling keeps the five components in common units. The signed
+group velocity is $U=-c\,F_{\log k}/F_{\log\omega}$ at fixed gravity.
+The dry calculation differentiates both $s$ and the norm in $F$ so that
+common exponential growth does not amplify the small residual at a
+numerical root. It checks the full signed direction against the phase
+calculation.
+Only the ordinary, gravity-free reference carries a verified mode number.
+A local crossing at finite gravity does not establish branch continuity.
+The external gravity wave search still requires an ocean.
+
+### 3.2 Numerical limits
+
+Near the halfspace trapping limit or at high $V_p/V_s$, the phase
+calculation can use compensated arithmetic for the initial solid state.
+The group velocity requires two derivatives of that state. If they
+cannot be resolved, the Rayleigh search withholds both speeds even when
+it finds a crossing. The separate checks on propagation and derivatives
+do not give a bound on the combined error in group velocity.
+
+On land, a very thin surface layer can have a stiffness scale far from
+that of the underlying solid. Using the surface value of $s$ can then
+make the normalized slope too small to resolve or the residual too
+large to accept. For example, a 1 cm layer with $V_s=3.2$ km/s over a
+halfspace with $V_s=0.25$ km/s at a period of 10 s gave `Precision`
+despite a resolved phase root. A hold does not establish mode absence.
+
 Above 10 Hz, or for unusually thick layers at any frequency, choose the
 thickness $H$ of each finite **solid** layer with the vertical scales of
 the target wave in mind. For a vertical exponent $\nu_j$ in that layer,
