@@ -202,6 +202,23 @@ requested quantity needs verified accuracy. The default is strict=False.
         .def_property_readonly("options", &ModeSolution::options, py::return_value_policy::copy)
         .def_property_readonly("diagnostics", &ModeSolution::diagnostics, py::return_value_policy::copy);
     m.def("compute_mode_count", &compute_mode_count, py::arg("solution"), py::arg("level") = -1);
+    py::class_<CowlingRayleighResult>(m, "CowlingRayleighResult",
+            "Direct phase and signed group speeds in km/s. Only the gravity-free reference has a mode index.")
+        .def("__repr__", [](const CowlingRayleighResult& x) {
+            return py::str("CowlingRayleighResult(period={}, reference_mode={}, region={!r}, status={!r})").format(
+                x.period, x.reference_mode, x.region, x.diagnostics.status);
+        })
+        .def_readonly("period", &CowlingRayleighResult::period)
+        .def_readonly("reference_mode", &CowlingRayleighResult::reference_mode)
+        .def_readonly("gravity", &CowlingRayleighResult::gravity)
+        .def_readonly("region", &CowlingRayleighResult::region)
+        .def_readonly("reference_phase_velocity", &CowlingRayleighResult::reference_phase_velocity)
+        .def_readonly("reference_mode_verified", &CowlingRayleighResult::reference_mode_verified)
+        .def_readonly("phase_velocity", &CowlingRayleighResult::phase_velocity)
+        .def_readonly("group_velocity", &CowlingRayleighResult::group_velocity)
+        .def_readonly("residual", &CowlingRayleighResult::residual)
+        .def_readonly("local_evaluations", &CowlingRayleighResult::local_evaluations)
+        .def_readonly("diagnostics", &CowlingRayleighResult::diagnostics);
     py::class_<LoveNormalizationDiagnostics>(m, "LoveNormalizationDiagnostics",
             "Conditioning of a saved Love mesh and default propagation paths.")
 #define DISPER26_FIELD(field) .def_readonly(#field, &LoveNormalizationDiagnostics::field)
@@ -426,6 +443,10 @@ requested quantity needs verified accuracy. The default is strict=False.
         py::arg("domega_relative") = 5e-3, py::call_guard<py::gil_scoped_release>());
     m.def("compute_gravity_phase_correction", &compute_gravity_phase_correction,
         py::arg("solution"), py::arg("gravity") = 9.80665e-3, py::arg("region") = "solid",
+        py::call_guard<py::gil_scoped_release>());
+    m.def("compute_dispersion_cowling_rayleigh", &compute_dispersion_cowling_rayleigh,
+        py::arg("model"), py::arg("period"), py::arg("reference_mode") = 0,
+        py::arg("gravity") = 9.80665e-3, py::arg("region") = "solid",
         py::call_guard<py::gil_scoped_release>());
     m.def("apply_mineos_physical_dispersion", &apply_mineos_physical_dispersion,
         py::arg("reference_model"), py::arg("qkappa"), py::arg("qmu"),

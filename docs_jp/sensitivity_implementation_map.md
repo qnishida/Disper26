@@ -166,6 +166,12 @@ $K_x=H_m/(L_s c_x+R_{f,x})$、$K_c=c_x K_x$、$K_R=R_{f,x} K_x$ と計算すれ�
 同じ周波数の群速度を使い、群速度がなければ AD で求める。
 [解析積分](../src/gravity/analytical.hpp)により、位相速度補正に再利用できる有限層ごとの係数と半無限層の係数を返す。
 
+[Rayleigh 波の直接計算](../src/gravity/cowling_dispersion.hpp)では流体と固体の重力を個別に設定する。
+C++ と [Python](../src/api_python.hpp) は対応可否の照会と計算で同じ[物性検査](../src/psv/coupled/cowling_common.hpp)を使う。
+[アダプター](../src/cowling_rayleigh.hpp)が重力なしのモードと隣接モードを確認し、
+[局所探索](../src/psv/coupled/cowling_rayleigh_local.hpp)が海の有無に応じた境界条件で根を求める。
+得られた根で分散方程式を自動微分して、符号付きの群速度を求める。
+
 コンプライアンスモジュールは[物性微分](../src/compliance/solid.hpp)と
 [連成カーネルの組み立て](../src/compliance/kernels.hpp)を担う。
 Python の新旧両方の関数名を[同じ実装](../src/compliance/bindings.hpp)に登録する。

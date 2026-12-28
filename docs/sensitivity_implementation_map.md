@@ -170,6 +170,14 @@ uses the saved root and group speed (AD if needed) at one frequency. Its
 [analytical integrals](../src/gravity/analytical.hpp) give reusable finite-layer
 and halfspace coefficients for the phase shift.
 
+The [direct Rayleigh calculation](../src/gravity/cowling_dispersion.hpp)
+sets the fluid and solid gravity separately. C++ and [Python](../src/api_python.hpp)
+share the [material checks](../src/psv/coupled/cowling_common.hpp) used for
+both capability queries and solves. The [adapter](../src/cowling_rayleigh.hpp)
+checks the gravity-free mode and its neighbors. The [local search](../src/psv/coupled/cowling_rayleigh_local.hpp)
+uses the dry or ocean boundary condition and differentiates the secular
+equation at the accepted root by AD for signed group speed.
+
 The compliance module computes the
 [material derivatives](../src/compliance/solid.hpp), assembles the
 [coupled kernels](../src/compliance/kernels.hpp) and registers both Python

@@ -470,8 +470,8 @@ int d26_api_get_capabilities(const d26_api_model* p,const char* wave,d26_api_res
     if(out) *out=nullptr;
     return guard(msg,cap,[&]{prepare(out); auto values=api::get_capabilities(model(p),text(wave,"Rayleigh")); auto r=std::make_unique<d26_api_result>(); std::vector<double> supported;
         for(const auto& v:values) {
-            // Only the C++ and Python interfaces expose the phase-only operation.
-            if(v.operation=="gravity_phase_correction") continue;
+            // Keep the C and Fortran indices contiguous when omitting C++/Python operations.
+            if(v.operation=="gravity_phase_correction" || v.operation=="dispersion_cowling_rayleigh") continue;
             auto prefix="capability."+std::to_string(supported.size())+".";
             r->strings[prefix+"operation"]=v.operation; r->strings[prefix+"basis"]=v.basis; r->strings[prefix+"method"]=v.method; r->strings[prefix+"reason"]=v.reason; supported.push_back(v.supported); }
         vector(*r,"supported",std::move(supported)); *out=r.release();});

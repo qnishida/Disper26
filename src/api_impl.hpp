@@ -3,6 +3,7 @@
 #include "api_backend.hpp"
 #include "dispersion_tracking.hpp"
 #include "core/verification.hpp"
+#include "gravity/cowling_dispersion.hpp"
 #include <functional>
 
 namespace disper26 { namespace api {
@@ -289,8 +290,7 @@ template<class Refiner>
 ModeSolution compute_dispersion_in_context(const PreparedModel& prepared,double period,const std::string& wave,int mode,const std::vector<std::string>& requested,const Options& o,Refiner& refiner,DispersionTracking& tracking,RombergWorkspace* workspace=nullptr) {
     const Model& model = prepared.input;
     detail::positive(period,"period");detail::require(mode>=0,"mode must be nonnegative");detail::check_options(o);
-    if(model.data().q_period) detail::require(period==*model.data().q_period,
-        "Q-corrected models can only be evaluated at their correction period");
+    detail::check_q_period(model.data(), period);
     detail::require(o.method=="standard" || o.method=="mode_order" || o.method=="continuation" || o.method=="continuation_recover","Dispersion method must be standard, mode_order, continuation or continuation_recover");
     detail::require(o.predictor=="auto" || o.predictor=="history" || o.predictor=="group_velocity","Unknown dispersion predictor");
     detail::require(o.verify || o.method=="continuation" || o.method=="continuation_recover" || o.verify_mode.value_or(true),"mode_order requires mode verification");
@@ -1014,6 +1014,7 @@ std::vector<Capability> get_capabilities(const Model& m,const std::string& wave)
     add("cps_spherical_correction","","",first_reason(base_reason,
         d.eft.policy=="spherical_cps" ? std::string{} : "Requires spherical_cps geometry or provenance"));
     add("mineos_physical_dispersion","","",!d.q_period?std::string{}:"Q correction cannot be applied twice");
+    add("dispersion_cowling_rayleigh","","cowling_local",detail::cowling_rayleigh_reason(m,w));
     return result;
 }
 }} // namespace disper26::api

@@ -177,6 +177,26 @@ DispersionCurve compute_dispersion_curve(const Model& model,
     const std::vector<std::string>& outputs, const Options& options,
     DispersionContext& context);
 
+// Single-period local match. Only the gravity-free reference has a verified
+// mode number. The two direct speeds (km/s) are returned together or both
+// withheld, with diagnostics.missing_reason explaining a missing result.
+struct CowlingRayleighResult {
+    double period = missing_value, gravity = missing_value;
+    std::string region;
+    int reference_mode = 0;
+    double reference_phase_velocity = missing_value;
+    bool reference_mode_verified = false;
+    double phase_velocity = missing_value, group_velocity = missing_value;
+    double residual = missing_value; // Absolute normalized secular value.
+    int local_evaluations = 0; // Determinant trials excluding lookup and final AD.
+    Diagnostics diagnostics;
+};
+// Unloaded flat Layer-cake model. Gravity (km/s^2) acts on "solid"
+// (including the halfspace), "fluid" or "all" at fixed period (s).
+CowlingRayleighResult compute_dispersion_cowling_rayleigh(
+    const Model& model, double period, int reference_mode = 0,
+    double gravity = 9.80665e-3, const std::string& region = "solid");
+
 // Count once at a saved, unextrapolated root. -1 selects the last saved level.
 // This does not certify other levels/periods or mutate the solution diagnostics.
 int compute_mode_count(const ModeSolution& solution, int level = -1);

@@ -71,6 +71,10 @@ add_executable(test_gravity_phase_api test_gravity_phase_api.cpp)
 target_link_libraries(test_gravity_phase_api PRIVATE disper26::api)
 add_test(NAME gravity_phase_api COMMAND test_gravity_phase_api)
 
+add_executable(test_cowling_rayleigh_api test_cowling_rayleigh_api.cpp)
+target_link_libraries(test_cowling_rayleigh_api PRIVATE disper26::api)
+add_test(NAME cowling_rayleigh_api COMMAND test_cowling_rayleigh_api)
+
 # The following comparison tests may include src/validation. WholeLayerSolver
 # and WholeLayerVtiSolver still use subdivided propagation to certify roots.
 add_executable(test_solid_cowling test_solid_cowling.cpp)

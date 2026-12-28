@@ -458,6 +458,7 @@ error estimate.
 | `compute_eigenfunctions`, `compute_energy_integrals`, `compute_frequency_curvature` | Models with a stored solution. GRID wavefields and integrals use the accepted mesh. |
 | `compute_gravity_phase_correction` | Analytical Rayleigh phase shift, including the halfspace, for a flat gravity-free layer-cake reference. C++ and Python only. |
 | `compute_gravity_correction` | Sampled Rayleigh phase and group shifts for the same class of reference models. All four languages. |
+| [`compute_dispersion_cowling_rayleigh`](#direct-cowling-rayleigh-dispersion) | Direct Rayleigh phase and signed group speeds on land or under a uniform ocean. Flat layer-cake models, C++ and Python. |
 
 Moving a stiffness GRID interface shifts both coincident nodes together, holding
 each node's **material values in the input coordinates** fixed.
@@ -744,6 +745,132 @@ ends at the top of the halfspace. For a solid correction, extend the stack
 with identical halfspace material until both corrections converge over the
 period range of interest.
 
+### Direct Cowling Rayleigh dispersion
+
+For a single period, C++ and Python can solve the dispersion equation with background
+gravity in the selected media. Use this operation when you need both speeds
+from the loaded equation. The usual workflow with an ordinary solution and
+an optional [first-order shift](#gravity-correction) remains available.
+Do not add a gravity shift to the direct speeds.
+
+```cpp
+#include <disper26/api.hpp>
+#include <iostream>
+
+int main() {
+    using namespace disper26::api;
+    const auto crust = create_isotropic_parameters(3.2, 5.8, 2.7);
+    const auto mantle = create_isotropic_parameters(4.5, 8.0, 3.3);
+    const auto land = create_layer_cake_model({crust}, {20.0}, mantle);
+    const auto r = compute_dispersion_cowling_rayleigh(land, 100.0);
+    if (r.diagnostics.status == "ok")
+        std::cout << r.phase_velocity << " " << r.group_velocity << "\n";
+    else
+        std::cerr << r.diagnostics.missing_reason << "\n";
+}
+```
+
+Arguments after `model` and `period` (s) default to `reference_mode=0`,
+`gravity=9.80665e-3` km/s² downward and `region="solid"`. The region selects
+where gravity acts. All layers remain in the wave calculation.
+
+| Region | Where gravity acts under a uniform ocean | Where gravity acts on land |
+|---|---|---|
+| `"solid"` | All solids including the halfspace | All solids |
+| `"fluid"` | All water layers only | Nowhere, with a warning in `diagnostics.messages` |
+| `"all"` | Water and all solids | Same as `"solid"` |
+
+Python takes keyword-only arguments after `model`. The same loop can
+evaluate sea and land sites with gravity applied only to the water.
+
+```python
+import disper26 as d26
+
+water = d26.create_fluid_parameters(1.5, 1.03)
+crust = d26.create_isotropic_parameters(3.2, 5.8, 2.7)
+mantle = d26.create_isotropic_parameters(4.5, 8.0, 3.3)
+sea = d26.create_layer_cake_model([water, crust], [3.0, 20.0], mantle)
+land = d26.create_layer_cake_model([crust], [20.0], mantle)
+
+for model in (sea, land):
+    r = d26.compute_dispersion_cowling_rayleigh(model, period=100.0, region="fluid")
+    if r.diagnostics.status == "ok":
+        print(r.phase_velocity, r.group_velocity)
+    else:
+        print(r.diagnostics.missing_reason)
+    print(r.diagnostics.messages)
+```
+
+At sea the water loads the gravity-free solid. On land the call solves
+the dry free-surface problem with zero gravity. The result retains the
+requested `gravity` and `region`. The dry warning stays in the messages.
+A successful call keeps `status="ok"` and raises no `ConvergenceWarning`.
+An unresolved root still gives `"missing"`. To measure the fluid effect, subtract
+a second direct solution at zero gravity only when both calls succeed.
+Each region requires its own solve. The direct shifts need not add up.
+
+The function uses a private copy of a gravity-free flat layer-cake model
+with default gravity scales. It accepts a bare solid halfspace, isotropic
+and stable VTI solids, and one or more identical acoustic water layers at
+the top. The direct propagator uses one [whole-layer update](compound_matrix.md#3-whole-layer-cowling-propagation)
+per finite solid, without subdivision or retry. The preceding gravity-free
+mode count can use internal substeps.
+
+Flatten spherical models explicitly for Rayleigh waves and supply gravity
+in the flat coordinates. Check water uniformity **after** flattening.
+Initially identical water layers can acquire different properties at
+different depths. Both speeds refer to the flat model, even for
+`spherical_cps`. The direct solver applies no CPS speed correction and
+`apply_cps_spherical_correction` cannot take a `CowlingRayleighResult`.
+A Q-corrected model retains its period restriction. Self-gravity and
+the external gravity wave are outside this operation.
+
+`CowlingRayleighResult` records `period`, `reference_mode`, `gravity` and
+`region` as supplied. It cannot serve as a saved `ModeSolution` for subsequent
+operations.
+
+- The zero-based `reference_mode` identifies the **gravity-free** root.
+  On success, `reference_phase_velocity` and `reference_mode_verified`
+  describe that root. The local search checks neighboring ordinary modes.
+  It cannot verify the loaded mode number or track a branch across calls.
+  Even at zero applied gravity, `diagnostics.mode_verified` stays false.
+- `phase_velocity` and signed `group_velocity` are in km/s. The C++ example
+  gives about 4.05484 and 3.98238 km/s. `residual` is the absolute normalized
+  secular value. `local_evaluations` counts determinant trials and excludes
+  the ordinary lookup and final differentiation. The reference search
+  does not populate `diagnostics.mode_count_evaluations`. Its default
+  zero gives no measure of the search cost. Diagnostics report
+  `method="cowling_local"` and `convergence="not_evaluated"`. The residual
+  does not estimate speed error.
+- For `status="missing"` all three speeds and the residual are NaN, both
+  verification flags are false and the trial count is retained. Inspect
+  `diagnostics.messages` and `diagnostics.missing_reason`.
+
+| Missing reason | Interpretation |
+|---|---|
+| `reference_not_found` | No ordinary mode found below the search cap |
+| `reference_unverified`, `neighbor_unverified` | The ordinary target or a neighbor could not be verified |
+| `window_untrapped` | The upper edge of the search interval reaches the halfspace trapping limit, even if the root itself could remain trapped |
+| `no_local_crossing` | No crossing was found in the local interval |
+| `ambiguous_match` | The search could not form a usable interval or isolate a single crossing. One possible cause is a reference speed at or below the water critical speed $g_{\mathrm{fluid}}/\omega$. |
+| `precision_unresolved` | A propagation, residual or derivative check failed |
+
+These outcomes leave the existence of a physical wave at finite gravity
+open. Very slow layers and closely spaced branches can defeat the local
+match. See [numerical limits](compound_matrix.md#32-numerical-limits).
+Preloaded material, unstable VTI solids and water with nonacoustic
+stiffnesses raise `Error` with code `invalid_argument`.
+Unsupported models such as GRID, spherical geometry,
+buried fluids and stratified water raise `unsupported`. Unexpected numerical
+failures raise `numerical_failure`. For example, an extremely small positive
+gravity can fall below the normal floating-point range during halfspace
+scaling. Use `gravity=0` for an unloaded calculation.
+
+In C++ and Python, `get_capabilities` lists `dispersion_cowling_rayleigh`
+with method `cowling_local`. A supported model passes the structural
+checks. The call can still return `missing` for a particular period,
+reference mode or gravity. C and Fortran omit this operation.
+
 ## C++, C and Fortran
 
 ### Native EFT calls
@@ -820,7 +947,9 @@ data, verify saved roots and manage diagnostics. `api_impl.hpp` and
 `api_related_impl.hpp` dispatch operations to the [P-SV](../src/psv/) and
 [SH](../src/sh/) solvers. The [sampled correction](../src/gravity/correction.hpp)
 and [analytical phase shift](../src/gravity/phase_correction.hpp) share
-[reference checks](../src/gravity/reference.hpp). `api_python.hpp` and `api_c.cpp` convert types.
+[reference checks](../src/gravity/reference.hpp). The [direct calculation](../src/gravity/cowling_dispersion.hpp)
+looks up the ordinary root and its neighbors for each call.
+`api_python.hpp` and `api_c.cpp` convert types.
 Fortran delegates to the C ABI. The inversion and long-period Taylor surrogate modules use the same
 numerical implementation through their own adapters, parameterization and cache
 contracts. Full-AD Hessian work dimensions are thread-local. Parallel tests
@@ -830,8 +959,8 @@ First follow the [development and native verification steps](../README.md#verifi
 
 ```bash
 python setup.py build_ext --inplace
-python -m pytest -q tests/python/test_public_api*.py tests/python/test_model_arrays.py
-(cd build-native && ctest -R 'public_api|fortran_' --output-on-failure)
+python -m pytest -q tests/python/test_public_api*.py tests/python/test_model_arrays.py tests/python/test_cowling_rayleigh_api.py
+(cd build-native && ctest -R 'public_api|fortran_|gravity_phase_api|cowling_rayleigh_api' --output-on-failure)
 ```
 
 ## Reusing workspace capacity

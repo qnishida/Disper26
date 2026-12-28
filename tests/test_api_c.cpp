@@ -390,7 +390,8 @@ int main() {
     bool sampled=false;
     for(size_t i=0;i<supported.size();++i) {
         const auto name=text(info,("capability."+std::to_string(i)+".operation").c_str());
-        check(name!="gravity_phase_correction","Unbound C operation advertised");
+        check(name!="gravity_phase_correction" && name!="dispersion_cowling_rayleigh",
+              "Unbound C operation advertised");
         if(name=="gravity_correction") sampled=true;
     }
     check(sampled,"Gravity correction missing from C capabilities");

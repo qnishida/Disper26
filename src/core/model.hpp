@@ -12,6 +12,12 @@ inline bool is_layer_cake_kind(const std::string& kind) {
     return kind == "layer_cake" || kind == "pancake"; // Legacy metadata spelling.
 }
 
+inline void check_q_period(const ModelData& model, double period) {
+    if (model.q_period)
+        require(period == *model.q_period,
+            "Q-corrected models can only be evaluated at their correction period");
+}
+
 inline void check_geometry(const Geometry& g) {
     require(g.kind=="flat" || g.kind=="spherical_ba97" || g.kind=="spherical_cps" ||
             g.kind=="spherical_ba97_legacy" || g.kind=="spherical_experimental_density",

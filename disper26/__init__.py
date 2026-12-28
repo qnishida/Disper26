@@ -20,6 +20,7 @@ DispersionContext = _api.DispersionContext
 create_dispersion_context = _api.create_dispersion_context
 Model = _api.Model
 ModeSolution = _api.ModeSolution
+CowlingRayleighResult = _api.CowlingRayleighResult
 DispersionCurve = _api.DispersionCurve
 Parameter = _api.Parameter
 DerivativeResult = _api.DerivativeResult
@@ -165,6 +166,24 @@ def compute_dispersion(model: Model, *, period: float, wave: str = "Rayleigh",
     if context is None:
         return _checked(_api.compute_dispersion(model, period, wave, mode, outputs, _options(options)))
     return _checked(_api.compute_dispersion(model, period, wave, mode, outputs, _options(options), context))
+
+
+def compute_dispersion_cowling_rayleigh(model: Model, *, period: float, reference_mode: int = 0,
+                                        gravity: float = 9.80665e-3, region: str = "solid") -> CowlingRayleighResult:
+    """Solve for Rayleigh phase and signed group speeds (km/s) at one period (s).
+
+    Supply a gravity-free flat layer-cake model, optionally with a uniform
+    ocean. Downward gravity (km/s²) acts on the solids including the halfspace
+    ("solid"), water ("fluid") or both ("all"). All layers participate.
+    On land "fluid" applies zero gravity and records a diagnostic message.
+
+    Only the gravity-free reference_mode (zero-based) has a verified index.
+    A local match does not establish branch continuity across calls.
+    If diagnostics.status is "missing", the speeds and residual are NaN.
+    Inspect diagnostics.missing_reason before using the result.
+    """
+    return _checked(_api.compute_dispersion_cowling_rayleigh(
+        model, period, reference_mode, gravity, region))
 
 
 def compute_dispersion_curve(model: Model, *, periods: Sequence[float], wave: str = "Rayleigh",
@@ -364,6 +383,7 @@ from ._prem import load_prem_flat, load_prem_spherical
 
 __all__ = [
     "Material", "EftInfo", "Geometry", "Options", "Model", "ModeSolution", "DispersionCurve",
+    "CowlingRayleighResult", "compute_dispersion_cowling_rayleigh",
     "Parameter", "DerivativeResult", "Diagnostics", "Eigenfunctions", "EnergyIntegrals",
     "LoveNormalizationDiagnostics", "compute_love_normalization_diagnostics",
     "FrequencyCurvature", "GravityCorrection", "GravityPhaseCorrection", "Capability", "Error", "ConvergenceWarning",

@@ -1,5 +1,10 @@
 # Unreleased
 
+- C++ and Python add [`compute_dispersion_cowling_rayleigh`](public_api.md#direct-cowling-rayleigh-dispersion)
+  for direct phase and signed group speeds on land or under a uniform
+  ocean. Gravity can act on the solids, water or both. Only the gravity-free
+  reference mode is verified. Unresolved matches return `status="missing"`.
+  Use `get_capabilities` to check model support for `dispersion_cowling_rayleigh`.
 - C++ and Python add [`compute_gravity_phase_correction`](public_api.md#analytical-phase-shift)
   for gravity-free flat Rayleigh layer-cake solutions. It returns the
   first-order phase shift and reusable coefficients for every finite layer

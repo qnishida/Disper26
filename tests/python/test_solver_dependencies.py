@@ -95,19 +95,24 @@ def test_solver_dependencies():
     integral = "gravity/analytical.hpp"
     sampled = "gravity/correction.hpp"
     phase = "gravity/phase_correction.hpp"
-    check(integral, direct + lookup + whole + (common, "compliance/", sampled, phase))
+    cowling = "gravity/cowling_dispersion.hpp"
+    check(integral, direct + lookup + whole + (common, "compliance/", sampled, phase, cowling))
     check(adapter, separate + (external, "psv/coupled/external_gravity.hpp"),
           required=("dispersion_interface.hpp", rayleigh))
     check(rayleigh, lookup + separate + (adapter, external))
     check(external, lookup + separate + (adapter, rayleigh))
 
-    # Only the analytical integral may reach the solid halfspace helpers from
-    # the public API. Check the integral's own dependencies separately above.
+    # The direct calculation has one route into the API. Neither correction
+    # may reach it, even indirectly through another common header.
+    for target, owner in ((cowling, "api_impl.hpp"), (adapter, cowling)):
+        assert {name for name, edges in graph.items() if target in edges} == {owner}
     internal = direct + whole + solid_helpers + (common,)
-    check(sampled, internal + (integral, phase))
-    check(phase, internal + (sampled, "compliance/"), required=(integral,), stop_at=(integral,))
+    check(sampled, internal + (integral, phase, cowling))
+    check(phase, internal + (sampled, cowling, "compliance/"), required=(integral,), stop_at=(integral,))
+    check(cowling, tuple(name for name in internal if name != adapter) +
+          (sampled, phase, integral, "compliance/"), required=(adapter,), stop_at=(adapter,))
     for entry in ("bindings.cpp", "disper26_c.cpp"):
-        check(entry, internal + (integral,), required=(sampled, phase), stop_at=(phase,))
+        check(entry, internal + (integral,), required=(sampled, phase, cowling), stop_at=(phase, cowling))
     for entry in ("api_c.cpp", "disper26.cpp"):
         check(entry, internal + ("gravity/",))
     for entry in targets(("compliance/",)):

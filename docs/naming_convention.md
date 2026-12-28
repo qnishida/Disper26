@@ -34,6 +34,7 @@ Established verbs for other operations include `create_*`, `search_roots`,
 |---|---|
 | `dispersion` | Phase velocity c, optionally with group velocity U and H/V |
 | `dispersion_curve` | Phase velocities along a monotonic period sequence with convergence and fallback diagnostics |
+| `dispersion_cowling_rayleigh` | Direct Rayleigh phase and signed group speeds with background gravity |
 | `group_velocity`, `hv_ratio` | U or H/V returned individually |
 | `gravity_correction` | Sampled first-order gravity shifts of phase and group velocities |
 | `gravity_phase_correction` | Analytical first-order phase shift and integrated gravity coefficients |
@@ -169,6 +170,11 @@ validate inputs and parameter axes. Method-specific low-level `disper26py`
 names retain their conventions. The [shared API guide](public_api.md)
 defines `wave`, `mode`, `basis`, `outputs`, options, fields and axis order.
 Reserve `mode` for the mode index in the shared API.
+
+The C++ and Python operation [`compute_dispersion_cowling_rayleigh`](public_api.md#direct-cowling-rayleigh-dispersion)
+uses `reference_mode` for the gravity-free mode index. The
+`CowlingRayleighResult` field `reference_mode_verified` applies only to
+that root. Its method `cowling_local` gives no mode index for the loaded root.
 
 ### Low-level aliases
 

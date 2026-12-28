@@ -31,7 +31,9 @@ public:
     double value() const noexcept { return g; }
 };
 
-inline Ocean checked_ocean(const Stack& m,double w,SolidSymmetry symmetry) {
+// Structural checks apply to a dry stack as well. A capability query
+// has no frequency, trial speed or numerical conditioning to evaluate.
+inline void validate_media(const Stack& m,SolidSymmetry symmetry) {
     auto finite=[](const Material& p) {
         for (double x : {p.rho,p.c11,p.c13,p.c33,p.c44,p.c66,p.gravity,
                          p.gravity_internal_scale,p.gravity_surface_scale})
@@ -46,23 +48,33 @@ inline Ocean checked_ocean(const Stack& m,double w,SolidSymmetry symmetry) {
             return finite(p) && isotropic(p) && !isLiquidLayer(p) && p.gravity==0;
         }
     };
-    if (!(w>0 && std::isfinite(w) && m.first>0 && std::isfinite(m.water) && valid_solid(m.hs)))
-        throw std::invalid_argument("Expected positive frequency, a surface ocean and a compatible halfspace");
-    const auto& f=m.layers.front();
+    if (!std::isfinite(m.water))
+        throw std::invalid_argument("Expected a finite total water depth");
+    if (!valid_solid(m.hs))
+        throw std::invalid_argument("Expected a compatible solid halfspace");
     for (int i=0;i<int(m.layers.size());++i) {
         const auto& p=m.layers[i];
         if (!(m.h[i]>0 && std::isfinite(m.h[i])))
             throw std::invalid_argument("Expected positive finite thicknesses");
         if (i>=m.first) {
             if (!valid_solid(p)) throw std::invalid_argument("Expected isotropic solids and explicit solid gravity");
-        } else if (!(finite(p) && p.rho>0 && p.c33>0 && p.c44==0 && p.c66==0 &&
-                     same(p.c11,p.c33,p.c33) && same(p.c13,p.c33,p.c33) &&
-                     p.gravity_surface_scale==0 && p.gravity>=0 && p.gravity_internal_scale>=0 &&
-                     std::isfinite(fluid::gravity(p)) && same(fluid::gravity(p),fluid::gravity(f),fluid::gravity(f)) &&
-                     same(p.rho,f.rho,f.rho) && same(p.c33,f.c33,f.c33))) {
+            continue;
+        }
+        const auto& f=m.layers.front();
+        if (!(finite(p) && p.rho>0 && p.c33>0 && p.c44==0 && p.c66==0 &&
+              same(p.c11,p.c33,p.c33) && same(p.c13,p.c33,p.c33) &&
+              p.gravity_surface_scale==0 && p.gravity>=0 && p.gravity_internal_scale>=0 &&
+              std::isfinite(fluid::gravity(p)) && same(fluid::gravity(p),fluid::gravity(f),fluid::gravity(f)) &&
+              same(p.rho,f.rho,f.rho) && same(p.c33,f.c33,f.c33))) {
             throw std::invalid_argument("Expected uniform acoustic water without a surface correction");
         }
     }
+}
+
+inline Ocean checked_ocean(const Stack& m,double w,SolidSymmetry symmetry) {
+    if (!(w>0 && std::isfinite(w) && m.first>0))
+        throw std::invalid_argument("Expected a positive finite frequency and a surface ocean");
+    validate_media(m,symmetry);
     return Ocean(m,w);
 }
 

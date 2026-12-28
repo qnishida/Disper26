@@ -548,6 +548,17 @@ program test_api_fortran
   call info%vector('supported',values,status)
   call success()
   if(size(values)==0) error stop 'missing capabilities'
+  block
+    integer :: i
+    character(64) :: key
+    do i=0,size(values)-1
+      write(key,'("capability.",i0,".operation")') i
+      call info%text(trim(key),text,status)
+      call success()
+      if(text=='dispersion_cowling_rayleigh'.or.text=='gravity_phase_correction') &
+        error stop 'unbound Fortran operation advertised'
+    end do
+  end block
   call create_grid_model(depths(1,:),nodes(:1),'stiffness',grid,status)
   if(status%code/=API_INVALID_ARGUMENT) error stop 'shape mismatch not rejected'
   if(.not.grid%valid()) error stop 'failed update must preserve existing model'

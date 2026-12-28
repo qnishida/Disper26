@@ -380,6 +380,7 @@ flat の界面 Hessian 行にも同じ判定を適用する。元のメッシュ
 | `compute_eigenfunctions`、`compute_energy_integrals`、`compute_frequency_curvature` | 解を保持する各モデル。GRIDの波動場と積分は採用メッシュ上の量 |
 | `compute_gravity_phase_correction` | 重力なしの平面 Layer-cake モデルの Rayleigh 波。半無限層を含む解析的な位相速度補正。C++ と Python で利用できる。 |
 | `compute_gravity_correction` | 同じ基準モデルに対する数値積分による位相速度と群速度の補正。4 言語に対応。 |
+| [`compute_dispersion_cowling_rayleigh`](#cowling-近似による-rayleigh-波の直接計算) | 陸域または一様な海洋下の平面 Layer-cake モデルで位相速度と符号付き群速度を直接計算。C++ と Python に対応。 |
 
 弾性定数補間 GRID で界面を動かすときは、同じ深さにある上下のノードを一緒に動かし、各ノードの**入力座標系での物性値**を固定する。
 `compute_interface_kernels` は各界面の深さに対する位相速度勾配を返す。`compute_interface_hessian_row` の各列は、指定した基底のノード物性、続いて全界面の深さに対応する。
@@ -631,6 +632,117 @@ C++ と Python の `get_capabilities` では `gravity_phase_correction` の手�
 固体の補正を求めるときは、半無限層と同じ物性の有限層を加え、対象周期帯で
 `delta_c` と `delta_u` の両方が収束する深さを確認する。
 
+### Cowling 近似による Rayleigh 波の直接計算
+
+C++ と Python では、指定した領域に背景重力を入れた分散方程式を 1 周期ずつ解き、位相速度と
+群速度を同時に求められる。通常の分散解に[一次の重力補正](#重力補正)を加える方法も
+引き続き使える。直接計算で得た速度に重力補正を重ねて加えないこと。
+
+```cpp
+#include <disper26/api.hpp>
+#include <iostream>
+
+int main() {
+    using namespace disper26::api;
+    const auto crust = create_isotropic_parameters(3.2, 5.8, 2.7);
+    const auto mantle = create_isotropic_parameters(4.5, 8.0, 3.3);
+    const auto land = create_layer_cake_model({crust}, {20.0}, mantle);
+    const auto r = compute_dispersion_cowling_rayleigh(land, 100.0);
+    if (r.diagnostics.status == "ok")
+        std::cout << r.phase_velocity << " " << r.group_velocity << "\n";
+    else
+        std::cerr << r.diagnostics.missing_reason << "\n";
+}
+```
+
+`model` と `period`（秒）に続く引数の既定値は `reference_mode=0`、
+`gravity=9.80665e-3` km/s²（下向き）、`region="solid"`。
+`region` は背景重力を入れる領域を指定する。どの指定でも全層を波動計算に含める。
+
+| `region` | 海域で重力を入れる領域 | 陸域で重力を入れる領域 |
+|---|---|---|
+| `"solid"` | 半無限層を含む全固体層 | 全固体層 |
+| `"fluid"` | 海水層のみ | なし。`diagnostics.messages` に警告を記録 |
+| `"all"` | 海水層と全固体層 | `"solid"` と同じ |
+
+Python では `model` に続く引数をキーワードで指定する。次の例では海陸のモデルを
+同じループで処理し、海水だけに背景重力を入れる。
+
+```python
+import disper26 as d26
+
+water = d26.create_fluid_parameters(1.5, 1.03)
+crust = d26.create_isotropic_parameters(3.2, 5.8, 2.7)
+mantle = d26.create_isotropic_parameters(4.5, 8.0, 3.3)
+sea = d26.create_layer_cake_model([water, crust], [3.0, 20.0], mantle)
+land = d26.create_layer_cake_model([crust], [20.0], mantle)
+
+for model in (sea, land):
+    r = d26.compute_dispersion_cowling_rayleigh(model, period=100.0, region="fluid")
+    if r.diagnostics.status == "ok":
+        print(r.phase_velocity, r.group_velocity)
+    else:
+        print(r.diagnostics.missing_reason)
+    print(r.diagnostics.messages)
+```
+
+海域では重力を入れた海水と重力なしの固体を連成し、陸域では重力なしの自由表面問題を解く。
+指定値は `gravity` と `region` に残る。陸域の警告は診断メッセージに残し、
+Python の `ConvergenceWarning` は出さない。計算に成功すれば `status="ok"`、
+解を確定できなければ `"missing"` となる。海水の重力による変化を調べる場合は、
+重力ゼロでも直接計算し、両方の計算が成功したときだけ差を取る。
+各領域について個別に解く必要があり、領域別の変化量の和は全領域の変化量と一致するとは限らない。
+
+入力は重力を設定していない平面 Layer-cake モデルとし、重力の倍率には既定値を使う。
+計算にはモデルのコピーを使う。固体半無限層のみ、等方・安定な VTI 固体の混在、
+表面に同一物性の音響流体層が複数ある場合にも対応する。直接法では各有限固体層を
+[層全厚の伝播式](../docs/compound_matrix.md#3-whole-layer-cowling-propagation)で一度に扱い、
+再分割や再試行は行わない。先に行う重力なしのモード計数では層内を分割することがある。
+
+球面モデルは Rayleigh 波用に明示的に平坦化し、変換後の座標で重力を与える。
+海水の一様性は **平坦化後** に確認する。変換前に同じ物性を与えた複数の海水層でも、
+深さによって変換後の物性が異なる場合がある。`spherical_cps` 由来でも両速度は平面モデルの値で、
+CPS の速度補正は行わない。`CowlingRayleighResult` に `apply_cps_spherical_correction` は適用できない。
+Q 補正済みのモデルは補正時の周期でのみ評価できる。自己重力と海洋外部重力波は対象外。
+
+戻り値の `CowlingRayleighResult` は指定した `period`、`reference_mode`、`gravity`、
+`region` を保持する。後続の計算で保存解 `ModeSolution` として使うことはできない。
+
+- `reference_mode` は **重力なしの基準解** のモード番号（0 始まり）。
+  計算成功時の `reference_phase_velocity` と `reference_mode_verified` はこの解に対する値。
+  近傍の基準モードを検査して局所探索する。重力を入れた根のモード番号や異なる呼び出し間の
+  分枝の連続性は保証しない。重力ゼロでも `diagnostics.mode_verified` は偽のままとなる。
+- `phase_velocity` と符号付きの `group_velocity` は km/s。上の C++ の例では約 4.05484 と 3.98238。
+  `residual` は正規化した分散関数の絶対値。`local_evaluations` は局所探索での分散関数の
+  評価回数で、基準解探索と最後の自動微分は含まない。基準解探索でのモード計数回数は
+  `diagnostics.mode_count_evaluations` に記録されず、既定値の 0 から探索の負荷は判断できない。
+  診断値は `method="cowling_local"`、
+  `convergence="not_evaluated"`。残差から速度誤差を推定することはできない。
+- `status="missing"` では基準位相速度、直接計算の両速度と残差を NaN、両方のモード確認
+  フラグを偽とし、評価回数は保持する。`diagnostics.messages` と `diagnostics.missing_reason` を参照する。
+
+| `missing_reason` | 意味 |
+|---|---|
+| `reference_not_found` | 通常の探索上限までに該当する基準モードが見つからなかった |
+| `reference_unverified`、`neighbor_unverified` | 基準モードまたは隣接モードを確認できなかった |
+| `window_untrapped` | 探索区間の上端が半無限層の閉じ込め条件の限界に達した。根自体は閉じ込め条件を満たす可能性がある |
+| `no_local_crossing` | 局所探索区間内で根を見つけられなかった |
+| `ambiguous_match` | 探索区間を確保できなかった、または根を一つに絞れなかった。基準位相速度が海水の臨界速度 $g_{\mathrm{fluid}}/\omega$ 以下の場合にも起こりうる |
+| `precision_unresolved` | 伝播、残差、微分のいずれかの検査に合格しなかった |
+
+いずれも有限の重力で物理的に波が存在しないことを示すものではない。
+極低速度層がある場合や分枝が接近する場合は対応付けが難しい。
+[数値計算の限界](../docs/compound_matrix.md#32-numerical-limits)も参照。
+重力設定済みの物性、不安定な VTI 固体、音響流体の条件を満たさない海水には `Error` の `invalid_argument`、
+GRID、球面、埋没流体、成層した海水など対象外のモデルには `unsupported`、
+予期しない数値計算の失敗には `numerical_failure` を返す。
+例えば、極端に小さな正の重力加速度は半無限層の計算でスケーリングすると
+浮動小数点の正規化数の範囲を下回ることがある。重力なしの計算には `gravity=0` を使う。
+
+C++ と Python の `get_capabilities` では `dispersion_cowling_rayleigh` の手法を
+`cowling_local` と表示する。`supported=True` はモデル構造が対応範囲に入ることを示す。
+指定した周期、基準モード、重力によっては `missing` となる。C と Fortran の一覧には含めない。
+
 ## C++・C・Fortran
 
 ### 各言語からの EFT の利用
@@ -701,6 +813,7 @@ GRIDでは `interpolation="stiffness"` または `"velocity"` を追加する。
 [P-SV](../src/psv/) と [SH](../src/sh/) の計算を呼び分ける。
 [数値積分による重力補正](../src/gravity/correction.hpp)と[解析的な位相速度補正](../src/gravity/phase_correction.hpp)は
 [基準解の検査](../src/gravity/reference.hpp)を共用する。
+[直接計算](../src/gravity/cowling_dispersion.hpp)では毎回、通常の根と隣接モードを調べる。
 `api_python.hpp` と `api_c.cpp` は型変換、FortranモジュールはC ABIへの委譲のみを行う。
 逆解析と長周期 Taylor サロゲートは逆解析パッケージのアダプターを介して同じ数値実装を利用する。
 Full AD Hessianの作業次元はスレッドごとに保持し、異なるモデルの並列計算で
@@ -711,8 +824,8 @@ Full AD Hessianの作業次元はスレッドごとに保持し、異なるモ�
 
 ```bash
 python setup.py build_ext --inplace
-python -m pytest -q tests/python/test_public_api*.py tests/python/test_model_arrays.py
-(cd build-native && ctest -R 'public_api|fortran_' --output-on-failure)
+python -m pytest -q tests/python/test_public_api*.py tests/python/test_model_arrays.py tests/python/test_cowling_rayleigh_api.py
+(cd build-native && ctest -R 'public_api|fortran_|gravity_phase_api|cowling_rayleigh_api' --output-on-failure)
 ```
 
 ネイティブ検証にはCMakeで `DISPER26_BUILD_TESTS=ON`、

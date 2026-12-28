@@ -33,6 +33,7 @@ Python の利用文書では **高水準 API**（`disper26`）と **低水準 AP
 |---|---|
 | `dispersion` | c（および U, H/V）をまとめて返す値 |
 | `dispersion_curve` | 単調な周期列に沿う位相速度cと収束・fallback診断の一括値 |
+| `dispersion_cowling_rayleigh` | 背景重力を入れて直接求めた Rayleigh 波の位相速度と符号付き群速度 |
 | `gravity_correction` | 数値積分による位相速度と群速度の一次重力補正 |
 | `gravity_phase_correction` | 解析積分による位相速度の一次重力補正と積分済みの係数 |
 | `group_velocity` / `hv_ratio` | U または H/V を単独で返す関数の量（`dispersion` の部分成分を単独公開する場合はこちらを使う） |
@@ -147,6 +148,10 @@ GRID Hessianのように常に外挿する関数ではこの接尾辞を省略�
 既存 `disper26py` の計算法別名とその規則は維持する。
 共通APIの `wave`、`mode`、`basis`、`outputs`、`Options`、結果フィールドと軸順は
 [共通公開API](public_api.md) を正とする。`mode` はモード番号専用。
+
+C++ と Python の [`compute_dispersion_cowling_rayleigh`](public_api.md#cowling-近似による-rayleigh-波の直接計算) では、
+重力なしの基準モード番号を `reference_mode` と呼ぶ。`CowlingRayleighResult` の
+`reference_mode_verified` は基準解にのみ適用する。局所探索 `cowling_local` で得た重力入りの根にモード番号を付けない。
 
 ### 既存低水準名
 

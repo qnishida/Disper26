@@ -64,12 +64,7 @@ struct DrySurface {
     DrySurface(const Stack& m,double omega) : w(omega) {
         if (!(m.first==0 && w>0 && std::isfinite(w)))
             throw std::invalid_argument("Expected positive frequency and a dry surface");
-        vti_cowling::validate(m.hs);
-        for (size_t i=0;i<m.layers.size();++i) {
-            vti_cowling::validate(m.layers[i]);
-            if (!(m.h[i]>0 && std::isfinite(m.h[i])))
-                throw std::invalid_argument("Expected positive finite thicknesses");
-        }
+        validate_media(m,SolidSymmetry::VTI);
         const auto& top=m.layers.empty() ? m.hs : m.layers.front();
         // Both the layer action and the halfspace tangent need this product.
         const double cl=top.c33*top.c44;
