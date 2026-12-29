@@ -2,6 +2,7 @@
 #include "api.hpp"
 #include "api_backend.hpp"
 #include "dispersion_tracking.hpp"
+#include "core/acoustic_warning.hpp"
 #include "core/verification.hpp"
 #include "gravity/cowling_dispersion.hpp"
 #include <functional>
@@ -364,6 +365,9 @@ ModeSolution compute_dispersion_in_context(const PreparedModel& prepared,double 
         if(out.count("hv_ratio")&&w=="Rayleigh") d.hv=hv(base,2*M_PI/period,d.c);
         d.roots={d.c};d.diagnostics.convergence="converged";
     }
+    } catch(const ModeOrderResidualFailure& e) {
+        if (!can_check_bed_interval(d, base)) throw;
+        return check_bed_interval(std::move(d), base, e);
     } catch(const ModeOrderRootNotFound& e) {
         return missing_solution(std::move(d),"mode_not_found",e.what());
     } catch(const Error& e) {
@@ -443,7 +447,10 @@ void finish_tracking_segment(const PreparedModel& model,const std::string& wave,
             original.diagnostics.fallback_reasons.begin(),original.diagnostics.fallback_reasons.end());
         data.diagnostics.fallback_reasons.push_back("endpoint_mode_certificate");
         cache.at(period)=Access::solution(std::move(data));
-        if(std::isfinite(corrected.phase_velocity())) repair.c_guess=corrected.phase_velocity();
+        if(Access::solution(corrected).velocity_only()) {
+            repair_tracking=DispersionTracking{};
+            repair.c_guess=options.c_guess;
+        } else if(std::isfinite(corrected.phase_velocity())) repair.c_guess=corrected.phase_velocity();
         else repair_tracking=DispersionTracking{};
     }
 }
@@ -465,8 +472,8 @@ DispersionCurve compute_curve_in_context(const PreparedModel& model,
     DispersionTracking tracking;
     bool range_used=false;
     std::vector<double> segment;
-    // A missing period ends a segment. Certify the last valid root as well
-    // when the final requested period is missing rather than silently skipping it.
+    // A missing or velocity-only period ends a segment. Certify the
+    // preceding endpoint before discarding its prediction history.
 
     for(size_t i=0;i<order.size();++i) {
         const double period=order[i];
@@ -476,9 +483,11 @@ DispersionCurve compute_curve_in_context(const PreparedModel& model,
         auto solution=compute_dispersion_in_context(model,period,wave,mode,outputs,
             current,refiner,tracking,workspace);
         cache.at(period)=solution;
-        if(!std::isfinite(solution.phase_velocity())) {
+        const bool velocity_only = Access::solution(solution).velocity_only();
+        if(!std::isfinite(solution.phase_velocity()) || velocity_only) {
             finish_tracking_segment(model,wave,mode,outputs,options,refiner,workspace,cache,segment);
             segment.clear();tracking=DispersionTracking{};current.c_guess=options.c_guess;
+            if (velocity_only) range_used=true;
             continue;
         }
         segment.push_back(period);

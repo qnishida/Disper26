@@ -36,6 +36,38 @@ program test_api_fortran
   call success()
   if(c_sizeof(layer)/=9*c_sizeof(0.0_c_double)) error stop 'material C ABI size wrong'
   block
+    type(material) :: layers(3),hs
+    type(model) :: ocean
+    type(mode_solution) :: trapped
+    type(result_data) :: metadata
+    call create_fluid_parameters(1.5_c_double,1.03_c_double,layers(1),status)
+    call success()
+    call create_isotropic_parameters(1.2_c_double,2.9_c_double,2.15_c_double,layers(2),status)
+    call success()
+    call create_isotropic_parameters(.35_c_double,2.05_c_double,2.0_c_double,layers(3),status)
+    call success()
+    call create_isotropic_parameters(3.2_c_double,5.6_c_double,2.7_c_double,hs,status)
+    call success()
+    call create_layer_cake_model(layers,[.5_c_double,3.0_c_double,2.0_c_double],hs,ocean,status)
+    call success()
+    call compute_dispersion(ocean,4.0_c_double,trapped,status)
+    call success()
+    call trapped%info(metadata,status)
+    call success()
+    call metadata%text('diagnostics.status',text,status)
+    call success()
+    if(text/='warning') error stop 'Fortran bed warning missing'
+    call metadata%text('warning_reason',text,status)
+    call success()
+    if(text/='bed_residual_exceeded') error stop 'Fortran bed warning reason missing'
+    call metadata%scalar('root_bracket_width',c,status)
+    call success()
+    if(.not.(c>0.and.c<=1.e-12_c_double)) error stop 'Fortran bed interval invalid'
+    call metadata%scalar('bed_residual_ppm',c,status)
+    call success()
+    if(.not.(c>.1_c_double)) error stop 'Fortran bed residual invalid'
+  end block
+  block
     type(material) :: water
     type(model) :: ocean
     type(result_data) :: metadata

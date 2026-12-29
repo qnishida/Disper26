@@ -353,6 +353,9 @@ int d26_api_solution_info(const d26_api_solution* p,d26_api_result** out,char* m
         scalar(*r,"phase_velocity",s.phase_velocity()); scalar(*r,"period",s.period()); scalar(*r,"mode",s.mode()); r->strings["wave"]=s.wave();
         if(s.group_velocity()) scalar(*r,"group_velocity",*s.group_velocity());
         if(s.hv_ratio()) scalar(*r,"hv_ratio",*s.hv_ratio());
+        r->strings["warning_reason"]=s.warning_reason();
+        scalar(*r,"bed_residual_ppm",s.bed_residual_ppm());
+        scalar(*r,"root_bracket_width",s.root_bracket_width());
         const auto& o=s.options(); scalar(*r,"options.max_steps",o.max_steps); scalar(*r,"options.max_levels",o.max_levels);
         scalar(*r,"options.num_sub_layers",o.num_sub_layers); scalar(*r,"options.tolerance",o.tolerance); scalar(*r,"options.root_tolerance",o.root_tolerance);
         scalar(*r,"options.derivative_tolerance",o.derivative_tolerance); scalar(*r,"options.strict",o.strict);

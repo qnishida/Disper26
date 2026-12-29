@@ -154,6 +154,11 @@ public:
     const EftInfo& eft() const;
     const Options& options() const;
     const Diagnostics& diagnostics() const;
+    // Additional diagnostics for a velocity-only acoustic recovery. The
+    // residual and interval refer to the saved flat root, even after CPS.
+    std::string warning_reason() const;
+    double bed_residual_ppm() const;
+    double root_bracket_width() const; // km/s
 };
 struct DispersionCurve {
     std::vector<double> periods;

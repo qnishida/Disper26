@@ -325,6 +325,42 @@ mode fails. Derived calculations use their own default options unless you pass o
 the mode and root tolerance stored in the solution and generates additional
 levels only as needed.
 
+### Seabed residual warnings
+
+For a Rayleigh layer model with a uniform, gravity-free ocean and elastic
+solids, a mode trapped below a fast solid layer can couple very weakly to
+the bed. Rounding its speed can then produce a large
+[bed residual](fluid_layers.md#matching-a-uniform-acoustic-ocean-at-the-seabed).
+Only after a counted search fails the residual check does the high-level
+solver recheck the sign change and the mode counts on both sides.
+Ordinary successes, unchecked searches, raw scans, GRID and direct Cowling
+retain their existing acceptance rules.
+
+| Result | Interpretation |
+| --- | --- |
+| `diagnostics.status == "warning"` and `solution.warning_reason == "bed_residual_exceeded"` | The count changes from the requested mode to the next. `mode_verified` is true, but phase velocity has `convergence="not_converged"`. Python issues `ConvergenceWarning`. |
+| `diagnostics.missing_reason == "bed_interval_unverified"` | The solver could not confirm an isolated interval. Requested values are NaN. A mode outside the search window retains `mode_not_found`. |
+| `Options(strict=True)` | A failed bed residual check raises `not_converged` without attempting this recovery. |
+
+For a bed warning, the solver saves the lower endpoint so that
+`compute_mode_count(solution)` returns the requested index. The solution
+reports the absolute `bed_residual_ppm` there and the interval width
+`root_bracket_width` in flat-model km/s, before any spherical correction.
+The width is at most the tighter of `root_tolerance` and $10^{-12}$ km/s.
+Neither quantity estimates the physical error in the velocity. For other
+solutions the reason is empty and both numbers are NaN. C and Fortran
+expose the same keys through `d26_api_solution_info` and `%info`.
+
+When requested, signed group velocity is returned only if its two AD
+evaluations agree across the interval to $10^{-9}$ relative plus 64 times
+binary64 machine epsilon in km/s. This is a stability check. Otherwise
+group velocity is NaN. Requested H/V is always NaN for this warning.
+Check `diagnostics.availability` for `"missing"`. Unrequested quantities
+remain absent. Eigenfunctions, energy integrals, sensitivities, Hessians,
+frequency curvature and gravity corrections reject the solution with
+`bed_residual_exceeded`. A curve starts a fresh tracking segment after
+this point and never uses the warned velocity as a predictor.
+
 ### Signed Rayleigh ellipticity
 
 `hv_ratio` is the signed ratio epsilon = y3/y1, and `d_HV` and the

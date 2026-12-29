@@ -20,6 +20,8 @@ struct SolutionData {
     int mode = 0;
     Options options;
     Diagnostics diagnostics;
+    double bed_residual_ppm = missing_value, root_bracket_width = missing_value;
+    bool velocity_only() const { return std::isfinite(root_bracket_width); }
     std::vector<double> roots;
     std::shared_ptr<RootTraceCache> trace_cache = std::make_shared<RootTraceCache>();
 };
@@ -53,6 +55,11 @@ int ModeSolution::mode() const {return Access::solution(*this).mode;}
 const Model& ModeSolution::model() const {return Access::solution(*this).model;}
 const Options& ModeSolution::options() const {return Access::solution(*this).options;}
 const Diagnostics& ModeSolution::diagnostics() const {return Access::solution(*this).diagnostics;}
+std::string ModeSolution::warning_reason() const {
+    return Access::solution(*this).velocity_only() ? "bed_residual_exceeded" : "";
+}
+double ModeSolution::bed_residual_ppm() const {return Access::solution(*this).bed_residual_ppm;}
+double ModeSolution::root_bracket_width() const {return Access::solution(*this).root_bracket_width;}
 
 namespace detail {
 
@@ -60,6 +67,7 @@ inline ModeSolution missing_solution(SolutionData d, const std::string& reason,
         const std::string& message) {
     if(d.options.strict) throw Error(reason,message);
     d.c=missing_value;d.roots.clear();d.trace_cache=std::make_shared<RootTraceCache>();
+    d.bed_residual_ppm=d.root_bracket_width=missing_value;
     for(auto& entry:d.diagnostics.availability) if(entry.second=="computed") {
         entry.second="missing";
         if(entry.first=="group_velocity") d.u=missing_value;

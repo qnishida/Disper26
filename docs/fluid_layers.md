@@ -92,6 +92,14 @@ See [endpoint calibration](mode_counting.md#endpoint-calibration) for
 the mode index at a rounded root. Stratified oceans and fluid Cowling
 models retain their existing boundary equations.
 
+Some modes are trapped in a slow solid layer below a fast solid lid.
+The normalized residual can change sharply over one representable step in
+phase speed when the mode amplitude at the bed is tiny. After the ordinary
+residual check fails, a counted layer-model search can return a
+[velocity with a warning](public_api.md#seabed-residual-warnings) if a
+narrow sign change and the expected count transition agree. This result
+does not establish the accuracy of the bed motion or its derivatives.
+
 The [regression grid](../tests/python/test_acoustic_matching.py) covers
 the fundamental mode at periods of 2 to 10 s, water depths of 0.1 to
 6 km, and sediment shear speeds of 0.15 to 1.5 km/s. These ranges do

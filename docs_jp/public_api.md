@@ -271,6 +271,35 @@ Python 引数の型や未知のキーワードには `TypeError`、Python 側の
 派生計算のOptionsは各呼び出しの設定であり、解のOptionsを暗黙に継承しない。
 根の追跡には解に保存したモード・root toleranceを使い、必要な追加レベルのみ生成する。
 
+### 海底残差に対する警告
+
+重力なしの一様海水層と弾性固体からなる層モデルでは、高速度層の下に閉じ込められた
+Rayleigh 波の海底での振幅が極めて小さく、速度の丸めだけで海底残差が大きくなることがある。
+高水準 API ではモード数を使った探索で残差基準を満たせなかった場合に限り、
+分散関数の符号とモード数の変化を根の両側で再確認する。通常の成功時、モード未確認の探索、
+低水準の走査、GRID、直接 Cowling の判定は従来どおり。
+
+| 結果 | 意味 |
+| --- | --- |
+| `diagnostics.status == "warning"` かつ `solution.warning_reason == "bed_residual_exceeded"` | モード数が指定番号から次の番号に変わる区間を確認した。`mode_verified` は真だが、位相速度は `convergence="not_converged"`。Python は `ConvergenceWarning` を発行する。 |
+| `diagnostics.missing_reason == "bed_interval_unverified"` | 指定モードを分離できず、要求した値は NaN。探索範囲外の `mode_not_found` と区別する。 |
+| `Options(strict=True)` | 残差判定に失敗すると追加確認を行わず `not_converged` エラーを返す。 |
+
+海底残差の警告時には、`compute_mode_count(solution)` で指定番号を再確認できるように
+区間下端の速度を保存する。`bed_residual_ppm` はそこでの海底残差の絶対値（ppm）、
+`root_bracket_width` は球面補正前の平面モデルでの区間幅（km/s）である。
+幅の上限は `root_tolerance` と $10^{-12}$ km/s のうち小さい方。いずれも速度の物理的な
+誤差の推定値ではない。この警告がない解では理由は空文字、両数値は NaN。
+C の `d26_api_solution_info`、Fortran の `%info` でも同名のキーを使う。
+
+群速度を要求した場合、区間両端で自動微分から得た符号付き群速度の差が、
+絶対値の大きい方の $10^{-9}$ 倍と倍精度機械イプシロンの 64 倍（km/s）の和以下なら
+値を返す。この判定は安定性の確認に限る。不安定な群速度と要求された H/V は NaN となり、
+`diagnostics.availability` は `"missing"`。未要求の量は従来どおり省略する。
+固有関数、エネルギー積分、感度、Hessian、周波数曲率、重力補正は
+`bed_residual_exceeded` エラーを返す。分散曲線ではこの点で追跡を区切り、
+警告付きの速度を次の周期の予測に使わない。
+
 ### 符号付きRayleigh楕円率
 
 `hv_ratio` は符号付きの比 ε = y3/y1 で、`d_HV` と `hv_ratio` の勾配はその微分である。

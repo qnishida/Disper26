@@ -43,11 +43,62 @@ int main() {
         if(residuals[i]!=quadratic(roots[i]))
             throw std::runtime_error("Scan residual does not belong to its root");
     namespace api=disper26::api;
+    {
+        // Exercise the failure-only certificate without relying on a specific
+        // compiler's rounding of a nearly trapped physical mode.
+        const ModeOrderResidualFailure bracket("test", 1., 2., -1., 1.);
+        const auto f=[](double c){return c<1.4 ? -1. : 1.;};
+        const auto n=[](double c){return c<1.4 ? 2 : 3;};
+        auto check=[&](auto secular, auto count, double tol=1.e-12) {
+            return api::detail::refine_bed_interval(bracket,2,3.,tol,secular,count);
+        };
+        const auto result=check(f,n);
+        if(!result || n(result->lo)!=2 || n(result->hi)!=3 ||
+           result->hi-result->lo>1.e-12)
+            throw std::runtime_error("Lost the jointly isolated velocity interval");
+        const auto above=[](double c){return c>1.5 ? 3 : 2;};
+        const auto offset=check([](double c){return c<1.5 ? -1. : 1.;},above);
+        if(!offset || !(offset->lo<1.5 && 1.5<offset->hi) ||
+           !check([](double c){return c-1.5;},above))
+            throw std::runtime_error("Lost a crossing at a rounded midpoint");
+        if(check(f,[](double c){return c<1.6 ? 2 : 3;}) ||
+           check(f,[](double c){return c<1.4 ? 2 : 4;}) ||
+           check(f,[](double){return -1;}) ||
+           check([](double){return 0.;},above) ||
+           check([](double){return api::missing_value;},n) ||
+           check(f,n,1.e-20) ||
+           api::detail::refine_bed_interval(bracket,2,1.5,1.e-12,f,n))
+            throw std::runtime_error("Accepted an unresolved velocity interval");
+        if(!api::detail::stable_bed_group(-1.,-1.-1.e-12) ||
+           api::detail::stable_bed_group(1.,1.1) ||
+           api::detail::stable_bed_group(api::missing_value,1.))
+            throw std::runtime_error("Wrong signed group velocity stability decision");
+    }
     const auto low=api::create_isotropic_parameters(3.,5.2,2.5);
     const auto high=api::create_isotropic_parameters(4.5,8.,3.3);
     const auto model=api::create_layer_cake_model({low},{60.},high);
     const auto first=api::compute_dispersion(model,8.,"Rayleigh",1);
     auto data=api::Access::solution(first);
+    {
+        auto stack=api::detail::mesh(model,0);
+        auto eligible=[&] {return api::detail::can_check_bed_interval(data,stack);};
+        if(eligible()) throw std::runtime_error("Bed check on a dry model");
+        const auto water=api::detail::unpack(api::create_fluid_parameters(1.5,1.03));
+        stack.layers.insert(stack.layers.begin(),water);
+        stack.thicknesses.insert(stack.thicknesses.begin(),1.);
+        if(!eligible()) throw std::runtime_error("Uniform acoustic ocean not recognized");
+        stack.layers.front().gravity=.0098;
+        if(eligible()) throw std::runtime_error("Bed check on a gravity model");
+        stack.layers.front()=water;
+        stack.layers.insert(stack.layers.begin(),water);
+        stack.thicknesses.insert(stack.thicknesses.begin(),1.);
+        stack.layers.front().rho=1.;
+        if(eligible()) throw std::runtime_error("Bed check on a stratified ocean");
+        stack.layers.front()=water;
+        data.options.verify="none";
+        if(eligible()) throw std::runtime_error("Bed check without mode verification");
+        data.options.verify.reset();
+    }
     data.mode=0; // Deliberately label an adjacent-mode root with the wrong index.
     data.diagnostics.mode_verified=false;
     data.trace_cache=std::make_shared<api::RootTraceCache>();

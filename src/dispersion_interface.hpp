@@ -55,6 +55,16 @@ struct ModeOrderRootNotFound : std::runtime_error {
     using std::runtime_error::runtime_error;
 };
 
+// Carry only the isolated, pre-Brent bracket. A caller that explicitly
+// supports a velocity-only result can recheck it after all normal searches
+// have failed. Raw callers still see the original runtime error.
+struct ModeOrderResidualFailure : std::runtime_error {
+    double lo, hi, f_lo, f_hi;
+    ModeOrderResidualFailure(const std::string& message, double a, double b,
+                             double fa, double fb)
+        : std::runtime_error(message), lo(a), hi(b), f_lo(fa), f_hi(fb) {}
+};
+
 template<class Function>
 inline std::optional<double> polish_count_bracket_root(
     Function&& dispersion, double lo, double hi, double f_lo, double f_hi,
@@ -451,6 +461,10 @@ inline double find_dispersion_root_by_mode_order(
         message << ", best Brent residual=" << best_brent_residual;
     }
     message << ")";
+    if (type == WaveType::Rayleigh && std::isfinite(best_brent_residual) &&
+        best_brent_residual > kAdaptiveResidualLimit &&
+        disper26::psv::fluid::acoustic_ocean(grid.layers))
+        throw ModeOrderResidualFailure(message.str(), lo, hi, f_lo, f_hi);
     throw std::runtime_error(message.str());
 }
 

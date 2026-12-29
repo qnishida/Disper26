@@ -51,6 +51,36 @@ double phase_velocity(d26_api_solution* s) {
 int main() {
     namespace api=disper26::api;
     {
+        d26_api_material p[4]{};
+        success(d26_api_create_fluid_parameters(1.5,1.03,p,message,sizeof message));
+        success(d26_api_create_isotropic_parameters(1.2,2.9,2.15,p+1,message,sizeof message));
+        success(d26_api_create_isotropic_parameters(.35,2.05,2.,p+2,message,sizeof message));
+        success(d26_api_create_isotropic_parameters(3.2,5.6,2.7,p+3,message,sizeof message));
+        const double h[]={.5,3.,2.};
+        d26_api_model* model=nullptr;
+        success(d26_api_create_layer_cake_model(3,p,h,p+3,nullptr,nullptr,&model,message,sizeof message));
+        d26_api_solution* s=nullptr;
+        success(d26_api_compute_dispersion(model,4.,"Rayleigh",0,"group_velocity,hv_ratio",nullptr,
+                                           &s,message,sizeof message));
+        d26_api_result* info=nullptr;
+        success(d26_api_solution_info(s,&info,message,sizeof message));
+        check(text(info,"diagnostics.status")=="warning" &&
+              text(info,"warning_reason")=="bed_residual_exceeded" &&
+              numeric(info,"bed_residual_ppm")[0]>.1 &&
+              numeric(info,"root_bracket_width")[0]>0 &&
+              numeric(info,"root_bracket_width")[0]<=1.e-12 &&
+              std::abs(numeric(info,"group_velocity")[0]-.2954915242111713)<3.e-10 &&
+              std::isnan(numeric(info,"hv_ratio")[0]),"C bed warning metadata");
+        d26_api_result_release(info);
+        d26_api_solution_release(s);
+        d26_api_options strict;
+        d26_api_default_options(&strict);
+        strict.strict=1;
+        check(d26_api_compute_dispersion(model,4.,"Rayleigh",0,nullptr,&strict,
+              &s,message,sizeof message)==D26_API_NOT_CONVERGED && !s,"C strict bed residual");
+        d26_api_model_release(model);
+    }
+    {
         const auto upper=api::create_isotropic_parameters(3.,5.2,2.5);
         const auto halfspace=api::create_isotropic_parameters(4.5,8.,3.3);
         const auto modern=api::create_layer_cake_model({upper},{10.},halfspace);

@@ -8,6 +8,9 @@ namespace disper26::api::detail {
 inline void ensure_mode_verified(const ModeSolution& s) {
     const auto& a=Access::solution(s);
     if(!std::isfinite(a.c)) throw Error("missing_solution","Cannot compute from a missing dispersion solution");
+    if(a.velocity_only())
+        throw Error("bed_residual_exceeded",
+            "Only velocities and mode count are available after a bed residual warning");
     if(a.diagnostics.mode_verified) return;
     auto& cache=*a.trace_cache;
     std::lock_guard<std::mutex> lock(cache.mutex);
