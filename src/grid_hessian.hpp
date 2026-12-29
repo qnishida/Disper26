@@ -419,20 +419,8 @@ inline HessianResult computePhaseVelocityHessianWeakFormRayleigh_Grid(
         } else {
             // Legacy standalone behavior when no direct-dispersion trace is
             // supplied.
-            auto f_double = [&](double cv) {
-                return calculateDispersionFunction<double>(
-                    layers_k_dbl, thick_k_dbl, hs_dbl, omega, cv,
-                    WaveType::Rayleigh, NormalizationMode::VectorNorm)(I24);
-            };
-            c_root = c_guess;
-            for (int it = 0; it < 15; ++it) {
-                double f0 = f_double(c_root), eps = c_root * 1e-7;
-                double df = (f_double(c_root + eps) - f0) / eps;
-                if (std::abs(df) < 1e-30) break;
-                double step = f0 / df;
-                c_root -= step;
-                if (std::abs(step) < 1e-11) break;
-            }
+            c_root = polish_derivative_root(
+                layers_k_dbl, thick_k_dbl, hs_dbl, omega, c_guess, WaveType::Rayleigh, 15);
         }
         c_guess = c_root;
 
@@ -612,21 +600,8 @@ inline GridVariationalGradientResult computeKernelsVariationalGrid(
                 layers, thicknesses, halfspace, omega, c_guess, wave_type,
                 tolerance, root_history, initial_root_window_frac);
         } else {
-            auto f_double = [&](double cv) {
-                return calculateDispersionFunction<double>(
-                    layers, thicknesses, halfspace, omega, cv, wave_type,
-                    NormalizationMode::VectorNorm)(I24);
-            };
-            c_root = c_guess;
-            for (int iteration = 0; iteration < 15; ++iteration) {
-                const double f0 = f_double(c_root);
-                const double eps = c_root * 1.0e-7;
-                const double df = (f_double(c_root + eps) - f0) / eps;
-                if (std::abs(df) < 1.0e-30) break;
-                const double step = f0 / df;
-                c_root -= step;
-                if (std::abs(step) < 1.0e-11) break;
-            }
+            c_root = polish_derivative_root(
+                layers, thicknesses, halfspace, omega, c_guess, wave_type, 15);
         }
         c_guess = c_root;
         root_history.push_back(c_root);
@@ -725,20 +700,8 @@ inline GridHessianReducedResult computePhaseVelocityHessianWeakFormRayleigh_Grid
                 layers_k_dbl, thick_k_dbl, hs_dbl, omega,
                 WaveType::Rayleigh, k, *phase_velocity_roots);
         } else {
-            auto f_double = [&](double cv) {
-                return calculateDispersionFunction<double>(
-                    layers_k_dbl, thick_k_dbl, hs_dbl, omega, cv,
-                    WaveType::Rayleigh, NormalizationMode::VectorNorm)(I24);
-            };
-            c_root = c_guess;
-            for (int it = 0; it < 15; ++it) {
-                double f0 = f_double(c_root), eps = c_root * 1e-7;
-                double df = (f_double(c_root + eps) - f0) / eps;
-                if (std::abs(df) < 1e-30) break;
-                double step = f0 / df;
-                c_root -= step;
-                if (std::abs(step) < 1e-11) break;
-            }
+            c_root = polish_derivative_root(
+                layers_k_dbl, thick_k_dbl, hs_dbl, omega, c_guess, WaveType::Rayleigh, 15);
         }
         c_guess = c_root;
 

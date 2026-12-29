@@ -37,6 +37,21 @@ dU/dp and the full-AD layer-cake Hessian.
 Computing the U value by full AD once per level took about 0.1% of the total
 time in the historical timing below.
 
+### Normalization at the seabed
+
+For a [uniform, gravity-free ocean](fluid_layers.md#matching-a-uniform-acoustic-ocean-at-the-seabed),
+the root search evaluates the normalized residual $F/S$ in parts per million
+at each trial speed. At an exact root the term $-F\,dS/S^2$ vanishes.
+At a rounded root it can amplify errors when both the bed displacement $w$
+and the normal traction $T_{zz}$ are small.
+
+AD differentiates the water and solid terms in $F=aT_{zz}+bw$ while holding
+$S$ fixed. The separate evaluations of $F_p$ and $F_c$ in $dc/dp=-F_p/F_c$
+share one double-precision scale. Newton refinement for derivatives also
+holds the scale fixed across each difference step. This stabilizes group
+velocity kernels and phase velocity Hessians. H/V and its sensitivities
+remain ill-conditioned near a zero of the vertical displacement.
+
 ### Model and basis
 
 Layer-cake calls take `layers, thicknesses, half_space` and operate on fixed

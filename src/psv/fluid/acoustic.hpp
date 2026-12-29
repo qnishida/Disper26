@@ -43,12 +43,14 @@ double scan_tolerance(const std::vector<PhysicalParameters<T>>& layers,
 template<class T>
 T acoustic_secular(const std::vector<PhysicalParameters<T>>& layers,
                    const std::vector<T>& heights, int count,
-                   const T& omega, const T& k, const T& w, const T& traction) {
+                   const T& omega, const T& k, const T& w, const T& traction,
+                   std::vector<double>* scales = nullptr, size_t* index = nullptr) {
     using std::sqrt;
     const T zero = make_zero_like(k);
     const T one = zero + 1.;
     const T omega2 = omega*omega;
-    T a = one, b = zero, depth = zero;
+    T a = one, b = zero;
+    double depth = 0.;
     for (int j=0; j<count; ++j) {
         const T& h = heights[j];
         const T rw2 = layers[j].rho*omega2;
@@ -72,7 +74,7 @@ T acoustic_secular(const std::vector<PhysicalParameters<T>>& layers,
         const T next_a = a*c - b*q2*s/rw2;
         b = next_b;
         a = next_a;
-        depth = depth + h;
+        depth += get_val(h);
         if (count>1) {
             const double m = std::max(get_magnitude(a),get_magnitude(b));
             if (m>1.e10) {
@@ -81,17 +83,26 @@ T acoustic_secular(const std::vector<PhysicalParameters<T>>& layers,
             }
         }
     }
-    // Signed normalized dot product in (Z*w, Tzz) coordinates. Neither
-    // displacement nor pressure nodes are poles. The norm also removes the
-    // scalar changes of representation at the entire-function crossover.
-    const T Z = layers.front().rho*omega2*depth;
-    if (!(get_val(Z)>0)) return make_nan<T>();
-    const T u = Z*w, v = b/Z;
-    const T row2 = a*a + v*v;
-    const T bed2 = traction*traction + u*u;
-    if (!(get_val(row2)>0 && get_val(bed2)>0)) return make_nan<T>();
-    const T norm = sqrt(row2)*sqrt(bed2);
-    if (!std::isfinite(get_val(norm))) return make_nan<T>();
+    // Only the numerator defines the root. Near a bed displacement node,
+    // differentiating the tiny norm amplifies roundoff in second derivatives.
+    // Record the divisor after the solid scales so even AD passes of different
+    // widths use the same value in -F_p/F_c. A single pass needs no storage.
+    double norm;
+    if (scales && index) {
+        if (*index >= scales->size()) return make_nan<T>();
+        norm = (*scales)[(*index)++];
+    } else {
+        // Signed normalized dot product in (Z*w, Tzz) coordinates.
+        const double Z = get_val(layers.front().rho)*get_val(omega2)*depth;
+        if (!(Z>0)) return make_nan<T>();
+        const double u = Z*get_val(w), v = get_val(b)/Z;
+        const double row2 = get_val(a)*get_val(a) + v*v;
+        const double bed2 = get_val(traction)*get_val(traction) + u*u;
+        if (!(row2>0 && bed2>0)) return make_nan<T>();
+        norm = sqrt(row2)*sqrt(bed2);
+        if (scales) scales->push_back(norm);
+    }
+    if (!(norm>0) || !std::isfinite(norm)) return make_nan<T>();
     // Report in parts per million: the shared 0.1 residual gate then
     // requires a dimensionless backward error below 1e-7.
     return 1.e6*(a*traction + b*w)/norm;

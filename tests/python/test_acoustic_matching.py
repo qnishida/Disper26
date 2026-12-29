@@ -398,6 +398,65 @@ def test_slow_bed_derivatives(vs, t, dc, du, d2c):
     np.testing.assert_allclose(observed, [dc, du, d2c], rtol=1e-6, atol=1e-9)
 
 
+# The solid moves almost horizontally at the bed. The rounded roots below
+# avoid coupling this derivative test to the last ulp of the root search.
+# References use the unnormalized full-state determinant at 95 digits,
+# differentiated along the root with the other velocities and density fixed.
+@pytest.mark.parametrize("period,c,dc,du", [
+    (2.998068, 2.294707852971527, .45126822336288547, .28277178119564383),
+    (2.998151, 2.294738736848584, .4512755686893495, .2829307851311229),
+])
+def test_ad_near_bed_displacement_node(period, c, dc, du):
+    args = (*stack(.1, 1., 1.), 2*math.pi/period)
+    for root in (c, np.nextafter(c, 0.), np.nextafter(c, math.inf)):
+        kernels = raw.compute_kernels_ad_layer_cake(*args, root, "Rayleigh", "VTI")
+        # Changing sediment Vp moves A, C and F by 2*rho*Vp.
+        terms = [k for k in kernels if k.layer_index == 1 and k.parameter_name in ("A", "C", "F")]
+        actual = 2*1.9*2*np.sum([[k.d_c, k.d_U] for k in terms], axis=0)
+        np.testing.assert_allclose(actual, [dc, du], rtol=1e-7, atol=1e-10)
+
+
+@pytest.mark.filterwarnings("ignore:The bed residual check failed")
+def test_group_velocity_near_bed_displacement_node():
+    # Rounding can trigger the residual warning. The group speed must
+    # still agree at both ends of the verified interval for this mode.
+    s = d26.compute_dispersion(model(.1, 1., 1.), period=2.998102, outputs=SPEEDS)
+    assert s.diagnostics.mode_verified
+    assert s.phase_velocity == pytest.approx(2.294720504272967, abs=1e-12)
+    assert s.group_velocity == pytest.approx(1.5440696280156405, rel=1e-9)
+
+
+@pytest.mark.parametrize("period,c,hss,hsp,hpp", [
+    (2.998068, 2.294707852971527, -22.95554294187226, 3.7081336073075057, -1.5196879527684342),
+    (2.998151, 2.294738736848584, -22.952938489050588, 3.707268121329659, -1.5195725280149472),
+])
+def test_hessian_near_bed_displacement_node(period, c, hss, hsp, hpp):
+    args = (*stack(.1, 1., 1.), 2*math.pi/period, c)
+    direct = raw.compute_hessian_ad_layer_cake(*args, "Rayleigh")
+    variational = raw.compute_hessian_variational_ad_rayleigh_layer_cake(*args, use_analytical=True)
+    for result in (direct, variational):
+        np.testing.assert_allclose(result["hessian"][3:5, 3:5], [[hss, hsp], [hsp, hpp]],
+                                   rtol=1e-6, atol=1e-8)
+
+
+def test_group_kernel_near_bed_displacement_node():
+    m = model(.1, 1., 1.)
+    ocean, silt, crust = m.materials
+    grid = d26.create_grid_model([0., .1, .1, 1.1, 1.1, 13.1, 13.1],
+                                 [ocean, ocean, silt, silt, crust, crust, m.halfspace],
+                                 interpolation="stiffness")
+    # Tying the two endpoints reproduces a layer Vp perturbation. Requesting
+    # H/V also exercises the default layer kernel's switch to full AD.
+    for profile, indices in ((m, [4]), (grid, [7, 10])):
+        s = d26.compute_dispersion(profile, period=3., outputs=SPEEDS)
+        g = d26.compute_kernels(s, basis="velocity_iso", outputs=(*SPEEDS, "hv_ratio"))
+        du = g.gradients["group_velocity"][indices].sum()
+        np.testing.assert_allclose(du, .2864609175608872, rtol=1e-7, atol=1e-8)
+        curvature = d26.compute_frequency_curvature(s)
+        np.testing.assert_allclose(curvature.group_velocity_omega_derivative,
+                                   -.4096592081184003, rtol=1e-7, atol=1e-8)
+
+
 def test_tracking_and_direct_cowling_reference():
     m = model(6., .65)
     periods = [2., 3., 4., 2.]

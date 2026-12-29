@@ -713,17 +713,12 @@ std::vector<SensitivityKernel> computeSensitivityKernelsFullAD(
     omega_ad.value() = omega_val;
     omega_ad.derivatives() = Eigen::VectorXd::Zero(total_params);
     
-    // --- Pre-pass: collect normalization scale factors as double constants ---
-    // Mathematical basis: normalization terms cancel at F=0 (IFT / scale-invariance),
-    // so treating scale factors as constants in AD is exact (not an approximation).
-    std::vector<double> sFactors_vnorm;  // for IFT AD pass (VectorNorm)
-    std::vector<double> sFactors_vert;   // for group velocity (Vertical)
+    // The scale-recording path is independent of the requested normalization.
+    // Use one set of double constants for F_c, F_p, U and H/V at this root.
+    std::vector<double> gauge;
     calculateDispersionFunction<double>(layers, thicknesses, halfSpace,
         omega_val, root_c_double, type, NormalizationMode::VectorNorm,
-        nullptr, &sFactors_vnorm, nullptr);
-    calculateDispersionFunction<double>(layers, thicknesses, halfSpace,
-        omega_val, root_c_double, type, NormalizationMode::Vertical,
-        nullptr, &sFactors_vert, nullptr);
+        nullptr, &gauge, nullptr);
 
     // Idea 1: IFT — compute dF/dc analytically via 1D AutoDiff (T=double, 1 derivative).
     // Cheaper than the 2D NestedAD previously used; machine-precision accuracy.
@@ -752,7 +747,7 @@ std::vector<SensitivityKernel> computeSensitivityKernelsFullAD(
         size_t sIdx_d1 = 0;
         auto res_d1 = calculateDispersionFunction(l_d1, t_d1, h_d1, w_d, c_d, type,
                                                   NormalizationMode::Provided, no_sb_d1,
-                                                  &sFactors_vnorm, &sIdx_d1);
+                                                  &gauge, &sIdx_d1);
         dF_dc_double = res_d1(I24).derivatives()(0);
     }
 
@@ -770,7 +765,7 @@ std::vector<SensitivityKernel> computeSensitivityKernelsFullAD(
     Eigen::Matrix<OuterAD, 5, 1>* no_seabed = nullptr;
     auto res_ift = calculateDispersionFunction(l_ad, t_ad, h_ad, omega_ad, c_ad, type,
                                                NormalizationMode::Provided, no_seabed,
-                                               &sFactors_vnorm, &sIdx_ift);
+                                               &gauge, &sIdx_ift);
     OuterAD F_ad = res_ift(I24);
 
     // Apply IFT: dc/dp = -∂F/∂p / (∂F/∂c)
@@ -779,7 +774,7 @@ std::vector<SensitivityKernel> computeSensitivityKernelsFullAD(
     }
 
     // 2. Compute Group Velocity U(p) — nested AD for dc/dω (Idea 3 would remove this)
-    OuterAD U_ad = calculateGroupVelocityFullAD(l_ad, t_ad, h_ad, omega_ad, c_ad, type, &sFactors_vert);
+    OuterAD U_ad = calculateGroupVelocityFullAD(l_ad, t_ad, h_ad, omega_ad, c_ad, type, &gauge);
 
     // 3. H/V (if Rayleigh) — Idea 2: second OuterAD pass with c_ad now carrying correct dc/dp.
     // c_ad.derivatives() must be set before this call so that implicit c(p) sensitivity propagates
@@ -791,7 +786,7 @@ std::vector<SensitivityKernel> computeSensitivityKernelsFullAD(
         size_t sIdx_hv = 0;
         auto res_hv = calculateDispersionFunction(l_ad, t_ad, h_ad, omega_ad, c_ad, type,
                                                   NormalizationMode::Provided, &seabedState_ad,
-                                                  &sFactors_vert, &sIdx_hv);
+                                                  &gauge, &sIdx_hv);
         if (topIsLiquid) {
             HV_ad = calculateHVRatio(seabedState_ad);
         } else {
@@ -1292,6 +1287,46 @@ template<> struct NumTraits<ADComplex<autodiff::dual>> : NumTraits<double> {
 };
 } // namespace Eigen
 
+// Newton refinement for derivative evaluations only. Near a displacement
+// node the acoustic bed norm can change by orders of magnitude over the
+// difference step. Evaluate both residuals with the same scale in that case.
+inline std::pair<double,double> derivative_root_linearization(
+    const std::vector<PhysicalParameters<double>>& layers,
+    const std::vector<double>& thicknesses,
+    const PhysicalParameters<double>& halfspace,
+    double omega, double c, WaveType type
+) {
+    const bool acoustic = type == WaveType::Rayleigh && disper26::psv::fluid::acoustic_ocean(layers);
+    const double eps = c * 1e-7;
+    std::vector<double> gauge;
+    size_t index = 0;
+    const double f = calculateDispersionFunction<double>(
+        layers, thicknesses, halfspace, omega, c, type,
+        acoustic ? NormalizationMode::None : NormalizationMode::VectorNorm,
+        nullptr, acoustic ? &gauge : nullptr)(I24);
+    const double shifted = calculateDispersionFunction<double>(
+        layers, thicknesses, halfspace, omega, c + eps, type,
+        acoustic ? NormalizationMode::Provided : NormalizationMode::VectorNorm,
+        nullptr, acoustic ? &gauge : nullptr, acoustic ? &index : nullptr)(I24);
+    return {f, (shifted - f) / eps};
+}
+
+inline double polish_derivative_root(
+    const std::vector<PhysicalParameters<double>>& layers,
+    const std::vector<double>& thicknesses,
+    const PhysicalParameters<double>& halfspace,
+    double omega, double c, WaveType type, int iterations
+) {
+    for (int it = 0; it < iterations; ++it) {
+        const auto [f, df] = derivative_root_linearization(layers, thicknesses, halfspace, omega, c, type);
+        if (std::abs(df) < 1e-30) break;
+        const double step = f / df;
+        c -= step;
+        if (std::abs(step) < 1e-11) break;
+    }
+    return c;
+}
+
 // --- Hessian API ---
 inline HessianResult computePhaseVelocityHessianStable(
     const std::vector<PhysicalParameters<double>>& layers,
@@ -1305,18 +1340,8 @@ inline HessianResult computePhaseVelocityHessianStable(
     HessianResult result;
     const double omega_v = 2.0 * M_PI * freq;
     
-    auto f_double = [&](double cv) {
-        return calculateDispersionFunction<double>(layers, thicknesses, halfSpace, omega_v, cv, type, NormalizationMode::VectorNorm)(I24);
-    };
-    double c_root = root_c_double;
-    for(int it=0; it<15; ++it) {
-        double f0 = f_double(c_root), eps = c_root * 1e-7;
-        double df = (f_double(c_root + eps) - f0) / eps;
-        if(std::abs(df) < 1e-30) break;
-        double step = f0 / df;
-        c_root -= step;
-        if(std::abs(step) < 1e-11) break;
-    }
+    const double c_root = polish_derivative_root(
+        layers, thicknesses, halfSpace, omega_v, root_c_double, type, 15);
     
     using AD = HessianAD<MAX_AD_PARAMS>;
     int npl = (mode == SensitivityMode::VTI) ? 6 : 3;
@@ -4386,20 +4411,8 @@ inline HessianResult computePhaseVelocityHessianWeakFormRayleigh(
     HessianResult result;
     const double omega = 2.0 * M_PI * freq;
 
-    // Newton polish (same as Full AD version)
-    auto f_double = [&](double cv) {
-        return calculateDispersionFunction<double>(layers, thicknesses, halfSpace,
-            omega, cv, WaveType::Rayleigh, NormalizationMode::VectorNorm)(I24);
-    };
-    double c_root = root_c_double;
-    for(int it=0; it<15; ++it) {
-        double f0 = f_double(c_root), eps = c_root * 1e-7;
-        double df = (f_double(c_root + eps) - f0) / eps;
-        if(std::abs(df) < 1e-30) break;
-        double step = f0 / df;
-        c_root -= step;
-        if(std::abs(step) < 1e-11) break;
-    }
+    const double c_root = polish_derivative_root(
+        layers, thicknesses, halfSpace, omega, root_c_double, WaveType::Rayleigh, 15);
 
     int npl = (mode == SensitivityMode::Isotropic) ? 3 : 6;
     int num_params = ((int)layers.size() + 1) * npl;
@@ -5056,19 +5069,8 @@ inline std::vector<SensitivityKernel> computeSensitivityKernelsWeakFormRayleigh(
     }
     const double omega = 2.0 * M_PI * freq;
     
-    // Newton polish
-    auto f_double = [&](double cv) {
-        return calculateDispersionFunction<double>(layers, thicknesses, halfSpace,
-            omega, cv, WaveType::Rayleigh, NormalizationMode::VectorNorm)(I24);
-    };
-    double c_root = root_c_double;
-    for(int it=0; it<10; ++it) {
-        double f0 = f_double(c_root), eps = c_root * 1e-7;
-        double df = (f_double(c_root + eps) - f0) / eps;
-        if(std::abs(df) < 1e-30) break;
-        double step = f0 / df; c_root -= step;
-        if(std::abs(step) < 1e-11) break;
-    }
+    const double c_root = polish_derivative_root(
+        layers, thicknesses, halfSpace, omega, root_c_double, WaveType::Rayleigh, 10);
 
     int npl = (mode == SensitivityMode::Isotropic) ? 3 : 6;
     int num_layers = (int)layers.size();
@@ -5620,9 +5622,8 @@ inline double polish_grid_kernel_root(
     double c_root = c_guess;
     bool root_polish_finite = std::isfinite(c_root) && c_root > 0.0;
     for (int it = 0; it < 15; ++it) {
-        const double f0 = f_double(c_root);
-        const double epsn = c_root * 1e-7;
-        const double df = (f_double(c_root + epsn) - f0) / epsn;
+        const auto [f0, df] = derivative_root_linearization(
+            layers, thicknesses, halfspace, omega, c_root, type);
         if (!std::isfinite(f0) || !std::isfinite(df) ||
             std::abs(df) < 1e-30) {
             root_polish_finite = false;
@@ -5706,6 +5707,12 @@ void compute_grid_level_kernels(
     ADS c_ad; c_ad.value() = c_root; c_ad.derivatives() = Eigen::VectorXd::Zero(num_vars);
     ADS omega_ad; omega_ad.value() = omega; omega_ad.derivatives() = Eigen::VectorXd::Zero(num_vars);
 
+    std::vector<double> gauge;
+    calculateDispersionFunction(
+        layers_dbl, thicknesses_dbl, halfspace_dbl, omega, c_root, type,
+        active_spherical_depth ? NormalizationMode::VectorNorm : NormalizationMode::Vertical,
+        static_cast<Eigen::Matrix<double, 5, 1>*>(nullptr), &gauge);
+
     if (type == WaveType::Love) {
         // Preserve the established secular-function AD kernel whenever it is
         // finite.  At shallow short-period Love points its absolute
@@ -5713,12 +5720,6 @@ void compute_grid_level_kernels(
         // variational gradient as a fallback.
         // Pin the gauge once, then take both F_p and F_c on it: the parameter
         // pass by AD as before, and F_c by AD too (see exact_dF_dc).
-        std::vector<double> gauge;
-        calculateDispersionFunction(
-            layers_dbl, thicknesses_dbl, halfspace_dbl, omega, c_root, type,
-            active_spherical_depth ? NormalizationMode::VectorNorm : NormalizationMode::Vertical,
-            static_cast<Eigen::Matrix<double, 5, 1>*>(nullptr), &gauge);
-
         Eigen::Matrix<ADS, 5, 1> seabedState_ad; seabedState_ad.setZero();
         size_t sIdx_ad = 0;
         auto Y_all_ad = calculateDispersionFunction(
@@ -5764,13 +5765,6 @@ void compute_grid_level_kernels(
             dc_out += g_physical(n_physical + 5) * halfspace_ad.c66.derivatives();
         }
     } else {
-
-        // Same gauge pinning and exact F_c as the Love branch above.
-        std::vector<double> gauge;
-        calculateDispersionFunction(
-            layers_dbl, thicknesses_dbl, halfspace_dbl, omega, c_root, type,
-            active_spherical_depth ? NormalizationMode::VectorNorm : NormalizationMode::Vertical,
-            static_cast<Eigen::Matrix<double, 5, 1>*>(nullptr), &gauge);
 
         Eigen::Matrix<ADS, 5, 1> seabedState_ad; seabedState_ad.setZero();
         size_t sIdx_ad = 0;
@@ -5824,7 +5818,10 @@ void compute_grid_level_kernels(
             // exactly for about the cost of the double evaluation it replaces.
             // This is the branch fluid models take -- the variational U kernel
             // is gated off for them -- so it is their only route.
-            ADS U_ad = calculateGroupVelocityFullAD(layers_ad, thicknesses_ad, halfspace_ad, omega_ad, c_ad, type);
+            auto* group_gauge = type == WaveType::Rayleigh &&
+                disper26::psv::fluid::acoustic_ocean(layers_dbl) ? &gauge : nullptr;
+            ADS U_ad = calculateGroupVelocityFullAD(layers_ad, thicknesses_ad, halfspace_ad,
+                omega_ad, c_ad, type, group_gauge);
             Eigen::VectorXd dU_direct = U_ad.derivatives();
 
             std::vector<PhysicalParameters<ScalarADc>> layers_c;
@@ -5836,7 +5833,7 @@ void compute_grid_level_kernels(
             ScalarADc U_c = calculateGroupVelocityFullAD(
                 layers_c, thick_c, to_dc_params(halfspace_dbl),
                 make_ad_seeded<ScalarADc>(omega, 1),
-                make_ad_seeded<ScalarADc>(c_root, 1, 0), type);
+                make_ad_seeded<ScalarADc>(c_root, 1, 0), type, group_gauge);
             double dU_dc = U_c.derivatives()(0);
             dU_out = dU_direct + dU_dc * dc_out;
         }

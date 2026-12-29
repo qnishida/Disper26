@@ -2458,15 +2458,10 @@ py_computeDepthHessianColumnGrid(
                 layers_p, thick_p, hs_p, omega, type, refinement_level,
                 *phase_velocity_roots);
         } else {
-            auto f_double = [&](double cv) {
-                return calculateDispersionFunction<double>(
-                    layers_p, thick_p, hs_p, omega, cv, type,
-                    NormalizationMode::VectorNorm)(I24);
-            };
             double cr = c_root;
             for (int it = 0; it < 15; ++it) {
-                double f0 = f_double(cr), epsn = cr * 1e-7;
-                double df = (f_double(cr + epsn) - f0) / epsn;
+                const auto [f0, df] = derivative_root_linearization(
+                    layers_p, thick_p, hs_p, omega, cr, type);
                 if (!std::isfinite(f0) || !std::isfinite(df) ||
                     std::abs(df) < 1e-30) break;
                 double stp = f0 / df, cand = cr - stp;

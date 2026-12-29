@@ -128,9 +128,12 @@ Eigen::Matrix<T, 5, 1> calculateRayleighDispersion(
     // layers. In that case the unperturbed stack selects the equation.
     const int ocean = RawSurface ? 0 : (reference_ocean ? reference_ocean :
         disper26::psv::fluid::acoustic_ocean(layers));
-    // The matching equation uses its own differentiable norm. Use only
+    // The matching equation uses its own residual norm. Use only
     // positive solid scales to preserve orientation and avoid pivot poles.
     if (ocean && !sFactors) normMode = NormalizationMode::None;
+    // When refining a derivative root, record the same max-norm scales
+    // used in the search, so recording does not change the base residual.
+    const bool record_search_scale = ocean && sFactors && normMode == NormalizationMode::None;
 
     // 1. Initial Vector from Solid Half-Space
     Eigen::Matrix<T, 5, 1> Y = SolidPropagation::initial(halfSpaceParams, wave);
@@ -153,7 +156,7 @@ Eigen::Matrix<T, 5, 1> calculateRayleighDispersion(
             Y = B * Y;
 
             // --- Scaling / Normalization ---
-            if (sFactors) {
+            if (sFactors && !record_search_scale) {
                 // Hessian-compatible path: unified double-valued scaling
                 double scale = 1.0;
                 if (normMode == NormalizationMode::Provided && sIdx) {
@@ -173,10 +176,12 @@ Eigen::Matrix<T, 5, 1> calculateRayleighDispersion(
                     if(v > max_val) max_val = v;
                 }
                 // Reserve the full exponent range for the next solid.
+                double scale = 1.0;
                 if (max_val > (ocean ? 1.e-20 : 1.e10)) {
-                    double scale = 1.0 / max_val;
+                    scale = 1.0 / max_val;
                     Y = Y * T(scale);
                 }
+                if (record_search_scale) sFactors->push_back(scale);
             } else if (normMode == NormalizationMode::Vertical) {
                  // Propagate gradients through normalization (Y(0) = U)
                  T val = Y(0);
@@ -206,10 +211,9 @@ Eigen::Matrix<T, 5, 1> calculateRayleighDispersion(
             if (seabedState) *seabedState = Y;
 
             if (i+1 == ocean) {
-                // Provided gauges cover the solids only. The boundary row
-                // is normalized identically in the value and AD passes.
                 const T f = disper26::psv::fluid::acoustic_secular(
-                    layers, thicknesses, ocean, omega, k, Y(I14), Y(I24));
+                    layers, thicknesses, ocean, omega, k, Y(I14), Y(I24),
+                    sFactors, normMode == NormalizationMode::Provided ? sIdx : nullptr);
                 Y.setConstant(make_zero_like(omega));
                 Y(I24) = f;
                 return Y;
