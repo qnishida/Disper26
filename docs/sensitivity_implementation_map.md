@@ -126,7 +126,7 @@ requested thickness and interface contributions.
 
 ### Variational seabed compliance
 
-[`disper26py.compliance.compute_kernels_variational_layer_cake`](lowlevel_api.md#seabed-compliance)
+[`disper26.lowlevel.compliance.compute_kernels_variational_layer_cake`](lowlevel_api.md#seabed-compliance)
 uses the same frozen-displacement energy density as the solid part of
 the phase kernel. The input wavefield is normalized by the Lagrangian
 bed pressure $p_b=-T_{zz}$. Define $H_m=\mathcal G_m/p_b^2$,

@@ -5,10 +5,23 @@
 For routine dispersion, sensitivities and Hessians, use the high-level API
 (`disper26`) with a model or a stored solution. See the [practice examples](../examples/README.md).
 
-This guide uses the low-level API (`disper26py`), imported as `d26_lowlevel`,
-to inspect a mode count at a trial phase velocity, compare methods or supply
-roots for individual refinement levels. Its functions take material properties,
-thickness or depth arrays and the frequency or period for the calculation.
+Use `import disper26.lowlevel as ll` for explicit layers, frequencies and
+roots. Import the features you need with `from disper26.lowlevel import psv, sh`
+or `from disper26.lowlevel import compliance`. Each name below refers to
+the same function or type as in the original `disper26py` extension.
+
+| Import | Available operations |
+|---|---|
+| `ll` | `PhysicalParameters`, `create_isotropic_parameters`, `create_fluid_parameters`, `create_vti_layer_from_depth` |
+| `ll` | `search_roots`, `compute_mode_count`, `compute_group_velocity_ad`, `compute_hv_ratio` |
+| `psv` | `compute_layer_matrix_p_sv`, `compute_eigenfunctions_rayleigh` |
+| `sh` | `compute_layer_matrix_sh`, `compute_eigenfunctions_love` |
+| `compliance` | Experimental `compute_kernels_variational_layer_cake` for both seabed branches |
+
+The full extension remains available as `import disper26py as d26_lowlevel`.
+Use it for GRID, derivatives, energy integrals and additional diagnostics.
+You can pass low-level materials between both paths. The high-level
+`disper26.Material` is a separate type.
 Use `*_layer_cake` in new code. The corresponding `*_pancake` aliases retain
 their arguments and defaults.
 
@@ -44,20 +57,25 @@ Use `omega = 2π / period` and `freq = 1 / period`.
 
 ## 1. Prepare the inputs
 
+Supply the shallower depth first to `create_vti_layer_from_depth`.
+Python returns the absolute depth difference. Fortran uses
+`bottom_depth - top_depth`.
+
 ```python
 import math
 import numpy as np
+import disper26.lowlevel as ll
 import disper26py as d26_lowlevel
 
 # Isotropic material: create_isotropic_parameters(vs, vp, rho)
-layer_solid = d26_lowlevel.create_isotropic_parameters(3.2, 5.8, 2.6)
-half_space = d26_lowlevel.create_isotropic_parameters(4.5, 8.0, 3.3)
+layer_solid = ll.create_isotropic_parameters(3.2, 5.8, 2.6)
+half_space = ll.create_isotropic_parameters(4.5, 8.0, 3.3)
 
 # Fluid layer: create_fluid_parameters(vp, rho)
-ocean_water = d26_lowlevel.create_fluid_parameters(1.5, 1.0)
+ocean_water = ll.create_fluid_parameters(1.5, 1.0)
 
 # Arguments: A, C, F, L, N (GPa), density (g/cm³), top and bottom depth (km).
-vti_layer, thick = d26_lowlevel.create_vti_layer_from_depth(
+vti_layer, thick = ll.create_vti_layer_from_depth(
     20.0, 20.0, 8.0, 4.0, 4.0, 2.5, 0.0, 10.0
 )
 
@@ -71,7 +89,7 @@ rho = [2.5, 2.7, 2.9, 3.3, 3.4]
 alpha_v = [5.5, 6.0, 6.5, 8.0, 8.1]
 beta_v = [3.2, 3.5, 3.8, 4.5, 4.6]
 is_disc = [False, False, True, False, False]  # Shallow side at 30 km
-grid_params = [d26_lowlevel.create_isotropic_parameters(b, a, r)
+grid_params = [ll.create_isotropic_parameters(b, a, r)
                for b, a, r in zip(beta_v, alpha_v, rho)]
 # In this isotropic example, VPH = VPV and VSH = VSV.
 alpha_h = list(alpha_v)
@@ -83,15 +101,21 @@ eta = [1.0] * len(depth)
 
 ## 2. Roots and mode counts
 
+Use `"Rayleigh"` or `"Love"` and a positive `n_search`. In the four shared
+Python operations that accept a wave name, only `"Love"` and `"love"` select
+Love waves. Other spellings, including `"LOVE"`, select Rayleigh waves.
+Python's `search_roots` treats a nonpositive `n_search` as one interval.
+The low-level Fortran search rejects unknown wave names and nonpositive counts.
+
 ```python
 period_layer_cake = 5.0  # s
 omega = 2.0 * math.pi / period_layer_cake
 
 # The last four positional arguments are c_min, c_max, n_search and wave_type.
-roots_rayleigh = d26_lowlevel.search_roots(
+roots_rayleigh = ll.search_roots(
     layers, thicknesses, half_space, omega, 2.0, 4.4, 200, "Rayleigh"
 )
-roots_love = d26_lowlevel.search_roots(
+roots_love = ll.search_roots(
     layers, thicknesses, half_space, omega, 3.2, 4.4, 200, "Love"
 )
 if not roots_rayleigh or not roots_love:
@@ -102,7 +126,7 @@ c_love = roots_love[0]
 # Check the count jump across the fundamental root of this simple model.
 delta_rel = 3e-4  # Relative half-width used in the branch check
 for wave, cp in (("Rayleigh", c_rayleigh), ("Love", c_love)):
-    counts = [d26_lowlevel.compute_mode_count(
+    counts = [ll.compute_mode_count(
         layers, thicknesses, half_space, omega, cp * (1.0 + sign * delta_rel), wave
     ) for sign in (-1, 1)]
     assert counts == [0, 1], (wave, counts)
@@ -173,20 +197,39 @@ error `NaN`. See the [batch and single-period regression](../tests/python/test_p
 
 ## 4. Group velocity, H/V, eigenfunctions and energy integrals
 
+The ordinary Haskell matrices `compute_layer_matrix_p_sv` and
+`compute_layer_matrix_sh` propagate a state through a single elastic solid
+layer without background gravity. For Rayleigh dispersion with background
+gravity, use [`compute_dispersion_cowling_rayleigh`](public_api.md#direct-cowling-rayleigh-dispersion)
+in the high-level API.
+
+Use a positive phase velocity. Passing a fluid with zero shear stiffness
+can produce nonfinite entries. The second argument `dz` is a signed
+distance in km, positive upward. For a layer of thickness
+`h`, pass `h` to propagate from bottom to top and `-h` from top to bottom.
+The P-SV matrix acts on `[uz, szz, ur, szr]` and the SH matrix on `[uy, tyz]`.
+The [eigenfunction profiles](eigen_function.md) use depth positive downward.
+
 ```python
 # Group velocity from full AD
-U = d26_lowlevel.compute_group_velocity_ad(
+U = ll.compute_group_velocity_ad(
     layers, thicknesses, half_space, omega, c_rayleigh, "Rayleigh"
 )
 
 # Signed ellipticity y3/y1, evaluated on the solid side of a fluid-loaded seabed
-hv = d26_lowlevel.compute_hv_ratio(
+hv = ll.compute_hv_ratio(
     layers, thicknesses, half_space, omega, c_rayleigh, "Rayleigh"
 )
 
-# Rayleigh fields: ur, uz, szr, szz. Love fields: uy, tyz.
+from disper26.lowlevel import psv, sh
+
+# Upward propagation through the solid layer
+matrix_psv = psv.compute_layer_matrix_p_sv(layers[0], thicknesses[0], omega, c_rayleigh)
+matrix_sh = sh.compute_layer_matrix_sh(layers[0], thicknesses[0], omega, c_love)
+
 # Pass the subdivision count as a positional argument.
-ef_rayleigh = d26_lowlevel.compute_eigenfunctions_rayleigh(
+ef_love = sh.compute_eigenfunctions_love(layers, thicknesses, half_space, omega, c_love, 50)
+ef_rayleigh = psv.compute_eigenfunctions_rayleigh(
     layers, thicknesses, half_space, omega, c_rayleigh, 50
 )
 
@@ -242,9 +285,11 @@ The existing Love-wave and unrequested-output availability rules still apply.
 
 ### Seabed compliance
 
-Use `disper26py.compliance.compute_kernels_variational_layer_cake` for both
-wave types. The original `disper26py.compute_compliance_kernels_variational_layer_cake`
-remains callable with the same arguments, defaults and results.
+The experimental `disper26.lowlevel.compliance` module re-exports
+`disper26py.compliance.compute_kernels_variational_layer_cake`.
+The original `disper26py.compute_compliance_kernels_variational_layer_cake`
+also retains its arguments, defaults and results. Both branches use zero
+solid gravity.
 
 Use one fixed compressible ocean over flat isotropic solids. The solid
 parameters are independent Vs, Vp and density. Positive displacement is
@@ -255,21 +300,22 @@ m/Pa and 1/Pa.
 
 ```python
 import math
-import disper26py as d26_lowlevel
+import disper26.lowlevel as ll
+from disper26.lowlevel import compliance
 
-sea = d26_lowlevel.create_fluid_parameters(1.5, 1.03, gravity=0.00980665)
-crust = d26_lowlevel.create_isotropic_parameters(3.2, 5.8, 2.7)
-mantle = d26_lowlevel.create_isotropic_parameters(4.5, 8.0, 3.3)
-compliance = d26_lowlevel.compliance.compute_kernels_variational_layer_cake(
+sea = ll.create_fluid_parameters(1.5, 1.03, gravity=0.00980665)
+crust = ll.create_isotropic_parameters(3.2, 5.8, 2.7)
+mantle = ll.create_isotropic_parameters(4.5, 8.0, 3.3)
+external = compliance.compute_kernels_variational_layer_cake(
     [sea, crust], [3., 20.], mantle, 2*math.pi/100,
     branch="external_gravity", depths=[0., 10., 20., 30.])
-print(compliance["dp_ratio"], compliance["diagnostics"]["mode"])
-print(compliance["layer_kernels"]["dp_ratio"])
+print(external["dp_ratio"], external["diagnostics"]["mode"])
+print(external["layer_kernels"]["dp_ratio"])
 
-water0 = d26_lowlevel.create_fluid_parameters(1.5, 1.03)
+water0 = ll.create_fluid_parameters(1.5, 1.03)
 args0 = ([water0, crust], [3., 20.], mantle, 2*math.pi/10)
-speed = d26_lowlevel.search_roots(*args0, 2.5, 3., 500, "Rayleigh")[0]
-rayleigh = d26_lowlevel.compliance.compute_kernels_variational_layer_cake(
+speed = ll.search_roots(*args0, 2.5, 3., 500, "Rayleigh")[0]
+rayleigh = compliance.compute_kernels_variational_layer_cake(
     *args0, branch="rayleigh", phase_velocity=speed, depths=[0., 10., 20., 30.])
 print(rayleigh["dp_ratio"])
 ```

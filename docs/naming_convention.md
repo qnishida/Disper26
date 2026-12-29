@@ -2,9 +2,11 @@
 
 [Japanese edition](../docs_jp/naming_convention.md)
 
-In Python documentation, use **high-level API** (`disper26`) and **low-level API**
-(`disper26py`). Code examples use `import disper26 as d26` for the high-level
-API and `import disper26py as d26_lowlevel` for the low-level API.
+Use `import disper26 as d26` for the **high-level API**. For the **low-level API**,
+use `import disper26.lowlevel as ll` for shared operations and
+`from disper26.lowlevel import psv, sh` for wave-specific functions.
+Use `import disper26py as d26_lowlevel` when the example needs additional
+extension functions. The [low-level guide](lowlevel_api.md) lists the groups.
 
 ## 1. Function names
 
@@ -16,8 +18,11 @@ The slots follow the order in the historical name
 `compute_phase_velocity_hessian_weakform_rayleigh_grid_reduced`.
 
 In a feature module, the module name identifies the feature. For example,
-`disper26py.compliance.compute_kernels_variational_layer_cake` retains the
+`disper26.lowlevel.compliance.compute_kernels_variational_layer_cake` retains the
 quantity, method and model tokens. The `branch` argument selects the wave.
+Re-export existing functions under their exact names, including wave suffixes.
+Fortran uses `disper26_api` for the high-level interface and `disper26_lowlevel`
+for the procedures also available from `disper26`.
 
 ## 2. Vocabulary
 

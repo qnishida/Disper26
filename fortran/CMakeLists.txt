@@ -1,4 +1,4 @@
-add_library(disper26_fortran STATIC disper26.f90 disper26_api.f90)
+add_library(disper26_fortran STATIC disper26.f90 disper26_lowlevel.f90 disper26_api.f90)
 add_library(disper26::fortran ALIAS disper26_fortran)
 set_target_properties(disper26_fortran PROPERTIES
     EXPORT_NAME fortran
@@ -24,8 +24,11 @@ target_compile_options(test_fortran_reference PRIVATE ${DISPER26_MATH_FLAGS})
 target_link_libraries(test_fortran_reference PRIVATE Eigen3::Eigen disper26_autodiff_headers)
 add_executable(test_fortran_interface ../tests/test_fortran_interface.f90)
 target_link_libraries(test_fortran_interface PRIVATE disper26_fortran)
+add_executable(test_fortran_lowlevel ../tests/test_fortran_lowlevel.f90)
+target_link_libraries(test_fortran_lowlevel PRIVATE disper26_fortran)
 if(CMAKE_Fortran_COMPILER_ID STREQUAL "GNU")
     target_compile_options(test_fortran_interface PRIVATE -fcheck=all -fbacktrace)
+    target_compile_options(test_fortran_lowlevel PRIVATE -fcheck=all -fbacktrace)
 endif()
 add_executable(test_c_interface ../tests/test_c_interface.cpp)
 target_link_libraries(test_c_interface PRIVATE disper26_c)
@@ -35,6 +38,7 @@ add_test(NAME fortran_reference COMMAND test_fortran_reference ${reference_file}
 set_tests_properties(fortran_reference PROPERTIES FIXTURES_SETUP fortran_reference)
 add_test(NAME fortran_interface COMMAND test_fortran_interface ${reference_file})
 set_tests_properties(fortran_interface PROPERTIES FIXTURES_REQUIRED fortran_reference)
+add_test(NAME fortran_lowlevel COMMAND test_fortran_lowlevel)
 add_test(NAME fortran_c_buffers COMMAND test_c_interface)
 add_test(NAME fortran_example COMMAND disper26_fortran_example)
 

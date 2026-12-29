@@ -6,12 +6,13 @@ Python では、モデル作成から分散・感度・Hessian の計算まで�
 球面の弾性定数補間 GRID で地球平坦化変換（EFT）を含む界面微分を求める場合も同じである。
 高水準 API の例では `import disper26 as d26` を使う。[練習例](../example_jp/README.md)を参照。
 
-細分化レベルごとの根を自分で渡す場合や、計算法ごとの結果を直接比較する場合は、
-低水準 API（`disper26py`）を使う。低水準 API の例での表記は `import disper26py as d26_lowlevel` である。
-配布パッケージ `disper26py` をインストールすると、両方の API が使える。詳しくは[低水準 API 利用ガイド](lowlevel_api.md)を参照。
+層や根を直接指定する場合は [`disper26.lowlevel`](lowlevel_api.md) と機能別の
+`psv`、`sh`、`compliance` を使う。手法別の微分や細分化レベルごとの指定には
+従来の拡張モジュール `disper26py` を使う。配布パッケージ `disper26py` を
+インストールすると、すべての入口が利用できる。
 
 高水準 API は C++ の `disper26::api`、C の `api_c.h`、Fortran の `disper26_api` と同じ C++ 実装を使う。
-従来の Fortran `disper26` も互換 API として引き続き利用できる。
+Fortran の低水準 API は [`disper26_lowlevel`](#fortran-lowlevel) を参照。
 
 ## モデル → 解 → 必要な計算
 
@@ -67,7 +68,7 @@ GRIDは `interpolation="stiffness"` または `"velocity"` が必須。同じノ
 一様な海水層と等方固体からなる平面 GRID では、弾性定数補間と速度補間の両方で
 海水層の重力を保持する。海底には同じ深さのノードを 2 つ設け、海水と固体を区別する。
 海底の D/P と固体物性に対する感度は低水準 API の
-[`disper26py.compliance`](lowlevel_api.md#seabed-compliance) で求める。
+実験的機能 [`disper26.lowlevel.compliance`](lowlevel_api.md#seabed-compliance) で求める。
 
 ### 数値計算のオプション
 
@@ -795,7 +796,7 @@ Cは `api_c.h` の `d26_api_*` を使用する。`d26_api_create_model` は深�
 呼び出し側のバッファに入り、グローバル状態を使わない。戻り値の成功と数値収束は
 別であり、成功時にも結果の診断を確認する。
 
-Fortranは `use disper26_api` と `disper26_fortran` targetを使用する。
+Fortran では `use disper26_api` と CMake ターゲット `disper26::fortran` を使う。
 モデル・解・結果は派生型で、各演算に `status` を渡す。C++/C/Pythonの添字は0始まり、
 Fortran の配列・曲線解・パラメータ・界面・ノードの添字は1始まりである。
 モード番号、細分化レベル、`capability.0.operation` などの生のフィールド名は全言語で0始まり。
@@ -804,6 +805,30 @@ Fortran の配列・曲線解・パラメータ・界面・ノードの添字は
 構築例は `call create_model(depths, "layer_cake", model_out, status, vs=vs, vp=vp, rho=rho)`。
 GRIDでは `interpolation="stiffness"` または `"velocity"` を追加する。
 使用例と代入・寿命の検証は [Fortran の回帰テスト](../tests/test_api_fortran.f90)を参照。
+
+<a id="fortran-lowlevel"></a>
+
+### Fortran の低水準 API
+
+同じ CMake ターゲットにリンクし、`use disper26_lowlevel` で従来の `use disper26` と
+同じ平面モデル用の手続きを利用できる。両モジュールは物性型 `physical_parameters`、
+根探索、群速度、H/V、GRID 分散計算、整数のステータスコードを共有する。
+高水準側は `material` と `api_status` を使う。同名のコンストラクターを併用する例では、
+低水準側の関数を手元で `make_layer` と改名し、高水準側のサブルーチン名をそのまま使う。
+
+```fortran
+use disper26_api, only: material, api_status, create_isotropic_parameters
+use disper26_lowlevel, only: c_double, physical_parameters, make_layer => create_isotropic_parameters
+implicit none
+type(material) :: solid
+type(api_status) :: status
+type(physical_parameters) :: layer
+layer = make_layer(3.2_c_double, 5.8_c_double, 2.6_c_double)
+call create_isotropic_parameters(3.2_c_double, 5.8_c_double, 2.6_c_double, solid, status)
+```
+
+[併用テスト](../tests/test_fortran_lowlevel.f90)では、新旧の低水準モジュール間で
+物性を受け渡し、角周波数（rad/s）を指定して根探索の結果を照合している。
 
 ## 実装と検証
 

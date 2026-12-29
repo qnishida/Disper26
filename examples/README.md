@@ -134,7 +134,7 @@ python -m examples.seabed_compliance
 0.8 km of sediment, 12 km of crust and a mantle halfspace. It follows
 the external gravity wave at 100 s with gravity in the water only. For
 the Rayleigh wave at 10 s it finds a coupled root with gravity turned off.
-Both calls use [disper26py.compliance](../docs/lowlevel_api.md#seabed-compliance).
+Both calls use the experimental [disper26.lowlevel.compliance](../docs/lowlevel_api.md#seabed-compliance) module.
 
 The example prints signed D/P and its derivative with respect to Vs at
 fixed Vp and density. The rows at 0.8 and 12.8 km below the bed appear

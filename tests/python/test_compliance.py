@@ -394,14 +394,16 @@ def test_shallow_gravity_mode_certificate():
 
 @pytest.mark.parametrize("gravity,period", [(G, 100.), (0., 10.)])
 def test_compliance_module_and_legacy_spelling(gravity, period):
+    from disper26.lowlevel import compliance
     from disper26py.compliance import compute_kernels_variational_layer_cake
-    assert compute_kernels_variational_layer_cake is COMPUTE
+    compute = compliance.compute_kernels_variational_layer_cake
+    assert compute is compute_kernels_variational_layer_cake is COMPUTE
     original = dp.compute_compliance_kernels_variational_layer_cake
     args = (*stack(gravity), 2*math.pi/period)
     options = dict(branch="external_gravity") if gravity else dict(
         branch="rayleigh", phase_velocity=dp.search_roots(*args, 2.5, 3., 500, "Rayleigh")[0])
-    for depths in ({}, {"depths": [0., 20., 30.]}):
-        new = COMPUTE(*args, **options, **depths)
+    for depths in ({}, {"depths": np.array([0., 20., 30.])}):
+        new = compute(*args, **options, **depths)
         old = original(*args, **options, **depths)
         assert new.keys() == old.keys()
         for key in new:
@@ -411,7 +413,7 @@ def test_compliance_module_and_legacy_spelling(gravity, period):
                     np.testing.assert_array_equal(new[key][observable], old[key][observable])
             else:
                 assert new[key] == old[key]
-    for call in (COMPUTE, original):
+    for call in (compute, original):
         with pytest.raises(TypeError):
             call(*args, options["branch"])
         with pytest.raises(ValueError, match="Depths"):

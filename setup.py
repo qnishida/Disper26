@@ -57,7 +57,11 @@ setup(
         "paper": ["scipy>=1.6", "matplotlib"],
         "test": ["pytest", "mpmath"],
     },
-    package_data={"disper26": ["py.typed", "*.pyi"], "disper26.data": ["*.csv"]},
+    package_data={
+        "disper26": ["py.typed", "*.pyi"],
+        "disper26.lowlevel": ["*.pyi"],
+        "disper26.data": ["*.csv"],
+    },
     install_requires=["numpy>=1.20"],
     zip_safe=False,
     python_requires=">=3.8",

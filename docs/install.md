@@ -77,7 +77,8 @@ For a CMake client, enable C++ in the client project, call
 `find_package(Disper26 CONFIG REQUIRED)` and link `disper26::api`. This
 target provides the headers, C++17 requirement and thread dependency. With
 Fortran enabled in the Disper26 build, `disper26::fortran` adds the Fortran
-modules and libraries. Build the [external examples](../examples/native/CMakeLists.txt)
+modules and libraries for `use disper26_api`, `use disper26_lowlevel` and
+the original `use disper26`. Build the [external examples](../examples/native/CMakeLists.txt)
 against the installed package:
 
 ```bash
@@ -134,9 +135,9 @@ path explicitly. For non-interactive Conda commands, use
 `conda run -n ENV_NAME python ...`, replacing `ENV_NAME` with your environment
 name. Python 3.8+ is supported; 3.12 above is an example choice.
 
-Installing the `disper26py` distribution provides both the high-level API
-(`disper26`) for routine calculations and the low-level API (`disper26py`)
-for method-specific calls.
+Installing the `disper26py` distribution provides the high-level API
+(`disper26`), the [low-level feature modules](lowlevel_api.md)
+(`disper26.lowlevel`) and the full `disper26py` extension in one installation.
 
 The Python build uses CMake and the same compiler/header discovery as the C++
 build. `pyproject.toml` declares setuptools, wheel, CMake, and pybind11 as build

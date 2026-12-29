@@ -1,26 +1,27 @@
 """Signed seabed D/P and its sensitivity to sediment shear speed."""
 import math
 
-import disper26py as dp
+import disper26.lowlevel as ll
+from disper26.lowlevel import compliance
 
 
 def run(sediment_vs=0.65):
     """Use the same bed for a 100 s external wave and a 10 s Rayleigh wave."""
-    sediment = dp.create_isotropic_parameters(sediment_vs, 2.0, 1.9)
-    crust = dp.create_isotropic_parameters(3.2, 5.8, 2.7)
-    mantle = dp.create_isotropic_parameters(4.5, 8.0, 3.3)
+    sediment = ll.create_isotropic_parameters(sediment_vs, 2.0, 1.9)
+    crust = ll.create_isotropic_parameters(3.2, 5.8, 2.7)
+    mantle = ll.create_isotropic_parameters(4.5, 8.0, 3.3)
     thicknesses = [3.0, 0.8, 12.0]  # Water, sediment and crust in km.
     depths = [0.0, 0.4, 0.8, 4.0, 12.8, 20.0]  # Below the seabed.
-    compute = dp.compliance.compute_kernels_variational_layer_cake
+    compute = compliance.compute_kernels_variational_layer_cake
 
-    water = dp.create_fluid_parameters(1.5, 1.03, gravity=0.00980665)
+    water = ll.create_fluid_parameters(1.5, 1.03, gravity=0.00980665)
     external = compute([water, sediment, crust], thicknesses, mantle, 2*math.pi/100,
                        branch="external_gravity", depths=depths)
 
     # Use the coupled acoustic root for this model and frequency.
-    acoustic = dp.create_fluid_parameters(1.5, 1.03)
+    acoustic = ll.create_fluid_parameters(1.5, 1.03)
     args = ([acoustic, sediment, crust], thicknesses, mantle, 2*math.pi/10)
-    speed, = dp.search_roots(*args, 2.5, 3.0, 500, "Rayleigh")
+    speed, = ll.search_roots(*args, 2.5, 3.0, 500, "Rayleigh")
     rayleigh = compute(*args, branch="rayleigh", phase_velocity=speed, depths=depths)
     return external, rayleigh
 

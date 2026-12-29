@@ -1,13 +1,26 @@
-# 低水準APIによる検算・詳細診断（disper26py）
+# 低水準 API による検算・詳細診断
 
 [English edition](../docs/lowlevel_api.md)
 
 通常の分散・感度・Hessian は、高水準 API（`disper26`）でモデルや計算済みの解を渡して求めます。
 手順は[練習例](../example_jp/README.md)を参照してください。
 
-このガイドでは低水準 API（`disper26py`）を `d26_lowlevel` としてインポートします。
-指定した位相速度でモードカウントを調べる、手法別の出力を比較する、細分化レベルごとの根を自分で渡す、といった使い方を扱います。
-各関数には `disper26py.PhysicalParameters`、厚さ・深さの配列、周期や周波数などを直接渡します。
+層や周波数、根を直接指定するには `import disper26.lowlevel as ll` を使います。
+必要な機能を `from disper26.lowlevel import psv, sh` や
+`from disper26.lowlevel import compliance` で読み込みます。
+次の関数と型は、従来の `disper26py` から呼び出すものと同じです。
+
+| 読み込み先 | 利用できる型・関数 |
+|---|---|
+| `ll` | `PhysicalParameters`、`create_isotropic_parameters`、`create_fluid_parameters`、`create_vti_layer_from_depth` |
+| `ll` | `search_roots`、`compute_mode_count`、`compute_group_velocity_ad`、`compute_hv_ratio` |
+| `psv` | `compute_layer_matrix_p_sv`、`compute_eigenfunctions_rayleigh` |
+| `sh` | `compute_layer_matrix_sh`、`compute_eigenfunctions_love` |
+| `compliance` | 実験的な海底コンプライアンス計算 `compute_kernels_variational_layer_cake`（両分枝） |
+
+従来の全機能は `import disper26py as d26_lowlevel` で利用できます。
+GRID、微分、エネルギー積分、詳細診断にはこちらを使います。
+新旧の低水準 API の間で物性型をそのまま渡せます。高水準の `disper26.Material` は別の型です。
 層モデルの正式名は `layer_cake` です。新規コードでは `*_layer_cake` を使います。
 従来の別名 `*_pancake` でも引数・既定値・計算結果は同じです。
 
@@ -43,21 +56,25 @@ VTI固体を水平に伝播するS波では、`beta_v`（$V_{SV}=\sqrt{c_{44}/\r
 
 ## 1. 入力の準備
 
+`create_vti_layer_from_depth` には浅い方の深さを先に渡します。
+層厚は Python では深さの差の絶対値、Fortran では `bottom_depth - top_depth` です。
+
 ```python
 import math
 import numpy as np
+import disper26.lowlevel as ll
 import disper26py as d26_lowlevel
 
 # 1. 等方性媒質: create_isotropic_parameters(vs, vp, rho)
-layer_solid = d26_lowlevel.create_isotropic_parameters(3.2, 5.8, 2.6)
-half_space = d26_lowlevel.create_isotropic_parameters(4.5, 8.0, 3.3)
+layer_solid = ll.create_isotropic_parameters(3.2, 5.8, 2.6)
+half_space = ll.create_isotropic_parameters(4.5, 8.0, 3.3)
 
 # 2. 流体/海水層: create_fluid_parameters(vp, rho)
-ocean_water = d26_lowlevel.create_fluid_parameters(1.5, 1.0)
+ocean_water = ll.create_fluid_parameters(1.5, 1.0)
 
 # 3. VTI弾性層: create_vti_layer_from_depth(A, C, F, L, N, rho, top_depth, bottom_depth)
 # 戻り値: (PhysicalParameters, thickness)
-vti_layer, thick = d26_lowlevel.create_vti_layer_from_depth(
+vti_layer, thick = ll.create_vti_layer_from_depth(
     20.0, 20.0, 8.0, 4.0, 4.0, 2.5, 0.0, 10.0
 )
 
@@ -71,7 +88,7 @@ rho = [2.5, 2.7, 2.9, 3.3, 3.4]
 alpha_v = [5.5, 6.0, 6.5, 8.0, 8.1]
 beta_v = [3.2, 3.5, 3.8, 4.5, 4.6]
 is_disc = [False, False, True, False, False]  # 30 kmの浅い側をTrueにする
-grid_params = [d26_lowlevel.create_isotropic_parameters(b, a, r)
+grid_params = [ll.create_isotropic_parameters(b, a, r)
                for b, a, r in zip(beta_v, alpha_v, rho)]
 # 速度補間API用のVTI配列。この例は等方性なので VPH = VPV、VSH = VSV
 alpha_h = list(alpha_v)
@@ -85,15 +102,21 @@ eta = [1.0] * len(depth)
 
 ## 2. 根探索とモードカウント
 
+波種には `"Rayleigh"` または `"Love"` を、`n_search` には正の整数を指定します。
+Python の共通関数で波種を受け取る4関数は、`"Love"` と `"love"` のときだけ Love 波を計算します。
+`"LOVE"` を含むその他の文字列は Rayleigh 波として扱います。
+Python の `search_roots` は `n_search` がゼロ以下のとき探索区間を1つとします。
+Fortran の低水準の根探索では、未定義の波種やゼロ以下の探索区間数はエラーになります。
+
 ```python
 period_layer_cake = 5.0  # s
 omega = 2.0 * math.pi / period_layer_cake
 
 # 根探索の末尾4引数は c_min, c_max, n_search, wave_type (位置引数)
-roots_rayleigh = d26_lowlevel.search_roots(
+roots_rayleigh = ll.search_roots(
     layers, thicknesses, half_space, omega, 2.0, 4.4, 200, "Rayleigh"
 )
-roots_love = d26_lowlevel.search_roots(
+roots_love = ll.search_roots(
     layers, thicknesses, half_space, omega, 3.2, 4.4, 200, "Love"
 )
 if not roots_rayleigh or not roots_love:
@@ -104,7 +127,7 @@ c_love = roots_love[0]
 # 根の両側のカウントからモードブランチ（mode branch）を確認（この例では基本モード）
 delta_rel = 3e-4  # 根の両側を調べる相対窓幅
 for wave, cp in (("Rayleigh", c_rayleigh), ("Love", c_love)):
-    counts = [d26_lowlevel.compute_mode_count(
+    counts = [ll.compute_mode_count(
         layers, thicknesses, half_space, omega, cp * (1.0 + sign * delta_rel), wave
     ) for sign in (-1, 1)]
     assert counts == [0, 1], (wave, counts)
@@ -165,21 +188,38 @@ Layer-cakeの `branch=0` は初回・再探索時の速度順の基本モード�
 
 ## 4. 群速度・H/V比・固有関数・エネルギー積分
 
+`compute_layer_matrix_p_sv` と `compute_layer_matrix_sh` は、背景重力を含まない
+弾性固体の単層伝播行列（通常の Haskell 行列）を返します。
+背景重力を含めて Rayleigh 波の分散を直接計算するには、高水準 API の
+[`compute_dispersion_cowling_rayleigh`](public_api.md#cowling-近似による-rayleigh-波の直接計算) を使います。
+
+位相速度には正の値を指定します。せん断剛性がゼロの流体を渡すと、行列の要素が
+非有限値になることがあります。第2引数 `dz` は上向きを正とする符号付き距離（km）です。
+層厚が `h` のとき、下面から上面へ伝播させるには `h`、上面から下面へは `-h` を指定します。
+状態ベクトルの順序は P-SV が `[uz, szz, ur, szr]`、SH が `[uy, tyz]` です。
+[固有関数](../docs/eigen_function.md)の出力中の深さは下向きを正とします。
+
 ```python
 # 1. 群速度 U (Full AD による厳密微分)
-U = d26_lowlevel.compute_group_velocity_ad(
+U = ll.compute_group_velocity_ad(
     layers, thicknesses, half_space, omega, c_rayleigh, "Rayleigh"
 )
 
 # 2. H/V比 (符号付き楕円率 y3/y1)
 # ※流体層が存在する場合は、自動的に海底面 (固体表面) で評価されます
-hv = d26_lowlevel.compute_hv_ratio(
+hv = ll.compute_hv_ratio(
     layers, thicknesses, half_space, omega, c_rayleigh, "Rayleigh"
 )
 
-# 3. 固有関数 (Rayleigh: ur, uz, szr, szz / Love: uy, tyz)
-# 分割数は位置引数で渡す
-ef_rayleigh = d26_lowlevel.compute_eigenfunctions_rayleigh(
+from disper26.lowlevel import psv, sh
+
+# 3. 固体層の下面から上面への伝播
+matrix_psv = psv.compute_layer_matrix_p_sv(layers[0], thicknesses[0], omega, c_rayleigh)
+matrix_sh = sh.compute_layer_matrix_sh(layers[0], thicknesses[0], omega, c_love)
+
+# 固有関数の分割数は位置引数で渡す
+ef_love = sh.compute_eigenfunctions_love(layers, thicknesses, half_space, omega, c_love, 50)
+ef_rayleigh = psv.compute_eigenfunctions_rayleigh(
     layers, thicknesses, half_space, omega, c_rayleigh, 50
 )
 
@@ -227,9 +267,10 @@ GRIDでは値と勾配を符号付きで外挿します。一定物性の区間�
 
 ### 海底コンプライアンス
 
-両方の波に `disper26py.compliance.compute_kernels_variational_layer_cake` を使います。
+実験的機能 `disper26.lowlevel.compliance` で
+`disper26py.compliance.compute_kernels_variational_layer_cake` を再公開しています。
 従来の `disper26py.compute_compliance_kernels_variational_layer_cake` も同じ引数、
-既定値、戻り値で引き続き使えます。
+既定値、戻り値で引き続き使えます。どちらの分枝でも固体側の重力はゼロです。
 
 固定した圧縮性海水 1 層と平坦な等方多層固体を使います。鉛直変位は上向き正、
 海底とともに動く圧力計のラグランジュ圧力を $p_b=-T_{zz}$ とします。
@@ -238,21 +279,22 @@ m/Pa、1/Pa に換算するにはそれぞれ $10^{-6}$、$10^{-9}$ を掛けま
 
 ```python
 import math
-import disper26py as d26_lowlevel
+import disper26.lowlevel as ll
+from disper26.lowlevel import compliance
 
-sea = d26_lowlevel.create_fluid_parameters(1.5, 1.03, gravity=0.00980665)
-crust = d26_lowlevel.create_isotropic_parameters(3.2, 5.8, 2.7)
-mantle = d26_lowlevel.create_isotropic_parameters(4.5, 8.0, 3.3)
-compliance = d26_lowlevel.compliance.compute_kernels_variational_layer_cake(
+sea = ll.create_fluid_parameters(1.5, 1.03, gravity=0.00980665)
+crust = ll.create_isotropic_parameters(3.2, 5.8, 2.7)
+mantle = ll.create_isotropic_parameters(4.5, 8.0, 3.3)
+external = compliance.compute_kernels_variational_layer_cake(
     [sea, crust], [3., 20.], mantle, 2*math.pi/100,
     branch="external_gravity", depths=[0., 10., 20., 30.])
-print(compliance["dp_ratio"], compliance["diagnostics"]["mode"])
-print(compliance["layer_kernels"]["dp_ratio"])
+print(external["dp_ratio"], external["diagnostics"]["mode"])
+print(external["layer_kernels"]["dp_ratio"])
 
-water0 = d26_lowlevel.create_fluid_parameters(1.5, 1.03)
+water0 = ll.create_fluid_parameters(1.5, 1.03)
 args0 = ([water0, crust], [3., 20.], mantle, 2*math.pi/10)
-speed = d26_lowlevel.search_roots(*args0, 2.5, 3., 500, "Rayleigh")[0]
-rayleigh = d26_lowlevel.compliance.compute_kernels_variational_layer_cake(
+speed = ll.search_roots(*args0, 2.5, 3., 500, "Rayleigh")[0]
+rayleigh = compliance.compute_kernels_variational_layer_cake(
     *args0, branch="rayleigh", phase_velocity=speed, depths=[0., 10., 20., 30.])
 print(rayleigh["dp_ratio"])
 ```

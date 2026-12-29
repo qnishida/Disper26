@@ -132,7 +132,7 @@ python -m examples.seabed_compliance
 厚さ 0.8 km の堆積層、12 km の地殻、半無限のマントルを置きます。
 周期 100 秒の海洋外部重力波では海水のみに重力を入れて分枝を追跡します。
 周期 10 秒の Rayleigh 波では無重力の海水・固体連成系の根を求めます。
-両方に [disper26py.compliance](../docs_jp/lowlevel_api.md#seabed-compliance) を使います。
+両方に実験的な [disper26.lowlevel.compliance](../docs_jp/lowlevel_api.md#seabed-compliance) を使います。
 
 表示するのは符号付き D/P と、Vp、密度を固定したときの Vs に対する感度です。
 海底下 0.8 km と 12.8 km には、界面の上下のカーネルを 1 行ずつ表示します。

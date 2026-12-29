@@ -1,5 +1,10 @@
 # Unreleased
 
+- Python adds `disper26.lowlevel` for shared layer operations, with
+  [`psv`, `sh` and experimental `compliance` modules](lowlevel_api.md).
+  They reuse the functions and types in `disper26py`. Fortran builds include
+  [`disper26_lowlevel`](public_api.md#fortran-lowlevel), which re-exports
+  the flat-model interface. All previous imports remain available.
 - C++ and Python add [`compute_dispersion_cowling_rayleigh`](public_api.md#direct-cowling-rayleigh-dispersion)
   for direct phase and signed group speeds on land or under a uniform
   ocean. Gravity can act on the solids, water or both. Only the gravity-free

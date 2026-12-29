@@ -2,8 +2,11 @@
 
 [English edition](../docs/naming_convention.md)
 
-Python の利用文書では **高水準 API**（`disper26`）と **低水準 API**（`disper26py`）と呼ぶ。
-コード例での表記は、高水準側が `import disper26 as d26`、低水準側が `import disper26py as d26_lowlevel` とする。
+Python の **高水準 API** は `import disper26 as d26` とする。
+**低水準 API** の共通操作には `import disper26.lowlevel as ll`、
+波種別の関数には `from disper26.lowlevel import psv, sh` を使う。
+拡張モジュールのほかの関数が必要な例では `import disper26py as d26_lowlevel` とする。
+機能の一覧は[低水準 API 利用ガイド](lowlevel_api.md)を参照。
 
 ## 1. 関数名の文法
 
@@ -14,8 +17,11 @@ Python の利用文書では **高水準 API**（`disper26`）と **低水準 AP
 旧名 `compute_phase_velocity_hessian_weakform_rayleigh_grid_reduced` と同じ順序で各要素を並べる。
 
 機能別モジュールではモジュール名で機能を示す。
-`disper26py.compliance.compute_kernels_variational_layer_cake` のように、
+`disper26.lowlevel.compliance.compute_kernels_variational_layer_cake` のように、
 関数名には量、手法、モデルを残す。この関数では波の種類を引数 `branch` で選ぶ。
+既存の関数を再公開するときは波種の接尾辞も含めて元の名前を保つ。
+Fortran の高水準 API は `disper26_api`、低水準 API は `disper26_lowlevel` とする。
+後者の手続きは従来どおり `disper26` からも利用できる。
 
 ## 2. 統制語彙（各軸1語、同義語禁止）
 

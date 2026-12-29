@@ -8,14 +8,14 @@ handles interface derivatives with internal Earth flattening on a spherical
 stiffness GRID. The examples use `import disper26 as d26`. See the
 [practice guide](../examples/README.md).
 
-Use the low-level Python API (`disper26py`) when you need to supply roots for
-individual refinement levels or compare methods directly. Those examples use
-`import disper26py as d26_lowlevel`. Installing the `disper26py` distribution
-provides both APIs. See the [low-level guide](lowlevel_api.md).
+For explicit layers and roots, use [`disper26.lowlevel`](lowlevel_api.md)
+and its `psv`, `sh` and `compliance` modules. The full `disper26py`
+extension also provides method-specific derivatives and refinement controls.
+Installing the `disper26py` distribution provides all of these imports.
 
 The high-level Python API shares its C++ implementation with `disper26::api`
-in C++, `api_c.h` in C and `disper26_api` in Fortran. The legacy Fortran
-`disper26` interface also remains available.
+in C++, `api_c.h` in C and `disper26_api` in Fortran. For low-level Fortran
+calls see [`disper26_lowlevel`](#fortran-lowlevel).
 
 ## From a model to a solution and its derivatives
 
@@ -77,7 +77,7 @@ For a flat GRID with a uniform ocean and isotropic solids, both stiffness
 and velocity interpolation preserve the prescribed fluid gravity. Use
 duplicate depths at the seabed to separate the water and solid nodes.
 For signed seabed D/P and its solid sensitivities use the
-[low-level `disper26py.compliance` module](lowlevel_api.md#seabed-compliance).
+[experimental `disper26.lowlevel.compliance` module](lowlevel_api.md#seabed-compliance).
 
 ### Numerical options
 
@@ -927,7 +927,7 @@ fields and query their sizes before copying them. Complex data use separate
 real and imaginary arrays. Errors use a caller-owned buffer. After a successful
 call, inspect diagnostics for numerical convergence.
 
-In Fortran, `use disper26_api` and link `disper26_fortran`. Models, solutions
+In Fortran, `use disper26_api` and link `disper26::fortran`. Models, solutions
 and results are derived types. Pass `status` to each operation. Fortran
 arrays, curve solutions, parameters, interfaces and nodes are one-based.
 Modes, refinement levels and raw field keys such as `capability.0.operation`
@@ -938,6 +938,31 @@ handle's reference-counted assignment. For example, call
 `create_model(depths, "layer_cake", model_out, status, vs=vs, vp=vp, rho=rho)`.
 For GRID add `interpolation="stiffness"` or `"velocity"`. See
 [the Fortran API test](../tests/test_api_fortran.f90) for assignment and lifetime.
+
+<a id="fortran-lowlevel"></a>
+
+### Low-level Fortran calls
+
+With the same CMake target, `use disper26_lowlevel` gives access to the
+flat-model procedures also available through `use disper26`. Both modules
+share `physical_parameters`, the root search, group velocity, H/V, GRID
+dispersion routines and integer status codes. The high-level API uses
+`material` and `api_status`. To use both constructors, rename the low-level
+function locally and keep the high-level subroutine name.
+
+```fortran
+use disper26_api, only: material, api_status, create_isotropic_parameters
+use disper26_lowlevel, only: c_double, physical_parameters, make_layer => create_isotropic_parameters
+implicit none
+type(material) :: solid
+type(api_status) :: status
+type(physical_parameters) :: layer
+layer = make_layer(3.2_c_double, 5.8_c_double, 2.6_c_double)
+call create_isotropic_parameters(3.2_c_double, 5.8_c_double, 2.6_c_double, solid, status)
+```
+
+The [mixed-import test](../tests/test_fortran_lowlevel.f90) shows how to pass
+layers between both low-level paths and check a root search in rad/s.
 
 ## Implementation and verification
 

@@ -130,7 +130,7 @@ LAYER_CAKE の `variational_frequency_ad` は Rayleigh の解析積分と Love �
 
 ### 海底コンプライアンスの変分カーネル
 
-[`disper26py.compliance.compute_kernels_variational_layer_cake`](lowlevel_api.md#seabed-compliance)
+[`disper26.lowlevel.compliance.compute_kernels_variational_layer_cake`](lowlevel_api.md#seabed-compliance)
 は固体の位相速度カーネルと同じ変位固定のエネルギー微分密度 $\mathcal G_m$ を用いる。
 海底のラグランジュ圧力 $p_b=-T_{zz}$ で規格化し、
 $H_m=\mathcal G_m/p_b^2$、$L_s=-\partial_c R_s$、$L_f=\partial_c R_f$ とする。
