@@ -87,6 +87,7 @@ inline PhaseSensitivity phase_sensitivity(const psv::Stack& stack,double omega,
         rayleigh_energy_max_splits,M_PI*c/omega);
     const auto states=propagateRayleighEigenstates<double>(mesh.layers,mesh.thicknesses,
         stack.hs,omega,c,1,false);
+    const bool acoustic_match=fluid::acoustic_ocean(stack.layers)>0;
     double inertia=0,flux=0;
     PhaseSensitivity numerator{};
     numerator.layers.resize(stack.layers.size());
@@ -116,7 +117,7 @@ inline PhaseSensitivity phase_sensitivity(const psv::Stack& stack,double omega,
             ++cursor; // Both one-sided states are stored at the interface.
         } else {
             Eigen::Matrix4cd m;
-            disper26_energy::rayleigh_moments(p,h,omega,k,{y.uz,y.szz,y.ur,y.szr},m);
+            disper26_energy::rayleigh_moments(p,h,omega,k,{y.uz,y.szz,y.ur,y.szr},m,acoustic_match);
             const double term=accumulate(p,m.real());
             numerator.solid_layers+=term;
             layer+=term;

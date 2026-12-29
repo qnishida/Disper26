@@ -157,11 +157,8 @@ extern "C" int disper26_search_roots(int n, const double* fields, const double* 
         require(step > 0 && c_min + step > c_min && c_max + step > c_max,
                 "Root scan step is too small to advance");
         const auto model = layer_cake(n, fields, h, hs);
-        auto function = [&](double cp) {
-            return calculateDispersionPhaseValueDouble(model.layers, model.thicknesses,
-                model.halfspace, omega, cp, type);
-        };
-        const auto result = searchRoots(function, c_min, c_max, step);
+        const auto result = scan_layer_roots(model.layers, model.thicknesses, model.halfspace,
+                                             omega, c_min, c_max, step, type);
         if (result.size() > INT_MAX) throw std::runtime_error("Too many roots");
         *count = static_cast<int>(result.size());
         if (*count > capacity) {

@@ -1297,7 +1297,8 @@ std::vector<DispersionPoint> traceDispersionCurve(
     // Step 1: Initial Search at freq_start
     T current_freq = freq_start;
     auto func_init = get_disp_func(current_freq * 2.0 * M_PI);
-    std::vector<T> initial_roots = searchRoots(func_init, c_min_search, c_max_search, T(0.05)); // 50m/s step
+    const T root_tol = T(disper26::psv::fluid::scan_tolerance(layers,type,1.e-6));
+    std::vector<T> initial_roots = searchRoots(func_init, c_min_search, c_max_search, T(0.05), root_tol);
     
     // Sort roots (High C to Low C usually? Or just Low to High?)
     // Fundamental mode is usually the SLOWEST (Low C) for surface waves normal dispersion?
@@ -1333,7 +1334,7 @@ std::vector<DispersionPoint> traceDispersionCurve(
         // Search bracket? 
         // If prediction is good, use small bracket.
         T bracket_width = 0.2; // +/- 0.2 km/s
-        T c_refined = brents_method(func, current_c - bracket_width, current_c + bracket_width, 1e-6);
+        T c_refined = brents_method(func, current_c - bracket_width, current_c + bracket_width, root_tol);
         
         if (c_refined < 0) {
             // Brent failed? Try wider or panic

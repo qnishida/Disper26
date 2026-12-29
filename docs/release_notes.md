@@ -1,5 +1,15 @@
 # Unreleased
 
+- Gravity-free Rayleigh waves under a uniform ocean now use
+  [seabed matching](fluid_layers.md#matching-a-uniform-acoustic-ocean-at-the-seabed).
+  This improves root finding and derivatives for slow interface waves.
+  In this case `disper26py.compute_dispersion_value` returns a signed
+  normalized mismatch in ppm. `get_rayleigh_minors` still returns the
+  surface diagnostic. Recompute any stored residuals before comparing them.
+- The low-level finite-difference kernel check now keeps uniform-ocean
+  matching when perturbing one of several equal water layers. Its
+  isotropy check preserves the sign of `c13`, which can be negative
+  even in a stable isotropic solid.
 - Python adds `disper26.lowlevel` for shared layer operations, with
   [`psv`, `sh` and experimental `compliance` modules](lowlevel_api.md).
   They reuse the functions and types in `disper26py`. Fortran builds include

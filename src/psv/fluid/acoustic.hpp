@@ -2,6 +2,103 @@
 
 #include "cowling.hpp"
 
+namespace disper26::psv::fluid {
+
+// Match the default public root tolerance in km/s.
+inline constexpr double acoustic_root_tolerance = 1.e-12;
+
+// Return the size of a contiguous, uniform, gravity-free surface ocean.
+// Stiffness interpolation can introduce roundoff between identical nodes.
+template<class T>
+int acoustic_ocean(const std::vector<PhysicalParameters<T>>& layers) {
+    if (layers.empty() || !isLiquidLayer(layers.front())) return 0;
+    const double density = get_val(layers.front().rho);
+    const double bulk = get_val(layers.front().c33);
+    if (!(density > 0 && bulk > 0)) return 0;
+    int count = 0;
+    for (const auto& p : layers) {
+        if (!isLiquidLayer(p)) break;
+        if (get_val(p.gravity) != 0 || !same(get_val(p.rho),density,density) ||
+            !same(get_val(p.c33),bulk,bulk)) return 0;
+        ++count;
+    }
+    return count;
+}
+
+// The ppm residual can be steep even in shallow water. Refine the
+// bracket before applying the shared residual gate, independently of a
+// coarser GRID extrapolation tolerance or prediction window.
+template<class T>
+double scan_tolerance(const std::vector<PhysicalParameters<T>>& layers,
+                      WaveType type, double requested) {
+    if (requested > acoustic_root_tolerance && type == WaveType::Rayleigh &&
+        acoustic_ocean(layers))
+        return acoustic_root_tolerance;
+    return requested;
+}
+
+// Propagate the free-surface traction ROW (0,1) down to the bed.
+// Each upward fluid matrix multiplies the row on the right. Keep each
+// layer's own inputs even in a uniform ocean for independent derivatives.
+template<class T>
+T acoustic_secular(const std::vector<PhysicalParameters<T>>& layers,
+                   const std::vector<T>& heights, int count,
+                   const T& omega, const T& k, const T& w, const T& traction) {
+    using std::sqrt;
+    const T zero = make_zero_like(k);
+    const T one = zero + 1.;
+    const T omega2 = omega*omega;
+    T a = one, b = zero, depth = zero;
+    for (int j=0; j<count; ++j) {
+        const T& h = heights[j];
+        const T rw2 = layers[j].rho*omega2;
+        const T q2 = k*k - rw2/layers[j].c33;
+        const T x = q2*h*h;
+        T c, s;
+        if (get_val(x) > .25) {
+            // Remove the growing exponential BEFORE forming the matrix.
+            // Any positive common multiplier cancels in the final norm.
+            const T z = sqrt(x);
+            const T e = ad_exp(T(-2.*z));
+            c = one + e;
+            s = h*(one-e)/z;
+        } else {
+            // Includes propagation, the sonic limit and its derivatives.
+            const auto cs = disper26_math::compute_entire_cs(toComplex(x));
+            c = cs.c.real();
+            s = h*cs.s.real();
+        }
+        const T next_b = b*c - a*rw2*s;
+        const T next_a = a*c - b*q2*s/rw2;
+        b = next_b;
+        a = next_a;
+        depth = depth + h;
+        if (count>1) {
+            const double m = std::max(get_magnitude(a),get_magnitude(b));
+            if (m>1.e10) {
+                a = a*(1./m);
+                b = b*(1./m);
+            }
+        }
+    }
+    // Signed normalized dot product in (Z*w, Tzz) coordinates. Neither
+    // displacement nor pressure nodes are poles. The norm also removes the
+    // scalar changes of representation at the entire-function crossover.
+    const T Z = layers.front().rho*omega2*depth;
+    if (!(get_val(Z)>0)) return make_nan<T>();
+    const T u = Z*w, v = b/Z;
+    const T row2 = a*a + v*v;
+    const T bed2 = traction*traction + u*u;
+    if (!(get_val(row2)>0 && get_val(bed2)>0)) return make_nan<T>();
+    const T norm = sqrt(row2)*sqrt(bed2);
+    if (!std::isfinite(get_val(norm))) return make_nan<T>();
+    // Report in parts per million: the shared 0.1 residual gate then
+    // requires a dimensionless backward error below 1e-7.
+    return 1.e6*(a*traction + b*w)/norm;
+}
+
+} // namespace disper26::psv::fluid
+
 // Compute the 2x2 propagator for an acoustic fluid layer.
 // State [w, Tzz]^T: w is upward displacement and Tzz is Lagrangian
 // normal traction, positive in tension (Lagrangian pressure change = -Tzz).

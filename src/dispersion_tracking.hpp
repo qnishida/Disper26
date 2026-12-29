@@ -66,6 +66,8 @@ struct DispersionTracking {
         const bool verify = policy == "every" || (policy == "endpoints" && check_endpoint);
         const bool modern = modern_tracking(options);
         const double cap = tracking_speed_cap(mesh,wave);
+        const double scan_tol = psv::fluid::scan_tolerance(
+            mesh.layers,wave,options.root_tolerance);
         double predicted = guess;
         std::string predictor = "coarse_level";
         // Checked auto solves always use the current coarse root at fine levels.
@@ -155,7 +157,7 @@ struct DispersionTracking {
                 }
             } else {
                 const auto roots = searchRoots(secular,lo,hi,(hi-lo)/kLegacyScanPoints,
-                    std::min(options.root_tolerance,1.0e-8));
+                    std::min(scan_tol,1.0e-8));
                 if (roots.size() == 1 && std::isfinite(roots.front()) &&
                     std::abs(secular(roots.front())) <= kAdaptiveResidualLimit) result = roots.front();
                 else result = violation("initial_range_root_count");
@@ -221,7 +223,7 @@ struct DispersionTracking {
                     4.0*std::numeric_limits<double>::epsilon()*std::max(1.0,upper))
                 : try_predicted_phase_velocity_root(secular,predicted,
                     history.previous_prediction_error,lower,upper,width,
-                    options.root_tolerance,&residual);
+                    scan_tol,&residual);
             if (candidate && std::isfinite(*candidate) &&
                 std::abs(*candidate-predicted)<=width &&
                 std::abs(verify ? secular(*candidate) : residual)<kAdaptiveResidualLimit) {
@@ -287,7 +289,7 @@ struct DispersionTracking {
                 std::vector<double> roots;
                 if (lower < upper && std::isfinite(upper))
                     roots = searchRoots(secular,lower,upper,(upper-lower)/kLegacyScanPoints,
-                        std::min(options.root_tolerance,1.e-8));
+                        std::min(scan_tol,1.e-8));
                 if (modern && roots.size() != 1) {
                     result = violation("initial_root_count");
                     failure.clear();

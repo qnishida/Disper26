@@ -16,11 +16,12 @@ struct ElasticSolid {
     }
 
     template<bool RealFiniteLayers = false, class T>
-    static auto reduced(const PhysicalParameters<T>& p, const WaveVariables<T>& v) {
+    static auto reduced(const PhysicalParameters<T>& p, const WaveVariables<T>& v,
+                        bool acoustic_match = false) {
         if constexpr (RealFiniteLayers && std::is_same_v<T, double>)
-            return computeRayleighReducedPropagatorRealOrComplex(p, v);
+            return computeRayleighReducedPropagatorRealOrComplex(p, v, acoustic_match);
         else
-            return computeLayerMatrix(p, v);
+            return computeRayleighReducedPropagatorEntire(p, v, acoustic_match);
     }
 
     static auto generator(const Material& p, double omega, double k) {
@@ -28,8 +29,9 @@ struct ElasticSolid {
     }
 
     template<class T>
-    static auto state(const PhysicalParameters<T>& p, const WaveVariables<T>& v) {
-        return computeRayleighStatePropagatorEntire(p, v);
+    static auto state(const PhysicalParameters<T>& p, const WaveVariables<T>& v,
+                      bool acoustic_match = false) {
+        return computeRayleighStatePropagatorEntire(p, v, acoustic_match);
     }
 
     static Plane subspace(const Stack& m, double w, double c, bool save = false) {

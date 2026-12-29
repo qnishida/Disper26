@@ -32,17 +32,13 @@ std::vector<RayleighStatePoint<T>> propagateRayleighEigenstates(
     using CT = typename ComplexType<T>::type;
     using Vector5 = Eigen::Matrix<T, 5, 1>;
     std::vector<RayleighStatePoint<T>> results;
-    std::vector<PhysicalParameters<T>> trace_layers_storage;
-    std::vector<T> trace_thicknesses_storage;
+    RayleighVirtualLayerModel<T> mesh;
     const std::vector<PhysicalParameters<T>>* trace_layers = &layers;
     const std::vector<T>* trace_thicknesses = &thicknesses;
     if (useAdaptiveSplit) {
-        auto virtual_layers = buildAdaptiveRayleighVirtualLayers(
-            layers, thicknesses, omega, numSubLayers);
-        trace_layers_storage = std::move(virtual_layers.layers);
-        trace_thicknesses_storage = std::move(virtual_layers.thicknesses);
-        trace_layers = &trace_layers_storage;
-        trace_thicknesses = &trace_thicknesses_storage;
+        mesh = buildRayleighStateMesh(layers, thicknesses, omega, phaseVelocity, numSubLayers);
+        trace_layers = &mesh.layers;
+        trace_thicknesses = &mesh.thicknesses;
     }
     if (isLiquidLayer(halfSpaceParams)) {
         throw std::runtime_error("Rayleigh eigenstates do not support a liquid half-space.");
@@ -58,30 +54,34 @@ std::vector<RayleighStatePoint<T>> propagateRayleighEigenstates(
     const int top_liquid_count = countTopLiquidLayersOrThrow(*trace_layers);
     if (top_liquid_count > 0) {
         const int solid_count = static_cast<int>(trace_layers->size()) - top_liquid_count;
-        std::vector<PhysicalParameters<T>> solid_layers;
-        std::vector<T> solid_thicknesses;
-        solid_layers.reserve(std::max(0, solid_count));
-        solid_thicknesses.reserve(std::max(0, solid_count));
-        for (int i = top_liquid_count; i < static_cast<int>(trace_layers->size()); ++i) {
-            solid_layers.push_back((*trace_layers)[i]);
-            solid_thicknesses.push_back((*trace_thicknesses)[i]);
-        }
-
-        std::vector<Vector5> interfaceMinors(solid_layers.size() + 1);
+        // Equal steps within one original solid layer have identical
+        // propagators and AD seeds. Never reuse across input boundaries.
+        auto same_layer = [&](int i, int j) {
+            return useAdaptiveSplit && mesh.original_layer_index[i] == mesh.original_layer_index[j];
+        };
+        std::vector<Vector5> interfaceMinors(solid_count + 1);
         Vector5 Y_curr = disper26::psv::SolidPropagation::initial(halfSpaceParams, wave);
+        const bool acoustic = disper26::psv::fluid::acoustic_ocean(layers) != 0;
+        const bool fix_amplitude = !std::is_same_v<T,double> && acoustic;
+        if (fix_amplitude) disper26::psv::coupled::fix_minor_amplitude(Y_curr);
         double max_val = 0.0;
         for (int m = 0; m < 5; ++m) max_val = std::max(max_val, get_magnitude(Y_curr(m)));
         if (max_val > 0.0) Y_curr /= T(max_val);
-        interfaceMinors[solid_layers.size()] = Y_curr;
+        interfaceMinors[solid_count] = Y_curr;
 
-        for (int i = static_cast<int>(solid_layers.size()) - 1; i >= 0; --i) {
-            wave.z = solid_thicknesses[i];
-            auto Qshifted = disper26::psv::SolidPropagation::reduced(solid_layers[i], wave);
+        Eigen::Matrix<T,5,5> Qshifted;
+        for (int i = solid_count - 1; i >= 0; --i) {
+            const int j = top_liquid_count + i;
+            if (i == solid_count-1 || !same_layer(j, j+1)) {
+                wave.z = (*trace_thicknesses)[j];
+                Qshifted = disper26::psv::SolidPropagation::reduced((*trace_layers)[j], wave, acoustic);
+            }
             Y_curr = Qshifted * Y_curr;
             max_val = 0.0;
             for (int m = 0; m < 5; ++m) max_val = std::max(max_val, get_magnitude(Y_curr(m)));
             if (max_val > 1e-20) Y_curr /= T(max_val);
             else Y_curr.setZero();
+            if (fix_amplitude) disper26::psv::coupled::fix_minor_amplitude(Y_curr);
             interfaceMinors[i] = Y_curr;
         }
 
@@ -129,9 +129,13 @@ std::vector<RayleighStatePoint<T>> propagateRayleighEigenstates(
         state << uz, szz, ur, ct_zero;
         results.push_back({currentDepth, state(2), state(0), state(1), state(3)});
 
+        Eigen::Matrix<CT,4,4> PSV;
         for (int i = 0; i < solid_count; ++i) {
-            wave.z = -solid_thicknesses[i];
-            auto PSV = computeLayerMatrixP_SV_CT<T>(solid_layers[i], wave);
+            const int j = top_liquid_count + i;
+            if (i == 0 || !same_layer(j, j-1)) {
+                wave.z = -(*trace_thicknesses)[j];
+                PSV = disper26::psv::SolidPropagation::state((*trace_layers)[j], wave, acoustic);
+            }
             Eigen::Matrix<CT, 4, 1> new_state;
             for (int r = 0; r < 4; ++r) {
                 new_state(r) = ct_zero;
@@ -139,7 +143,7 @@ std::vector<RayleighStatePoint<T>> propagateRayleighEigenstates(
                     new_state(r) = new_state(r) + PSV(r,c) * state(c);
             }
             state = new_state;
-            currentDepth = currentDepth + solid_thicknesses[i];
+            currentDepth = currentDepth + (*trace_thicknesses)[j];
 
             Vector5 Y_local = interfaceMinors[i + 1];
             T M13 = Y_local(I13);

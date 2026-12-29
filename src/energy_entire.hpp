@@ -196,33 +196,28 @@ void love_endpoint_moments(const T& nu, const T& h, const Value& top,
     du2 = (nu * nu) * (diagonal - cross);
 }
 
+// Equal steps in one solid layer share vertical modes and a Gram matrix.
+// Keep this workspace local to the integration and rebuild it at each
+// input boundary, including boundaries between identical AD materials.
 template<class T>
-void rayleigh_moments(const PhysicalParameters<T>& p,T h,T w,T k,
-    const std::array<typename ComplexType<T>::type,4>& y,
-    Eigen::Matrix<typename ComplexType<T>::type,4,4>& result) {
+struct RayleighMomentBasis {
+    using CT=typename ComplexType<T>::type;
+    RayleighEntireValues<T> v;
+    CT nu[2], gram[4][4];
+    bool small[2]{}, modal=false;
+};
+
+template<class T>
+void prepare_rayleigh_moments(const PhysicalParameters<T>& p,T h,T w,T k,
+    RayleighMomentBasis<T>& basis,bool acoustic_match) {
     using CT=typename ComplexType<T>::type;
     WaveVariables<T> wave;wave.omega=w;wave.k=k;wave.z=make_zero_like(h);
-    RayleighEntireValues<T> v;
-    if(!computeRayleighEntireValues(p,wave,v)) {
-        rayleigh_moments_ode(p,h,w,k,y,result);
-        return;
-    }
-    const CT zero=toComplex(make_zero_like(p.rho)), half=ad_const(zero,.5);
-    const CT ch=toComplex(h), L=toComplex(p.c44);
-    const CT ld3=L*v.d3, ld4=L*v.d4;
-    const CT pc=(ld4*y[0]-y[3])/(ld4-ld3);
-    const CT rc=(y[3]-ld3*y[0])/(ld4-ld3);
-    const CT det=v.D1*v.E3-v.D2*v.E1;
-    const CT qc=(v.E3*y[1]-v.D2*y[2])/det;
-    const CT beta=(v.D1*y[2]-v.E1*y[1])/det;
-    std::array<CT,4> amp[4]={
-        {pc,v.D1*qc,v.E1*qc,ld3*pc},
-        {-v.n1*qc,-v.D1*pc,-v.E1*pc,-ld3*v.n1*qc},
-        {rc,v.D2*beta,v.E3*beta,ld4*rc},
-        {-beta,-v.D2*rc*v.n3,-v.E3*rc*v.n3,-ld4*beta}};
+    auto& [v,nu,gram,small,modal]=basis;
+    modal=computeRayleighEntireValues(p,wave,v,acoustic_match);
+    if(!modal) return;
+    const CT zero=toComplex(make_zero_like(p.rho)), ch=toComplex(h);
     const CT n[2]={v.n1,v.n3}, q[2]={v.n1*ch*ch,v.n3*ch*ch};
-    CT nu[2]={zero,zero}, gram[4][4];
-    const bool small[2]={ad_cmag1(q[0])<=.25,ad_cmag1(q[1])<=.25};
+    for(int m=0;m<2;++m) small[m]=ad_cmag1(q[m])<=.25;
     for(int m=0;m<2;++m) {
         const int a=2*m;
         if(small[m]) {
@@ -230,10 +225,6 @@ void rayleigh_moments(const PhysicalParameters<T>& p,T h,T w,T k,
             gram[a+1][a]=gram[a][a+1];
         } else {
             nu[m]=safe_complex_sqrt(n[m]);
-            for(int r=0;r<4;++r) {
-                const CT c=amp[a][r], s=amp[a+1][r]/nu[m];
-                amp[a][r]=half*(c-s);amp[a+1][r]=half*(c+s);
-            }
             gram[a][a]=ch*ad_phi1(CT(-nu[m]*ch*ad_const(zero,2.)));
             gram[a][a+1]=gram[a+1][a]=ch;
             gram[a+1][a+1]=ch*ad_phi1(CT(nu[m]*ch*ad_const(zero,2.)));
@@ -255,6 +246,40 @@ void rayleigh_moments(const PhysicalParameters<T>& p,T h,T w,T k,
             gram[i][2+j]=ch*ad_phi1(CT(((i?nu[0]:-nu[0])+(j?nu[1]:-nu[1]))*ch));
     }
     for(int i=0;i<2;++i)for(int j=2;j<4;++j)gram[j][i]=gram[i][j];
+}
+
+template<class T>
+void rayleigh_moments(const PhysicalParameters<T>& p,T h,T w,T k,
+    const std::array<typename ComplexType<T>::type,4>& y,
+    Eigen::Matrix<typename ComplexType<T>::type,4,4>& result,
+    const RayleighMomentBasis<T>& basis) {
+    using CT=typename ComplexType<T>::type;
+    const auto& [v,nu,gram,small,modal]=basis;
+    if(!modal) {
+        rayleigh_moments_ode(p,h,w,k,y,result);
+        return;
+    }
+    const CT zero=toComplex(make_zero_like(p.rho)), half=ad_const(zero,.5);
+    const CT L=toComplex(p.c44);
+    const CT ld3=L*v.d3, ld4=L*v.d4;
+    const CT pc=(ld4*y[0]-y[3])/(ld4-ld3);
+    const CT rc=(y[3]-ld3*y[0])/(ld4-ld3);
+    const CT det=v.D1*v.E3-v.D2*v.E1;
+    const CT qc=(v.E3*y[1]-v.D2*y[2])/det;
+    const CT beta=(v.D1*y[2]-v.E1*y[1])/det;
+    std::array<CT,4> amp[4]={
+        {pc,v.D1*qc,v.E1*qc,ld3*pc},
+        {-v.n1*qc,-v.D1*pc,-v.E1*pc,-ld3*v.n1*qc},
+        {rc,v.D2*beta,v.E3*beta,ld4*rc},
+        {-beta,-v.D2*rc*v.n3,-v.E3*rc*v.n3,-ld4*beta}};
+    for(int m=0;m<2;++m) {
+        if(small[m]) continue;
+        const int a=2*m;
+        for(int r=0;r<4;++r) {
+            const CT c=amp[a][r], s=amp[a+1][r]/nu[m];
+            amp[a][r]=half*(c-s);amp[a+1][r]=half*(c+s);
+        }
+    }
     // Compute Gram*amplitude once for all ten physical quadratic moments.
     // This changes association, but keeps the same Gram matrix and moments.
     CT weighted[4][4];
@@ -268,6 +293,16 @@ void rayleigh_moments(const PhysicalParameters<T>& p,T h,T w,T k,
         for(int i=0;i<4;++i) sum=sum+amp[i][a]*weighted[i][b];
         result(a,b)=result(b,a)=sum;
     }
+}
+
+template<class T>
+void rayleigh_moments(const PhysicalParameters<T>& p,T h,T w,T k,
+    const std::array<typename ComplexType<T>::type,4>& y,
+    Eigen::Matrix<typename ComplexType<T>::type,4,4>& result,
+    bool acoustic_match=false) {
+    RayleighMomentBasis<T> basis;
+    prepare_rayleigh_moments(p,h,w,k,basis,acoustic_match);
+    rayleigh_moments(p,h,w,k,y,result,basis);
 }
 
 } // namespace disper26_energy

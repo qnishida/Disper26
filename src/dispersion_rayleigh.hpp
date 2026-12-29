@@ -1,5 +1,18 @@
 #pragma once
 
+namespace disper26::psv {
+
+// GRID group kernels use nested Eigen AD without a saved scale vector.
+// Conversely a first derivative of ellipticity can replay saved scales.
+template<class T>
+inline constexpr bool second_order_ad = std::is_same_v<T,autodiff::dual2nd>;
+
+template<class Derivatives>
+inline constexpr bool second_order_ad<Eigen::AutoDiffScalar<Derivatives>> =
+    !std::is_arithmetic_v<typename Derivatives::Scalar>;
+
+} // namespace disper26::psv
+
 // Finite-layer quantities with the removable P/SV wavenumber factors already
 // cancelled. Halfspace decaying modes still use computeDerivedValues.
 // E1=nu1*eps1, E3=eps3/nu3, D1=nu1*d1, D2=d2/nu3,
@@ -14,7 +27,8 @@ struct RayleighEntireValues {
 template<class T, class CT>
 bool computeRayleighEntireValues(const PhysicalParameters<T>& p,
                                 const WaveVariables<T>& v,
-                                RayleighEntireValues<T, CT>& out) {
+                                RayleighEntireValues<T, CT>& out,
+                                bool acoustic_match = false) {
     auto divide = [](const CT& a, const CT& b) -> CT {
         if constexpr (std::is_same_v<CT,double>) return disper26_math::divide_real_like_complex(a,b);
         else return a/b;
@@ -42,9 +56,26 @@ bool computeRayleighEntireValues(const PhysicalParameters<T>& p,
     // This guard catches a discriminant at its binary64 cancellation floor;
     // the existing matrix-exponential implementation supplies the limit.
     const double disc_scale = magnitude(CT(m1*m1))+magnitude(CT(four*C*L*m2));
-    if (magnitude(coupling) == 0.0 ||
-        magnitude(disc) <= 64.0*std::numeric_limits<double>::epsilon()*disc_scale)
+    // D5 and D6 both vanish with the modal gap. The inverse product
+    // costs one power of the relative discriminant, and each derivative
+    // can cost another. Bound this estimate by sqrt(eps) at a bed match.
+    constexpr double eps = std::numeric_limits<double>::epsilon();
+    const double gap = magnitude(disc);
+    if (magnitude(coupling) == 0.0 || gap <= 64.*eps*disc_scale)
         return false;
+    if (acoustic_match) {
+        if constexpr (disper26::psv::second_order_ad<T>) {
+            if (gap <= std::cbrt(std::sqrt(eps))*disc_scale) return false;
+        } else if (gap <= std::sqrt(std::sqrt(eps))*disc_scale) {
+            // For isotropic P-SV the squared vertical slownesses stay
+            // separated by 1/Vs^2 - 1/Vp^2 even at very small c. Reserve
+            // the extra value/first-derivative guard for VTI coalescence.
+            const double a = get_val(p.c11), c = get_val(p.c33);
+            if (std::abs(a-c) > 64.*eps*c ||
+                std::abs(get_val(p.c13)-(c-2.*get_val(p.c44))) > 64.*eps*c)
+                return false;
+        }
+    }
     CT root;
     if constexpr (std::is_same_v<CT, double>) {
         // No tolerance-based projection of complex conjugate roots onto R.
@@ -168,9 +199,10 @@ Eigen::Matrix<T,5,5> assembleRayleighReducedPropagator(
 
 template<class T>
 Eigen::Matrix<T,5,5> computeRayleighReducedPropagatorEntire(
-    const PhysicalParameters<T>& p, const WaveVariables<T>& wave) {
+    const PhysicalParameters<T>& p, const WaveVariables<T>& wave,
+    bool acoustic_match = false) {
     RayleighEntireValues<T> v;
-    if (!computeRayleighEntireValues(p,wave,v))
+    if (!computeRayleighEntireValues(p,wave,v,acoustic_match))
         return computeRayleighReducedPropagatorRegular(p,wave);
     return assembleRayleighReducedPropagator(p,v);
 }
@@ -179,9 +211,9 @@ Eigen::Matrix<T,5,5> computeRayleighReducedPropagatorEntire(
 // is inapplicable. Probes can inspect this result without production counters.
 inline bool tryRayleighReducedPropagatorReal(
     const PhysicalParameters<double>& p, const WaveVariables<double>& wave,
-    Eigen::Matrix<double,5,5>& matrix) {
+    Eigen::Matrix<double,5,5>& matrix, bool acoustic_match = false) {
     RayleighEntireValues<double,double> v;
-    if (!computeRayleighEntireValues(p,wave,v)) return false;
+    if (!computeRayleighEntireValues(p,wave,v,acoustic_match)) return false;
     const auto result = assembleRayleighReducedPropagator(p,v);
     if (!result.allFinite()) return false;
     matrix = result;
@@ -189,18 +221,20 @@ inline bool tryRayleighReducedPropagatorReal(
 }
 
 inline Eigen::Matrix<double,5,5> computeRayleighReducedPropagatorRealOrComplex(
-    const PhysicalParameters<double>& p, const WaveVariables<double>& wave) {
+    const PhysicalParameters<double>& p, const WaveVariables<double>& wave,
+    bool acoustic_match = false) {
     Eigen::Matrix<double,5,5> result;
-    if (tryRayleighReducedPropagatorReal(p,wave,result)) return result;
-    return computeRayleighReducedPropagatorEntire(p,wave);
+    if (tryRayleighReducedPropagatorReal(p,wave,result,acoustic_match)) return result;
+    return computeRayleighReducedPropagatorEntire(p,wave,acoustic_match);
 }
 
 template<class T>
 Eigen::Matrix<typename ComplexType<T>::type,4,4> computeRayleighStatePropagatorEntire(
-    const PhysicalParameters<T>& p, const WaveVariables<T>& wave) {
+    const PhysicalParameters<T>& p, const WaveVariables<T>& wave,
+    bool acoustic_match = false) {
     using CT = typename ComplexType<T>::type;
     RayleighEntireValues<T> v;
-    if (!computeRayleighEntireValues(p,wave,v))
+    if (!computeRayleighEntireValues(p,wave,v,acoustic_match))
         return computeRayleighStatePropagatorRegular(p,wave);
     const CT zero = toComplex(make_zero_like(p.rho));
     const CT one(zero.real()+1.0, zero.imag());

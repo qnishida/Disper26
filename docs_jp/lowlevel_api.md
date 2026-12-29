@@ -108,6 +108,12 @@ Python の共通関数で波種を受け取る4関数は、`"Love"` と `"love"`
 Python の `search_roots` は `n_search` がゼロ以下のとき探索区間を1つとします。
 Fortran の低水準の根探索では、未定義の波種やゼロ以下の探索区間数はエラーになります。
 
+重力を含めない通常の Rayleigh 波では、一様な海水は 1 層で指定できます。
+[海底で境界条件を合わせる](../docs/fluid_layers.md#matching-a-uniform-acoustic-ocean-at-the-seabed)ため、
+この場合の `disper26py.compute_dispersion_value` は正規化した符号付き残差を ppm で返します。
+`get_rayleigh_minors` が返す海面の応力とは値の尺度が異なります。
+特に海底に局在する低速な波では、根の両側でモード番号を確認してください。
+
 ```python
 period_layer_cake = 5.0  # s
 omega = 2.0 * math.pi / period_layer_cake
@@ -262,6 +268,9 @@ GRIDでは値と勾配を符号付きで外挿します。一定物性の区間�
 水平変位がゼロを横切るときは |ε + 勾配 · Δp| から振幅を予測できます。
 滑らかなゼロ交差では符号付き比を微分できますが、振幅の微分と正規化感度
 (p/ε)·dε/dp は特異になります。鉛直変位がゼロの点は比の極で、値と感度は未定義です。低水準の比はこの極で NaN を返します。Love 波と未要求の出力には既存の可用性規則が適用されます。
+
+極の近くでは H/V が有限でも、`compute_sensitivity_kernels_fd` の固定の相対摂動幅（0.0001）の範囲で値が大きく変わることがあります。
+局所的な感度には自動微分を使ってください。差分で検算するときは摂動幅を変え、両側で同じモードを追えているか確認してください。
 
 <a id="seabed-compliance"></a>
 

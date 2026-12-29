@@ -156,7 +156,7 @@ inline int py_calculateBranModeCount(
 
 
 // Wrapper for Dispersion Function Value (Returning characteristic function)
-// For Rayleigh: Returns Y[4] (Stress minor)
+// For Rayleigh: returns the secular value (uniform acoustic bed mismatch in ppm).
 // For Love: returns the historical secular residual -T_surface, with
 // T=c44*du_y/dz and z positive upward (not the public eigenfunction tyz sign).
 inline double py_calculateDispersionValue(
@@ -176,29 +176,37 @@ inline double py_calculateDispersionValue(
         layers, thicknesses, halfSpaceParams, omega, phaseVelocity, type);
 }
 
-// Wrapper for Root Searching
-inline std::vector<double> py_searchRoots(
+// Fixed-step scans shared by the language bindings.
+inline std::vector<double> scan_layer_roots(
     const std::vector<PhysicalParameters<double>>& layers,
     const std::vector<double>& thicknesses,
     const PhysicalParameters<double>& halfSpaceParams,
     double omega,
     double c_min,
     double c_max,
-    int num_points, // Used to define step
-    std::string wave_type_str
+    double step,
+    WaveType type
 ) {
-    WaveType type = WaveType::Rayleigh;
-    if (wave_type_str == "Love" || wave_type_str == "love") type = WaveType::Love;
-
-    double step = (c_max - c_min) / std::max(1, num_points);
-
     // Define the function to zero
     auto func = [&](double c) {
         return calculateDispersionPhaseValueDouble(
             layers, thicknesses, halfSpaceParams, omega, c, type);
     };
 
-    return searchRoots(func, c_min, c_max, step);
+    return searchRoots(func, c_min, c_max, step,
+                       disper26::psv::fluid::scan_tolerance(layers,type,1.e-6));
+}
+
+inline std::vector<double> py_searchRoots(
+    const std::vector<PhysicalParameters<double>>& layers,
+    const std::vector<double>& thicknesses,
+    const PhysicalParameters<double>& halfSpaceParams,
+    double omega, double c_min, double c_max, int num_points, std::string wave_type_str
+) {
+    const auto type = wave_type_str == "Love" || wave_type_str == "love"
+        ? WaveType::Love : WaveType::Rayleigh;
+    return scan_layer_roots(layers, thicknesses, halfSpaceParams, omega, c_min, c_max,
+                            (c_max - c_min) / std::max(1, num_points), type);
 }
 
 // Wrapper for debugging: Return full 5-component vector
@@ -213,7 +221,10 @@ inline std::vector<double> py_getRayleighMinors(
     WaveType type = WaveType::Rayleigh;
     if (wave_type_str == "Love" || wave_type_str == "love") type = WaveType::Love;
 
-    auto res = calculateDispersionFunction(layers, thicknesses, halfSpaceParams, omega, phaseVelocity, type);
+    auto res = type == WaveType::Rayleigh
+        ? calculateRayleighDispersion<double,false,true>(
+            layers, thicknesses, halfSpaceParams, omega, phaseVelocity)
+        : calculateDispersionFunction(layers, thicknesses, halfSpaceParams, omega, phaseVelocity, type);
 
     std::vector<double> vec(5);
     for(int i=0; i<5; ++i) {
@@ -1137,6 +1148,7 @@ inline PhaseVelocityCurveResult compute_dispersion_curve_layer_cake_impl(
             "root_tolerance must be positive and finite");
     }
 
+    root_tolerance = disper26::psv::fluid::scan_tolerance(layers,type,root_tolerance);
     // An interval scan numbers only roots inside the window. The external
     // mode can move below c_min as period decreases, so verified Cowling
     // recovery must use the same global index as the prediction check.
@@ -1323,7 +1335,8 @@ inline PhaseVelocityCurveResult compute_dispersion_curve_romberg_grid_velocity_v
                 const auto local = try_predicted_phase_velocity_root(
                     dispersion, predicted, previous_error, 0.1,
                     predicted + maximum_half_width,
-                    maximum_half_width, root_tolerance);
+                    maximum_half_width,
+                    disper26::psv::fluid::scan_tolerance(grid.layers,type,root_tolerance));
                 if (local.has_value()) {
                     ++output.direct_prediction_count;
                     return *local;

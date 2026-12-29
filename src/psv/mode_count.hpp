@@ -450,15 +450,16 @@ inline BranModeCountResult calculateBranModeCountRayleighSolid(
     // rows of D_dz = A B(dz) first and dotting with Y afterwards keeps the
     // near-zero secular component a result of the final cancellation rather
     // than an input that the generator would amplify (docs/mode_counting.md).
+    const int ocean = disper26::psv::fluid::acoustic_ocean(layers);
     auto build_solid_step_propagator = [&](const PhysicalParameters<double>& layer, double dz) {
         WaveVariables<double> wave_z;
         wave_z.omega = omega;
         wave_z.k = k;
         wave_z.z = dz;
 #if defined(DISPER26_EXPERIMENTAL_REAL_RAYLEIGH) && DISPER26_EXPERIMENTAL_REAL_RAYLEIGH
-        return SolidPropagation::reduced<true>(layer, wave_z);
+        return SolidPropagation::reduced<true>(layer, wave_z, ocean != 0);
 #else
-        return SolidPropagation::reduced(layer, wave_z);
+        return SolidPropagation::reduced(layer, wave_z, ocean != 0);
 #endif
     };
     auto build_liquid_step_propagator = [&](const PhysicalParameters<double>& layer, double dz) {
@@ -704,6 +705,28 @@ inline BranModeCountResult calculateBranModeCountRayleighSolid(
         if (surface_crossing && result.crossings.back().contribution > 0) {
             // The free-surface crossing (layer 0) belongs to the fluid regime.
             s_liquid -= result.crossings.back().contribution;
+        } else if (s_liquid == 1) {
+            // An evanescent uniform ocean has at most one traction zero.
+            // On a bed-localized root, upward roundoff can place that zero
+            // well inside the water. Keep the raw crossings for diagnostics,
+            // but use the bed equation for the lower-side endpoint convention.
+            if (ocean && k*k > layers.front().rho*omega*omega/layers.front().c33 &&
+                std::abs(disper26::psv::fluid::acoustic_secular(
+                    layers, thicknesses, ocean, omega, k, Y(I14), Y(I24))) <= 0.1) {
+                // A few ulps can remain inside the cancellation noise of
+                // the solid minors. Probe at the default root resolution.
+                constexpr double dc = disper26::psv::fluid::acoustic_root_tolerance;
+                auto f = [&](double c) {
+                    return disper26::psv::coupled::rayleigh_phase_value(
+                        layers, thicknesses, halfSpaceParams, omega, c);
+                };
+                const double cap = std::nextafter(halfSpaceParams.vs(), 0.);
+                const double lo = f(std::max(.5*phaseVelocity,phaseVelocity-dc));
+                const double hi = f(std::min(cap,phaseVelocity+dc));
+                if (std::isfinite(lo) && std::isfinite(hi) &&
+                    (lo == 0 || hi == 0 || std::signbit(lo) != std::signbit(hi)))
+                    s_liquid = 0;
+            }
         }
         int crossing_count = std::abs(s_solid) + std::abs(s_liquid);
         int sign = (result.initial_signed_count + result.signed_count < 0) ? -1 : 1;

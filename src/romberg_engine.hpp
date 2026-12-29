@@ -544,7 +544,8 @@ inline double find_dispersion_root_near_by_scan(
     double search_min = std::max(0.1, c_guess * 0.8);
     double search_max = c_guess * 1.2;
     double step = (search_max - search_min) / 100.0;
-    double root_tol = std::min(tolerance, 1e-8);
+    const double root_tol = disper26::psv::fluid::scan_tolerance(
+        layers, type, std::min(tolerance, 1e-8));
 
     std::vector<double> residuals;
     auto roots = searchRoots(func, search_min, search_max, step, root_tol,
@@ -614,7 +615,8 @@ inline double find_dispersion_root_adaptive(
             layers, thicknesses, halfspace, omega, c_guess, type, tolerance, root_residual);
     };
 
-    const double root_tol = std::min(tolerance, 1e-8);
+    const double root_tol = disper26::psv::fluid::scan_tolerance(
+        layers, type, std::min(tolerance, 1e-8));
     const double legacy_step =
         2.0 * kLegacyScanHalfWidthFrac * c_guess / kLegacyScanPoints;
 

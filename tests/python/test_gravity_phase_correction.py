@@ -125,9 +125,21 @@ def test_verify_saved_continuation_root_without_replacing_it():
             correction(absent)
         assert e.value.code == "mode_mismatch"
 
-    # Round the guess to the requested precision so the solver does not
-    # start at the accurate reference root.
-    loose = track(c_guess=round(reference.phase_velocity, 3), root_tolerance=1.e-3)
+    # The uniform-ocean bed residual rejects the coarse candidate, so even
+    # a rounded guess and a loose velocity tolerance recover the root here.
+    rounded = track(c_guess=round(reference.phase_velocity, 3), root_tolerance=1.e-3)
+    check_shift(d26.compute_gravity_phase_correction(rounded).delta_c, expected.delta_c)
+
+
+def test_unresolved_saved_continuation_root_is_rejected():
+    # A stratified ocean still yields a genuinely loose saved root. Keep
+    # testing the independent energy check without relying on a failed match.
+    top = d26.create_fluid_parameters(1.48, 1.03)
+    model = d26.create_layer_cake_model([top, WATER, CRUST], [1.5, 1.5, 20.], HS)
+    reference = d26.compute_dispersion(model, period=10.)
+    options = d26.Options(method="continuation", verify_mode=False,
+                          c_guess=round(reference.phase_velocity, 3), root_tolerance=1.e-3)
+    loose = d26.compute_dispersion(model, period=10., options=options)
     c = loose.phase_velocity
     assert abs(c - reference.phase_velocity) > reference.options.root_tolerance, (
         "This test requires a less accurate saved root to exercise the energy check")

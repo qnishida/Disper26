@@ -126,7 +126,8 @@ RayleighVirtualLayerModel<T> buildAdaptiveRayleighVirtualLayers(
     const T& omega,
     int min_subdivisions = 1,
     int max_virtual_splits = rayleigh_max_virtual_splits,
-    double max_solid_step = std::numeric_limits<double>::infinity()
+    double max_solid_step = std::numeric_limits<double>::infinity(),
+    std::vector<int>* sample_stride = nullptr
 ) {
     RayleighVirtualLayerModel<T> out;
     out.splits_per_original_layer.resize(layers.size(), 1);
@@ -137,6 +138,15 @@ RayleighVirtualLayerModel<T> buildAdaptiveRayleighVirtualLayers(
     for (size_t i = 0; i < layers.size(); ++i) {
         int nsplit = computeAdaptiveRayleighSplitCount(
             layers[i], thicknesses[i], omega, min_subdivisions, max_virtual_splits, max_solid_step);
+        if (sample_stride) {
+            // Refine the reconstruction internally, preserving the requested
+            // output depths, including duplicate fluid/solid interface points.
+            const int samples = computeAdaptiveRayleighSplitCount(
+                layers[i], thicknesses[i], omega, min_subdivisions);
+            const int stride = 1 + (nsplit - 1) / samples;
+            sample_stride->push_back(stride);
+            nsplit = samples * stride;
+        }
         out.splits_per_original_layer[i] = nsplit;
         T h_sub = thicknesses[i] / T(nsplit);
         for (int j = 0; j < nsplit; ++j) {
@@ -146,6 +156,22 @@ RayleighVirtualLayerModel<T> buildAdaptiveRayleighVirtualLayers(
         }
     }
     return out;
+}
+
+// In a slow interface mode, Vs*T/2 in the underlying fast crust can be
+// many horizontal wavelengths. Bound k*dz by pi between projections onto
+// the decaying solid subspace, as for the analytical energy and K_g.
+template <typename T>
+RayleighVirtualLayerModel<T> buildRayleighStateMesh(
+    const std::vector<PhysicalParameters<T>>& layers,
+    const std::vector<T>& thicknesses, const T& omega, const T& c,
+    int samples, std::vector<int>* sample_stride = nullptr
+) {
+    if (disper26::psv::fluid::acoustic_ocean(layers))
+        return buildAdaptiveRayleighVirtualLayers(layers, thicknesses, omega, samples,
+            rayleigh_energy_max_splits, M_PI * get_scalar_val(c) / get_scalar_val(omega),
+            sample_stride);
+    return buildAdaptiveRayleighVirtualLayers(layers, thicknesses, omega, samples);
 }
 
 // Compute Eigenfunctions (Robust 4x4 Upward Match + Downward Integration)
@@ -168,8 +194,13 @@ std::vector<RayleighEigenfunctionPoint<T>> computeRayleighEigenfunctions(
         throw std::runtime_error("Rayleigh eigenfunctions do not support a liquid half-space.");
     }
 
-    auto virtual_layers = buildAdaptiveRayleighVirtualLayers(
-        layers, thicknesses, omega, numSubLayers, max_virtual_splits, max_solid_step);
+    std::vector<int> sample_stride;
+    auto virtual_layers = max_virtual_splits == rayleigh_max_virtual_splits &&
+                          !std::isfinite(max_solid_step)
+        ? buildRayleighStateMesh(layers, thicknesses, omega, phaseVelocity,
+                                 numSubLayers, &sample_stride)
+        : buildAdaptiveRayleighVirtualLayers(
+            layers, thicknesses, omega, numSubLayers, max_virtual_splits, max_solid_step);
     const auto& trace_layers = virtual_layers.layers;
     const auto& trace_thicknesses = virtual_layers.thicknesses;
     const int top_liquid_count = countTopLiquidLayersOrThrow(trace_layers);
@@ -186,6 +217,7 @@ std::vector<RayleighEigenfunctionPoint<T>> computeRayleighEigenfunctions(
     wave.z = make_zero_like(omega);
 
     if (top_liquid_count > 0) {
+        const bool acoustic = disper26::psv::fluid::acoustic_ocean(layers) != 0;
         const int solid_count = static_cast<int>(trace_layers.size()) - top_liquid_count;
         std::vector<PhysicalParameters<T>> solid_layers;
         std::vector<T> solid_thicknesses;
@@ -205,7 +237,8 @@ std::vector<RayleighEigenfunctionPoint<T>> computeRayleighEigenfunctions(
 
         for (int i = static_cast<int>(solid_layers.size()) - 1; i >= 0; --i) {
             wave.z = solid_thicknesses[i];
-            Eigen::Matrix<CT, 5, 5> Qshifted = disper26::psv::SolidPropagation::reduced(solid_layers[i], wave);
+            Eigen::Matrix<CT, 5, 5> Qshifted = disper26::psv::SolidPropagation::reduced(
+                solid_layers[i], wave, acoustic);
             Y_curr = Qshifted * Y_curr;
             max_val = 0.0;
             for (int m = 0; m < 5; ++m) max_val = std::max(max_val, std::abs(Y_curr(m)));
@@ -258,9 +291,10 @@ std::vector<RayleighEigenfunctionPoint<T>> computeRayleighEigenfunctions(
         state << uz, szz, ur, CT(T(0.0));
         results.push_back({currentDepth, state(2), state(0), state(1), state(3)});
 
+        int since_sample = 0;
         for (int i = 0; i < solid_count; ++i) {
             wave.z = -solid_thicknesses[i];
-            state = computeLayerMatrixP_SV_Explicit(solid_layers[i], wave) * state;
+            state = disper26::psv::SolidPropagation::state(solid_layers[i], wave, acoustic) * state;
             currentDepth += solid_thicknesses[i];
 
             Vector5 Y_local = interfaceMinors[i + 1];
@@ -273,6 +307,11 @@ std::vector<RayleighEigenfunctionPoint<T>> computeRayleighEigenfunctions(
                 CT uz_local = state(0);
                 state(1) = (uz_local * M23 + ur_local * M12) / M13;
                 state(3) = (ur_local * M14 + uz_local * M12) / M13;
+            }
+            if (!sample_stride.empty()) {
+                const int layer = virtual_layers.original_layer_index[top_liquid_count + i];
+                if (++since_sample < sample_stride[layer]) continue;
+                since_sample = 0;
             }
             results.push_back({currentDepth, state(2), state(0), state(1), state(3)});
         }

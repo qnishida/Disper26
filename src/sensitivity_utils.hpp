@@ -44,7 +44,8 @@ bool isModelIsotropic(const std::vector<PhysicalParameters<T>>& layers, const Ph
         double c33 = get_magnitude(p.c33);
         double c44 = get_magnitude(p.c44);
         double c66 = get_magnitude(p.c66);
-        double c13 = get_magnitude(p.c13);
+        // F = A - 2L can be negative even in a stable isotropic solid.
+        double c13 = get_val(p.c13);
         
         bool ok = true;
         if (std::abs(c11 - c33) > 1e-5 * c11) ok = false;
@@ -80,6 +81,8 @@ std::vector<SensitivityKernel> computeSensitivityKernelsFD(
     }
     
     std::vector<SensitivityKernel> kernels;
+    const int ocean = type == WaveType::Rayleigh
+        ? disper26::psv::fluid::acoustic_ocean(layers) : 0;
     
     // Helper to calc state (c, U, HV) at a given model
     // Returns tuple: <c, U, HV>
@@ -97,6 +100,24 @@ std::vector<SensitivityKernel> computeSensitivityKernelsFD(
         // (Assuming c_val_guess is close)
         // Helper root finder
         auto find_c = [&](double guess) {
+             if (ocean) {
+                 // The relative parameter perturbation is 1e-4. Start on
+                 // that scale around the requested mode, not at the low
+                 // end of a broad interval that may include other modes.
+                 auto bed = [&](double speed) {
+                     return calculateRayleighDispersion<T>(
+                         l_use, t_use, h_use, T(2.*M_PI*f_val), T(speed),
+                         NormalizationMode::None, nullptr, nullptr, nullptr, ocean)(I24);
+                 };
+                 for (double frac = 1.e-4; ; frac = std::min(2.*frac, .01)) {
+                     const double width = guess*frac;
+                     const auto candidates = searchRoots(bed, guess-width, guess+width,
+                         width/4., disper26::psv::fluid::acoustic_root_tolerance);
+                     if (candidates.size() == 1) return candidates.front();
+                     if (!candidates.empty() || frac == .01) break;
+                 }
+                 throw std::runtime_error("Cannot isolate the acoustic finite-difference root");
+             }
              // Robust Local Scan + Brent's method
              double search_radius = 0.5; // Increased from 0.2
              double dz = 0.01; 
@@ -170,7 +191,11 @@ std::vector<SensitivityKernel> computeSensitivityKernelsFD(
         
         Eigen::Matrix<ADS, 5, 1> seabedState;
         seabedState.setZero();
-        auto res = calculateDispersionFunction(l_ads, t_ads, h_ads, w_ad, c_ad, type, NormalizationMode::None, &seabedState);
+        auto res = ocean
+            ? calculateRayleighDispersion<ADS>(l_ads, t_ads, h_ads, w_ad, c_ad,
+                  NormalizationMode::None, &seabedState, nullptr, nullptr, ocean)
+            : calculateDispersionFunction(l_ads, t_ads, h_ads, w_ad, c_ad,
+                  type, NormalizationMode::None, &seabedState);
         ADS Delta = res(I24);
         
         double dD_dc = Delta.derivatives()[0];
@@ -223,6 +248,11 @@ std::vector<SensitivityKernel> computeSensitivityKernelsFD(
                 double delta = 1e-4; // 0.01% perturbation - High precision for Romberg
                 double p_val = (p_idx==0 ? vs : (p_idx==1 ? vp : rho));
                 double perturbation = p_val * delta;
+                if (i < ocean && p_idx == 0) {
+                    // Shear speed is fixed at zero in an acoustic layer.
+                    kernels.push_back({param_names[p_idx], i, 0., 0., 0.});
+                    continue;
+                }
                 
                 auto calc_perturbed = [&](double sign) {
                     std::vector<PhysicalParameters<T>> l_pert = layers;
@@ -286,6 +316,11 @@ std::vector<SensitivityKernel> computeSensitivityKernelsFD(
                 
                 double delta = 1e-4;
                 double perturbation = val_base * delta;
+                if (i < ocean && p_idx >= 4) {
+                    // Both shear moduli are fixed at zero.
+                    kernels.push_back({param_names[p_idx], i, 0., 0., 0.});
+                    continue;
+                }
                 
                 auto calc_perturbed = [&](double sign) {
                     std::vector<PhysicalParameters<T>> l_pert = layers;
@@ -880,6 +915,7 @@ struct HessianAD {
 
 // ComplexType specialization: HessianAD packs real+imag internally
 template<int N> struct ComplexType<HessianAD<N>> { using type = HessianAD<N>; };
+template<int N> inline constexpr bool disper26::psv::second_order_ad<HessianAD<N>> = true;
 
 // Helper overloads for HessianAD (visible at template instantiation point)
 template<int N> inline double get_scalar_val(const HessianAD<N>& x) { return x.r; }
@@ -3731,10 +3767,11 @@ struct RayleighEnergyResult {
 
 // Analytical layer moments remain regular when a vertical propagation exponent vanishes.
 template <typename T>
-RayleighLayerIntegrals<T> computeRayleighLayerIntegrals_Analytical(
+RayleighLayerIntegrals<T> computeRayleighStepIntegrals(
     T uz_top, T szz_top, T ur_top, T szr_top,
     const PhysicalParameters<T>& layer,
-    T h, T omega, T k
+    T h, T omega, T k, disper26_energy::RayleighMomentBasis<T>& basis,
+    bool first_step, bool acoustic_match
 ) {
     using CT = typename ComplexType<T>::type;
     if (isLiquidLayer(layer)) {
@@ -3752,11 +3789,25 @@ RayleighLayerIntegrals<T> computeRayleighLayerIntegrals_Analytical(
         const T szz_ur = factor * (gravity_coeff * m12 - m22);
         return {T(m11 + ur2), m22, zero, ur2, zero, szz_ur};
     }
+    if (first_step)
+        disper26_energy::prepare_rayleigh_moments(layer,h,omega,k,basis,acoustic_match);
     Eigen::Matrix<CT,4,4> moments;
     disper26_energy::rayleigh_moments(layer,h,omega,k,
-        std::array<CT,4>{toComplex(uz_top),toComplex(szz_top),toComplex(ur_top),toComplex(szr_top)},moments);
+        std::array<CT,4>{toComplex(uz_top),toComplex(szz_top),toComplex(ur_top),toComplex(szr_top)},
+        moments,basis);
     return {(moments(0,0)+moments(2,2)).real(),moments(1,1).real(),
             moments(3,3).real(),moments(2,2).real(),moments(0,3).real(),moments(1,2).real()};
+}
+
+template <typename T>
+RayleighLayerIntegrals<T> computeRayleighLayerIntegrals_Analytical(
+    T uz_top, T szz_top, T ur_top, T szr_top,
+    const PhysicalParameters<T>& layer,
+    T h, T omega, T k
+) {
+    disper26_energy::RayleighMomentBasis<T> basis;
+    return computeRayleighStepIntegrals(uz_top,szz_top,ur_top,szr_top,
+                                        layer,h,omega,k,basis,true,false);
 }
 
 // Analytical Rayleigh energy integrals (per-layer analytical + halfspace analytical)
@@ -3800,7 +3851,7 @@ RayleighEnergyResult<T> computeRayleighEnergyIntegrals_Analytical(
 
     auto virtual_layers = RayleighVirtualLayerModel<T>{};
     if (useAdaptiveSplit) {
-        virtual_layers = buildAdaptiveRayleighVirtualLayers(layers, thicknesses, omega, 1);
+        virtual_layers = buildRayleighStateMesh(layers, thicknesses, omega, phaseVelocity, 1);
     }
     const auto expected_states = [](const std::vector<PhysicalParameters<T>>& stack) {
         return stack.size() + 1
@@ -3834,6 +3885,8 @@ RayleighEnergyResult<T> computeRayleighEnergyIntegrals_Analytical(
         }
         usable_layers = M;
     }
+    const bool acoustic_match = disper26::psv::fluid::acoustic_ocean(layers) != 0;
+    disper26_energy::RayleighMomentBasis<T> basis;
     for (int layer_i = 0; layer_i < usable_layers; ++layer_i) {
         const auto& st = boundary_states[layer_i < liquid_count ? 2 * layer_i
                                                                : layer_i + liquid_count];
@@ -3841,9 +3894,14 @@ RayleighEnergyResult<T> computeRayleighEnergyIntegrals_Analytical(
         T ur_top = st.ur.real(), szr_top = st.szr.real();
 
         int original_i = virtual_layers.original_layer_index[layer_i];
-        auto sub_lint = computeRayleighLayerIntegrals_Analytical<T>(
+        // Reuse the basis only within equal steps of an acoustic model's
+        // original solid layer. Independent layers can have equal values.
+        const bool first = !acoustic_match || layer_i == 0 ||
+            virtual_layers.original_layer_index[layer_i-1] != original_i;
+        auto sub_lint = computeRayleighStepIntegrals(
             uz_top, szz_top, ur_top, szr_top,
-            virtual_layers.layers[layer_i], virtual_layers.thicknesses[layer_i], omega, k);
+            virtual_layers.layers[layer_i], virtual_layers.thicknesses[layer_i], omega, k,
+            basis, first, acoustic_match);
         add_layer_integrals(res.layer_integrals[original_i], sub_lint);
 
         const auto& p = layers[original_i];
@@ -4043,6 +4101,35 @@ RayleighEnergyResult<T> computeRayleighEnergyIntegrals_CT(
     return res;
 }
 
+// Only ratios of quadratic moments enter the weak-form derivatives.
+// Use a frozen power of two on the private fields before forming either
+// side. The AD quotient squares an integral, so the fourth power of a
+// displacement must fit, with headroom for its derivatives. Public
+// eigenfunctions and absolute energy integrals keep the surface scale.
+template <typename T>
+std::vector<RayleighStatePoint<T>> rayleighVariationalStates(
+    const std::vector<PhysicalParameters<T>>& layers,
+    const std::vector<T>& thicknesses, const PhysicalParameters<T>& halfSpace,
+    T omega, T cp, int samples, bool adaptive = true) {
+    auto points = propagateRayleighEigenstates<T>(
+        layers, thicknesses, halfSpace, omega, cp, samples, adaptive);
+    if (!disper26::psv::fluid::acoustic_ocean(layers)) return points;
+    double peak = 0.;
+    for (const auto& p : points)
+        peak = std::max(peak, get_magnitude(p.uz.real()));
+    constexpr int target = std::numeric_limits<double>::max_exponent/8;
+    if (peak > std::ldexp(1.,target) && std::isfinite(peak)) {
+        const T scale = make_zero_like(cp) + std::ldexp(1.,target-std::ilogb(peak));
+        for (auto& p : points) {
+            p.uz = p.uz * scale;
+            p.ur = p.ur * scale;
+            p.szz = p.szz * scale;
+            p.szr = p.szr * scale;
+        }
+    }
+    return points;
+}
+
 // Variational gradient for Rayleigh wave (templated for AD)
 template <typename T>
 Eigen::Matrix<T, Eigen::Dynamic, 1> computeVariationalGradientRayleigh_T(
@@ -4058,12 +4145,12 @@ Eigen::Matrix<T, Eigen::Dynamic, 1> computeVariationalGradientRayleigh_T(
     RayleighEnergyResult<T> energy;
     if (useAnalytical) {
         // Propagate with nsub=1 (boundary states only) + analytical integrals
-        auto boundary_pts = propagateRayleighEigenstates<T>(
+        auto boundary_pts = rayleighVariationalStates<T>(
             layers, thicknesses, halfSpace, omega, cp, 1, useAdaptiveSplit);
         energy = computeRayleighEnergyIntegrals_Analytical<T>(
             boundary_pts, layers, thicknesses, halfSpace, omega, cp, useAdaptiveSplit);
     } else {
-        auto eigen_pts = propagateRayleighEigenstates<T>(
+        auto eigen_pts = rayleighVariationalStates<T>(
             layers, thicknesses, halfSpace, omega, cp, numSubLayers, useAdaptiveSplit);
         energy = computeRayleighEnergyIntegrals_CT<T>(
             eigen_pts, layers, thicknesses, halfSpace, omega, cp, numSubLayers);
@@ -5123,7 +5210,7 @@ inline std::vector<SensitivityKernel> computeSensitivityKernelsWeakFormRayleigh(
             if (frequency_ready) {
                 du_value = frequency_du(j);
             } else {
-                auto eigen_pts = propagateRayleighEigenstates<adual>(
+                auto eigen_pts = rayleighVariationalStates<adual>(
                     d_layers, d_thick, d_hs, adual(omega), d_cp,
                     useAnalytical ? 1 : numSubLayers);
                 RayleighEnergyResult<adual> energy;
@@ -5239,7 +5326,7 @@ Eigen::VectorXd computeGroupVelocityKernelVariational(
             U_ad = energy.I3 / (c_ad * energy.I1);
         }
     } else {
-        auto eigen_pts = propagateRayleighEigenstates<ADS>(
+        auto eigen_pts = rayleighVariationalStates<ADS>(
             layers_ad, thicknesses_ad, halfspace_ad, omega_ad, c_ad,
             use_analytical ? 1 : num_sub_layers);
         RayleighEnergyResult<ADS> energy;
@@ -5571,7 +5658,8 @@ inline double polish_grid_kernel_root(
                 "GRID kernel root polish became non-finite and fallback interval is invalid");
         }
         const double step = (search_max - search_min) / 100.0;
-        auto roots = searchRoots(f_double, search_min, search_max, step, 1e-10);
+        auto roots = searchRoots(f_double, search_min, search_max, step,
+            disper26::psv::fluid::scan_tolerance(layers,type,1e-10));
         if (roots.empty()) {
             throw std::runtime_error(
                 "GRID kernel root polish became non-finite and bracket fallback found no root");

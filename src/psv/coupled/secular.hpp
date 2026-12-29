@@ -68,13 +68,32 @@ inline double cowling_secular(const Stack& m,double w,double c) {
     return Ocean(m,w).secular(c,SolidPropagation::subspace(m,w,c).bed());
 }
 
+// The bed residual is homogeneous of degree zero in the solid minors.
+// Remove derivatives of their arbitrary common amplitude before the next
+// matrix product. Nearly parallel halfspace modes can otherwise leave large
+// spurious second derivatives even when the deep displacement is negligible.
+// The factor is one at the evaluation point, preserving the recorded scales.
+template<class T>
+void fix_minor_amplitude(Eigen::Matrix<T,5,1>& y) {
+    int pivot = 0;
+    for (int j=1; j<5; ++j)
+        if (get_magnitude(y(j)) > get_magnitude(y(pivot))) pivot = j;
+    const double value = get_val(y(pivot));
+    if (value != 0 && std::isfinite(value)) {
+        const T constant = make_zero_like(y(pivot)) + value;
+        const T scale = constant / y(pivot);
+        y = y * scale;
+        y(pivot) = constant;
+    }
+}
+
 } // namespace disper26::psv::coupled
 
 // --- Main Dispersion Function ---
 
-// Returns the full vector Y at surface
-// Supports both solid and fluid (ocean) layers
-template <typename T, bool RealFiniteLayers = false>
+// I24 is the secular value. Request RawSurface for the physical surface
+// vector instead of the acoustic matching equation (diagnostic use only).
+template <typename T, bool RealFiniteLayers = false, bool RawSurface = false>
 Eigen::Matrix<T, 5, 1> calculateRayleighDispersion(
     const std::vector<PhysicalParameters<T>>& layers,
     const std::vector<T>& thicknesses, // Last element (half-space) thickness is ignored/infinite
@@ -84,7 +103,8 @@ Eigen::Matrix<T, 5, 1> calculateRayleighDispersion(
     NormalizationMode normMode = NormalizationMode::None,
     Eigen::Matrix<T, 5, 1>* seabedState = nullptr,
     std::vector<double>* sFactors = nullptr,
-    size_t* sIdx = nullptr
+    size_t* sIdx = nullptr,
+    int reference_ocean = 0
 ) {
     ++disper26_stats::dispersion_evals_total;
     if constexpr (std::is_same_v<T, double>) ++disper26_stats::dispersion_evals_double;
@@ -104,8 +124,18 @@ Eigen::Matrix<T, 5, 1> calculateRayleighDispersion(
         return Y_nan;
     }
 
+    // A finite difference may perturb one of several identical water
+    // layers. In that case the unperturbed stack selects the equation.
+    const int ocean = RawSurface ? 0 : (reference_ocean ? reference_ocean :
+        disper26::psv::fluid::acoustic_ocean(layers));
+    // The matching equation uses its own differentiable norm. Use only
+    // positive solid scales to preserve orientation and avoid pivot poles.
+    if (ocean && !sFactors) normMode = NormalizationMode::None;
+
     // 1. Initial Vector from Solid Half-Space
     Eigen::Matrix<T, 5, 1> Y = SolidPropagation::initial(halfSpaceParams, wave);
+    if constexpr (!std::is_same_v<T,double>)
+        if (ocean) disper26::psv::coupled::fix_minor_amplitude(Y);
 
     // 2. Propagate up through layers (Bottom to Top)
     // Track if we're currently in fluid mode
@@ -118,7 +148,8 @@ Eigen::Matrix<T, 5, 1> calculateRayleighDispersion(
 
         if (!inLiquidMode && !currentLayerIsLiquid) {
             // Solid to Solid: Normal 5x5 propagation
-            const auto B = SolidPropagation::reduced<RealFiniteLayers>(layers[i], wave);
+            const auto B = SolidPropagation::reduced<RealFiniteLayers>(
+                layers[i], wave, ocean != 0);
             Y = B * Y;
 
             // --- Scaling / Normalization ---
@@ -141,8 +172,8 @@ Eigen::Matrix<T, 5, 1> calculateRayleighDispersion(
                     double v = get_magnitude(Y(m));
                     if(v > max_val) max_val = v;
                 }
-                const double THRESHOLD = 1e10;
-                if (max_val > THRESHOLD) {
+                // Reserve the full exponent range for the next solid.
+                if (max_val > (ocean ? 1.e-20 : 1.e10)) {
                     double scale = 1.0 / max_val;
                     Y = Y * T(scale);
                 }
@@ -168,9 +199,21 @@ Eigen::Matrix<T, 5, 1> calculateRayleighDispersion(
                  }
             }
 
+            if constexpr (!std::is_same_v<T,double>)
+                if (ocean) disper26::psv::coupled::fix_minor_amplitude(Y);
         } else if (!inLiquidMode && currentLayerIsLiquid) {
             // Solid to Fluid Transition
             if (seabedState) *seabedState = Y;
+
+            if (i+1 == ocean) {
+                // Provided gauges cover the solids only. The boundary row
+                // is normalized identically in the value and AD passes.
+                const T f = disper26::psv::fluid::acoustic_secular(
+                    layers, thicknesses, ocean, omega, k, Y(I14), Y(I24));
+                Y.setConstant(make_zero_like(omega));
+                Y(I24) = f;
+                return Y;
+            }
 
             // Extract 2D state from 5D minors:
             // Z[0] = w (displacement) <- from Y(I14)

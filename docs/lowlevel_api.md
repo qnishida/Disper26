@@ -107,6 +107,13 @@ Love waves. Other spellings, including `"LOVE"`, select Rayleigh waves.
 Python's `search_roots` treats a nonpositive `n_search` as one interval.
 The low-level Fortran search rejects unknown wave names and nonpositive counts.
 
+For ordinary Rayleigh waves under a uniform, gravity-free ocean, one
+water layer suffices. The solver [matches at the seabed](fluid_layers.md#matching-a-uniform-acoustic-ocean-at-the-seabed).
+The raw binding `disper26py.compute_dispersion_value` reports the signed
+normalized mismatch in ppm for this case. Its magnitude can differ from
+the surface traction in `get_rayleigh_minors`. Check the mode count on
+both sides of a root, especially for slow waves near the bed.
+
 ```python
 period_layer_cake = 5.0  # s
 omega = 2.0 * math.pi / period_layer_cake
@@ -280,6 +287,11 @@ the amplitude and normalized sensitivity (p/epsilon)*d(epsilon)/dp are not
 regular there. A vertical-displacement zero is a pole of the ratio: values
 and sensitivities are undefined (NaN), not clipped or replaced by zero.
 The existing Love-wave and unrequested-output availability rules still apply.
+
+Even near a pole, a finite H/V value can vary strongly over the fixed
+relative perturbation of `compute_sensitivity_kernels_fd` (0.0001).
+Use automatic differentiation for the local sensitivity. For a numerical
+cross-check, vary the step and verify the same mode on both sides.
 
 <a id="seabed-compliance"></a>
 

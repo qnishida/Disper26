@@ -46,6 +46,66 @@ the solid side vanishes. No separate $\Delta\rho\,g\,w$ jump is added. When flui
 gravity is enabled, it modifies fluid propagation; the solid propagation
 equations remain non-gravitating.
 
+### Matching a uniform acoustic ocean at the seabed
+
+For ordinary Rayleigh waves, specify a uniform ocean as one layer.
+The solver propagates the solid minors upward to the seabed. It also
+transfers the zero-traction condition at the sea surface downward to
+the same depth. With zero gravity and constant density and $c_{33}$,
+the row $(b,a)=(0,1)\mathbf B$ gives the following equation for the
+displacement and normal traction at the bed.
+
+$$
+aT_{zz}+bw=0,\qquad
+a=\cosh(\nu H),\qquad b=-\rho\omega^2\,\sinh(\nu H)/\nu .
+$$
+
+On a bed-localized wave, upward propagation of the full water state
+can amplify the error in a tiny growing component by $\exp(2\nu H)$
+relative to the decaying component. For $\nu H>1/2$ the solver removes
+the common growth factor before evaluating the row, using
+$a=1+\exp(-2\nu H)$ and $b=-\rho\omega^2[1-\exp(-2\nu H)]/\nu$.
+It uses the regular functions of $\nu^2H^2$ near zero and in the
+oscillatory regime. If identical water layers are supplied, the row is
+multiplied by each matrix in surface-to-bed order. This preserves
+independent parameter sensitivities without requiring water subdivision.
+Near coincident vertical wavenumbers in a VTI solid, the solver uses
+the existing matrix exponential and its regular energy moments to avoid
+dividing by a vanishing modal gap.
+
+The scalar dispersion diagnostic for this case reports the signed bed
+mismatch in parts per million. With $Z=\rho\omega^2H$ for the total
+water depth, the value is
+
+$$
+10^6\,\frac{aT_{zz}+bw}
+{\sqrt{a^2+(b/Z)^2}\sqrt{T_{zz}^2+(Zw)^2}} .
+$$
+
+This expression stays regular at displacement and traction nodes. The
+shared residual limit of 0.1 corresponds to a dimensionless mismatch of
+$10^{-7}$. Acoustic scans use a root tolerance of $10^{-12}$ km/s or
+the requested tolerance if tighter. A coarser GRID extrapolation
+tolerance still controls convergence across meshes. The raw surface minors
+remain a separate diagnostic and can lose precision on evanescent waves.
+See [endpoint calibration](mode_counting.md#endpoint-calibration) for
+the mode index at a rounded root. Stratified oceans and fluid Cowling
+models retain their existing boundary equations.
+
+The [regression grid](../tests/python/test_acoustic_matching.py) covers
+the fundamental mode at periods of 2 to 10 s, water depths of 0.1 to
+6 km, and sediment shear speeds of 0.15 to 1.5 km/s. These ranges do
+not define a universal frequency cutoff. A thick **solid** layer can
+still overflow the unscaled compound propagator. For example, at 1 Hz
+with 6 km of water above 0.8 km of sediment ($V_s=0.15$ km/s), the
+fundamental speed is about 0.134 km/s. The 12 km fast crust in the test
+model then spans about 560 horizontal decay lengths $1/k$. Products in
+its compound matrix can grow as $\exp(2kh)$ for crustal thickness $h$.
+Representing this crust by two identical 6 km layers resolves the mode
+with the original single water layer. Check the count on both sides of
+the root and repeat with finer solid layers to confirm convergence.
+Splitting a uniform ocean cannot resolve a solid-layer overflow.
+
 ### Rayleigh Eigenfunctions
 
 `compute_eigenfunctions_rayleigh` supports an ocean stack at the top of a solid
@@ -76,6 +136,19 @@ The returned dictionary also includes `is_fluid`, a boolean array marking
 samples inside the fluid stack. At the seabed, the solid-side state is recovered
 from the existing minor-vector interface relation; duplicated interface depths
 may appear so that fluid-side and solid-side states remain distinct.
+
+For a uniform acoustic ocean the internal solid reconstruction also
+limits each step to half the horizontal wavelength, $\pi/k$. In fast
+rock below a slow interface wave the usual $V_s T/2$ step can be much
+larger. The extra projections onto the decaying solid solution preserve
+the requested output sampling. Analytical weak-form integrals use the
+same bound. Surface normalization still requires the actual bed fields
+and their quadratic moments to fit in floating-point range. Derivatives
+of these quantities can exceed that range first, even when the phase
+and group velocities are finite. A solid
+layer requiring more than one million internal reconstruction steps
+raises an error. This limit is separate from the existing cap of 64
+solid intervals per input layer in the sampled eigenfunction output.
 
 ### Rayleigh Variational Gradients
 
@@ -140,8 +213,22 @@ For Layer-cake models the public `integration="auto"` option selects these
 analytical integrals when the fluid layers form a contiguous stack at the top
 of the model above a solid halfspace. Buried fluids and a fluid halfspace are outside
 the supported ocean geometry. Pass `integration="trapezoidal"` to use the
-trapezoidal integrals as a check. The point-based
+trapezoidal integrals as a check. On strongly localized modes a coarse
+trapezoidal mesh can give inaccurate group velocities and gradients.
+Check convergence as the integration density increases. Integrating
+the sampled eigenfunction output separately is subject to its solid
+sampling cap. The point-based
 `compute_energy_integrals_analytical_rayleigh` remains solid-only.
+
+The low-level finite-difference check uses the boundary equation of
+the unperturbed uniform ocean for both signs of each perturbation,
+including changes to a single water layer. The fluid shear parameters
+stay fixed at zero. The check requires a phase speed near an isolated
+root and raises an error if its local scan cannot select a single root.
+Check the mode independently where branches approach one another.
+In very soft sediment, the default relative perturbation of $10^{-4}$
+in a single stiffness can give appreciable truncation error. Check the
+change on halving the perturbation or compare with automatic differentiation.
 
 Interface-depth derivatives (`compute_interface_kernels`,
 `compute_interface_hessian_row`) are not available for models with fluid
