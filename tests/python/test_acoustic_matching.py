@@ -208,7 +208,7 @@ def test_signed_bed_equation(x):
     hs = low.create_isotropic_parameters(3.2, 5.8, 2.7)
     ocean = low.create_fluid_parameters(1.5, rho)
     y = raw.get_rayleigh_minors([], [], hs, w, c, "Rayleigh")
-    a, b = y[4], rho*w*w*h*y[2]
+    a, b, horizontal = y[4], rho*w*w*h*y[2], -rho*w*w*h*y[0]
     if x < 0:
         arg = math.sqrt(-x)
         co, si = math.cos(arg), math.sin(arg)/arg
@@ -216,7 +216,7 @@ def test_signed_bed_equation(x):
         co, si = 1., math.tanh(math.sqrt(x))/math.sqrt(x)
     else:
         co, si = 1., 1.
-    ref = (co*a-si*b)/(math.hypot(a, b)*math.hypot(co, si))
+    ref = (co*a-si*b)/(math.hypot(a, b, .6*horizontal)*math.hypot(co, si))
     actual = raw.compute_dispersion_value([ocean], [h], hs, w, c, "Rayleigh")
     assert actual*1e-6 == pytest.approx(ref, abs=1e-12)
     if abs(x) < 10:
@@ -416,14 +416,175 @@ def test_ad_near_bed_displacement_node(period, c, dc, du):
         np.testing.assert_allclose(actual, [dc, du], rtol=1e-7, atol=1e-10)
 
 
-@pytest.mark.filterwarnings("ignore:The bed residual check failed")
-def test_group_velocity_near_bed_displacement_node():
-    # Rounding can trigger the residual warning. The group speed must
-    # still agree at both ends of the verified interval for this mode.
-    s = d26.compute_dispersion(model(.1, 1., 1.), period=2.998102, outputs=SPEEDS)
-    assert s.diagnostics.mode_verified
-    assert s.phase_velocity == pytest.approx(2.294720504272967, abs=1e-12)
-    assert s.group_velocity == pytest.approx(1.5440696280156405, rel=1e-9)
+def node_profiles():
+    m = model(.1, 1., 1.)
+    ocean, silt, crust = m.materials
+    grid = d26.create_grid_model([0., .1, .1, 1.1, 1.1, 13.1, 13.1],
+                                 [ocean, ocean, silt, silt, crust, crust, m.halfspace],
+                                 interpolation="stiffness")
+    return m, grid
+
+
+# Independent 95-digit full-state determinant and implicit derivative.
+# The bed vertical displacement changes sign at about 2.998096857 s.
+@pytest.mark.parametrize("period,c,u", [
+    (2.998, 2.294682550057702, 1.544040505753118),
+    (2.998102, 2.294720504272967, 1.5440696280156405),
+    (2.998151, 2.294738736848585, 1.5440836190269536),
+    (2.9982, 2.294756969208889, 1.5440976106261093),
+])
+def test_speeds_near_bed_displacement_node(period, c, u):
+    args = (*stack(.1, 1., 1.), 2*math.pi/period)
+    sides = [c-1e-10, c+1e-10]
+    assert [low.compute_mode_count(*args, x) for x in sides] == [0, 1]
+    left, right = [raw.compute_dispersion_value(*args, x, "Rayleigh") for x in sides]
+    assert left*right < 0
+    for m in node_profiles():
+        for outputs in (SPEEDS[:1], SPEEDS):
+            s = d26.compute_dispersion(m, period=period, outputs=outputs)
+            assert s.diagnostics.status == "ok" and s.diagnostics.mode_verified
+            assert abs(s.phase_velocity-c) <= s.options.root_tolerance
+            # Rounding can place a verified root on either side of the jump.
+            assert s.diagnostics.level_mode_verified
+            for level, verified in enumerate(s.diagnostics.level_mode_verified):
+                assert verified and d26.compute_mode_count(s, level=level) in (0, 1)
+            if outputs == SPEEDS:
+                assert s.group_velocity == pytest.approx(u, rel=1e-9)
+
+
+@pytest.mark.parametrize("verify", ["every", "endpoints"])
+def test_strict_bed_check_near_node(verify):
+    strict = d26.Options(strict=True, verify=verify, start="long")
+    periods = [4., 2.9982, 2.998151, 2.998102, 2.998]
+    for m in node_profiles():
+        context = d26.create_dispersion_context()
+        # Which residual rejects a rounded root can depend on the last
+        # ulp. The fixed scan interval below separates the two checks.
+        try:
+            curve = d26.compute_dispersion_curve(m, periods=periods, options=strict,
+                                                 context=context)
+        except d26.Error as exc:
+            assert exc.code == "not_converged"
+        else:
+            assert all(s.diagnostics.status == "ok" for s in curve.solutions)
+            assert curve.solutions[-1].diagnostics.mode_verified
+        s = d26.compute_dispersion(m, period=4., options=strict, context=context)
+        assert s.diagnostics.status == "ok"
+        reference = d26.compute_dispersion(m, period=4., options=strict)
+        assert abs(s.phase_velocity-reference.phase_velocity) <= strict.root_tolerance
+
+
+@pytest.mark.parametrize("period,c", [
+    (2.997533, 2.294508767379677),
+    (2.998151, 2.294738736848585),
+    (3., 2.295426579963245),
+])
+def test_strict_counted_interval_is_not_a_tracking_violation(period, c):
+    bounds = (c-1e-7, c+1e-7)
+    args = (*stack(.1, 1., 1.), 2*math.pi/period)
+    assert [low.compute_mode_count(*args, x) for x in bounds] == [0, 1]
+
+    def solve(m, policy):
+        opts = d26.Options(strict=True, verify="every", c_range=bounds,
+                           on_violation=policy)
+        try:
+            s = d26.compute_dispersion(m, period=period, options=opts)
+        except d26.Error as exc:
+            assert exc.code == "not_converged"
+            return None
+        assert s.diagnostics.mode_verified
+        assert abs(s.phase_velocity-c) <= opts.root_tolerance
+        return s.diagnostics.fallback_reasons
+
+    for m in node_profiles():
+        # Rounding can change which intervals require a second search.
+        # Once the count is correct the result must be policy independent.
+        result = solve(m, "fallback")
+        if period == 3.:
+            assert result is not None
+        assert solve(m, "error") == result
+        assert solve(m, "missing") == result
+
+
+@pytest.mark.parametrize("grid,bounds", [
+    (False, (2.294, 2.296)), (True, (2.294, 2.296)), (True, None),
+])
+def test_strict_initial_refinement_retries_once(grid, bounds):
+    m = node_profiles()[int(grid)]
+    reason = "initial_range_secular" if bounds else "local_bracket_or_residual"
+    # Select an actual strict-only retry without prescribing Brent's last bit.
+    # No period history exists, even for the finer levels of a GRID solve.
+    for tick in range(2997500, 2998701, 5):
+        period = tick*1e-6
+        opts = d26.Options(verify="every", c_range=bounds, on_violation="fallback")
+        trial = d26.compute_dispersion(m, period=period, options=opts)
+        if trial.diagnostics.fallback_count:
+            continue
+        opts.strict = True
+        try:
+            refined = d26.compute_dispersion(m, period=period, options=opts)
+        except d26.Error as exc:
+            assert exc.code == "not_converged"
+            continue
+        if refined.diagnostics.fallback_reasons != [reason]:
+            continue
+        assert refined.diagnostics.mode_count_evaluations > trial.diagnostics.mode_count_evaluations
+        for policy in ("error", "missing"):
+            opts.on_violation = policy
+            s = d26.compute_dispersion(m, period=period, options=opts)
+            assert s.diagnostics.fallback_reasons == [reason]
+            assert s.diagnostics.fallback_count == 1 and s.diagnostics.mode_verified
+            assert abs(s.phase_velocity-refined.phase_velocity) <= opts.root_tolerance
+        return
+    pytest.fail("No checked initial root required a single strict refinement")
+
+
+def test_strict_bed_check_recovers_before_saving_each_root():
+    # At 3 s the first scan interval is narrower than the root tolerance.
+    # Its lower endpoint has a weighted mismatch of about 0.002 ppm and
+    # a normal-only mismatch of about 0.87 ppm on this constant profile.
+    c = 2.295426579963245
+    bounds = (c-2e-13, c+7.98e-11)
+    for m in node_profiles():
+        opts = d26.Options(verify="none", c_range=bounds, on_violation="fallback")
+        trial = d26.compute_dispersion(m, period=3., options=opts)
+        assert not trial.diagnostics.mode_verified
+        assert trial.diagnostics.mode_count_evaluations == 0
+        assert abs(trial.phase_velocity-c) > 1e-13
+        opts.strict = True
+        s = d26.compute_dispersion(m, period=3., options=opts)
+        diag = s.diagnostics
+        assert diag.status == "ok" and diag.mode_verified
+        assert diag.fallback_count == len(diag.level_mode_verified) > 0
+        assert all(diag.level_mode_verified)
+        assert abs(s.phase_velocity-c) < abs(trial.phase_velocity-c)
+        for policy in ("error", "missing"):
+            opts.on_violation = policy
+            with pytest.raises(d26.Error) as exc:
+                d26.compute_dispersion(m, period=3., options=opts)
+            assert exc.value.code == "tracking_violation"
+
+
+def test_small_bed_residual_does_not_certify_a_trial_speed():
+    # A small normalized mismatch alone gives no bound on the speed error.
+    c = .5695784067966121
+    trial = c+1e-8
+    args = (*stack(6., .65), 2*math.pi)
+    assert abs(raw.compute_dispersion_value(*args, trial, "Rayleigh")) < .1
+    assert low.compute_mode_count(*args, trial) == 1
+    for strict in (False, True):
+        options = d26.Options(c_guess=trial, strict=strict)
+        s = d26.compute_dispersion(model(6., .65), period=1., options=options)
+        assert s.diagnostics.mode_verified and d26.compute_mode_count(s) == 0
+        assert abs(s.phase_velocity-c) <= options.root_tolerance
+        # Even without an integer count, a scan must locate a crossing
+        # rather than accepting the small residual at the initial guess.
+        options = d26.Options(method="continuation", verify_mode=False,
+                              c_guess=trial, strict=strict)
+        s = d26.compute_dispersion(model(6., .65), period=1., options=options)
+        assert not s.diagnostics.mode_verified
+        assert s.diagnostics.mode_count_evaluations == 0
+        assert abs(s.phase_velocity-c) <= options.root_tolerance
 
 
 @pytest.mark.parametrize("period,c,hss,hsp,hpp", [
@@ -440,11 +601,7 @@ def test_hessian_near_bed_displacement_node(period, c, hss, hsp, hpp):
 
 
 def test_group_kernel_near_bed_displacement_node():
-    m = model(.1, 1., 1.)
-    ocean, silt, crust = m.materials
-    grid = d26.create_grid_model([0., .1, .1, 1.1, 1.1, 13.1, 13.1],
-                                 [ocean, ocean, silt, silt, crust, crust, m.halfspace],
-                                 interpolation="stiffness")
+    m, grid = node_profiles()
     # Tying the two endpoints reproduces a layer Vp perturbation. Requesting
     # H/V also exercises the default layer kernel's switch to full AD.
     for profile, indices in ((m, [4]), (grid, [7, 10])):
@@ -524,6 +681,12 @@ def test_uniform_grid_tied_solid_gradients():
         y = actual[key].reshape(-1, 6)
         tied = np.vstack((y[2]+y[3], y[4]+y[5], y[6]))
         np.testing.assert_allclose(tied, ref[key].reshape(-1, 6)[1:], rtol=1e-6, atol=1e-8)
+    # Vary crustal L alone, holding A, C, F, N and density fixed. This
+    # breaks isotropy even at an isotropic reference model. The 95-digit
+    # full-state reference follows the root at L +/- 1e-20 GPa.
+    for values in (ref["hv_ratio"].reshape(-1, 6)[2, 3],
+                   actual["hv_ratio"].reshape(-1, 6)[4:6, 3].sum()):
+        assert values == pytest.approx(7.676300239479e-6, rel=1e-6, abs=0.)
 
 
 def test_graded_grid_keeps_the_fundamental():

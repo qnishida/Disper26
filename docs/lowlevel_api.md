@@ -110,9 +110,10 @@ The low-level Fortran search rejects unknown wave names and nonpositive counts.
 For ordinary Rayleigh waves under a uniform, gravity-free ocean, one
 water layer suffices. The solver [matches at the seabed](fluid_layers.md#matching-a-uniform-acoustic-ocean-at-the-seabed).
 The raw binding `disper26py.compute_dispersion_value` reports the signed
-normalized mismatch in ppm for this case. Its magnitude can differ from
-the surface traction in `get_rayleigh_minors`. Check the mode count on
-both sides of a root, especially for slow waves near the bed.
+weighted mismatch in ppm. The scale includes 0.6 times the solid horizontal
+displacement in traction units. The surface diagnostic in `get_rayleigh_minors`
+is unchanged. A small mismatch alone cannot certify a root. Check the sign
+and the mode count on both sides, especially near a vertical displacement node.
 
 ```python
 period_layer_cake = 5.0  # s

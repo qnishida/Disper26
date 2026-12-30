@@ -7,6 +7,9 @@ namespace disper26::psv::fluid {
 // Match the default public root tolerance in km/s.
 inline constexpr double acoustic_root_tolerance = 1.e-12;
 
+// Empirical weight on solid horizontal motion in the residual scale only.
+inline constexpr double acoustic_horizontal_weight = 0.6;
+
 // Return the size of a contiguous, uniform, gravity-free surface ocean.
 // Stiffness interpolation can introduce roundoff between identical nodes.
 template<class T>
@@ -44,6 +47,7 @@ template<class T>
 T acoustic_secular(const std::vector<PhysicalParameters<T>>& layers,
                    const std::vector<T>& heights, int count,
                    const T& omega, const T& k, const T& w, const T& traction,
+                   double horizontal,
                    std::vector<double>* scales = nullptr, size_t* index = nullptr) {
     using std::sqrt;
     const T zero = make_zero_like(k);
@@ -92,19 +96,21 @@ T acoustic_secular(const std::vector<PhysicalParameters<T>>& layers,
         if (*index >= scales->size()) return make_nan<T>();
         norm = (*scales)[(*index)++];
     } else {
-        // Signed normalized dot product in (Z*w, Tzz) coordinates.
+        // Horizontal motion supplies a scale near a vertical node. The
+        // fluid still couples only to normal displacement and traction.
         const double Z = get_val(layers.front().rho)*get_val(omega2)*depth;
         if (!(Z>0)) return make_nan<T>();
-        const double u = Z*get_val(w), v = get_val(b)/Z;
+        const double vertical = Z*get_val(w), v = get_val(b)/Z;
         const double row2 = get_val(a)*get_val(a) + v*v;
-        const double bed2 = get_val(traction)*get_val(traction) + u*u;
-        if (!(row2>0 && bed2>0)) return make_nan<T>();
-        norm = sqrt(row2)*sqrt(bed2);
-        if (scales) scales->push_back(norm);
+        const double normal2 = get_val(traction)*get_val(traction) + vertical*vertical;
+        // A vanished normal state cannot certify a match, even with nonzero H.
+        if (!(row2>0 && normal2>0)) return make_nan<T>();
+        const double h = (Z*horizontal)*acoustic_horizontal_weight;
+        norm = sqrt(row2)*sqrt(normal2 + h*h);
     }
     if (!(norm>0) || !std::isfinite(norm)) return make_nan<T>();
-    // Report in parts per million: the shared 0.1 residual gate then
-    // requires a dimensionless backward error below 1e-7.
+    if (scales && !index) scales->push_back(norm);
+    // Signed weighted mismatch in ppm. This is not a velocity error estimate.
     return 1.e6*(a*traction + b*w)/norm;
 }
 

@@ -192,7 +192,8 @@ in `continuation_recover` may carry an unverified index. Only a solution
 checked at all used levels has `diagnostics.mode_verified=True`. Consult
 `level_mode_verified` for individual levels. A partial recovery verifies
 only the recovered levels. These flags are independent of convergence, and
-`strict=True` does not add mode checks.
+`strict=True` leaves the verification frequency unchanged. A stricter
+residual check can trigger the selected recovery policy.
 
 Inspect `predictors`, `fallback_reasons`, `fallback_count` and
 `mode_count_evaluations` for the search history. `predictor_ad_evaluations`
@@ -327,24 +328,47 @@ levels only as needed.
 
 ### Seabed residual warnings
 
+For ordinary Rayleigh waves under a uniform, gravity-free ocean, the
+[seabed residual](fluid_layers.md#matching-a-uniform-acoustic-ocean-at-the-seabed)
+uses horizontal motion on the solid side to stabilize its scale. Its
+magnitude in ppm does not estimate the speed error. Close to a vertical
+displacement node, H/V can be unreliable even for a verified mode with
+`status="ok"`. Solid eigenfunction amplitudes can become very large when
+normalized to unit vertical displacement at the sea surface. Check amplitude
+and sensitivity estimates separately before using them near a node.
+
+`Options(strict=True)` also checks the mismatch using only normal
+displacement and traction. Both residuals must be finite and at most
+0.1 ppm in magnitude on each mesh before prediction or GRID extrapolation.
+When `c_range` isolates the requested mode, either residual can trigger
+one more search in mode order. The same rule applies to a verified GRID
+level initialized from a coarser mesh before it has any period history.
+These initial refinements apply under every `on_violation` policy.
+For a failed prediction at a level with period history or an unchecked
+initial range, a policy with recovery retries once and checks the new root. With
+`on_violation="error"` or `"missing"`, strict tracking raises
+`tracking_violation` in those cases. A root that fails the final residual
+check raises `not_converged`.
+Plain unchecked continuation never adds a mode count. If it finds no
+candidate, it raises `root_not_found` before the strict check.
+
 For a Rayleigh layer model with a uniform, gravity-free ocean and elastic
 solids, a mode trapped below a fast solid layer can couple very weakly to
-the bed. Rounding its speed can then produce a large
-[bed residual](fluid_layers.md#matching-a-uniform-acoustic-ocean-at-the-seabed).
+the bed. Rounding its speed can then produce a large weighted mismatch.
 Only after a counted search fails the residual check does the high-level
 solver recheck the sign change and the mode counts on both sides.
-Ordinary successes, unchecked searches, raw scans, GRID and direct Cowling
-retain their existing acceptance rules.
+This recovery is unavailable for unchecked searches, raw scans, GRID
+and direct Cowling.
 
 | Result | Interpretation |
 | --- | --- |
 | `diagnostics.status == "warning"` and `solution.warning_reason == "bed_residual_exceeded"` | The count changes from the requested mode to the next. `mode_verified` is true, but phase velocity has `convergence="not_converged"`. Python issues `ConvergenceWarning`. |
 | `diagnostics.missing_reason == "bed_interval_unverified"` | The solver could not confirm an isolated interval. Requested values are NaN. A mode outside the search window retains `mode_not_found`. |
-| `Options(strict=True)` | A failed bed residual check raises `not_converged` without attempting this recovery. |
+| `Options(strict=True)` | A counted search that fails the bed residual check raises `not_converged` without attempting this recovery. |
 
 For a bed warning, the solver saves the lower endpoint so that
 `compute_mode_count(solution)` returns the requested index. The solution
-reports the absolute `bed_residual_ppm` there and the interval width
+reports the absolute weighted `bed_residual_ppm` there and the interval width
 `root_bracket_width` in flat-model km/s, before any spherical correction.
 The width is at most the tighter of `root_tolerance` and $10^{-12}$ km/s.
 Neither quantity estimates the physical error in the velocity. For other

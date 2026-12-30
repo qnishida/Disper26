@@ -366,6 +366,7 @@ ModeSolution compute_dispersion_in_context(const PreparedModel& prepared,double 
         d.roots={d.c};d.diagnostics.convergence="converged";
     }
     } catch(const ModeOrderResidualFailure& e) {
+        if (o.strict) throw Error("not_converged", e.what());
         if (!can_check_bed_interval(d, base)) throw;
         return check_bed_interval(std::move(d), base, e);
     } catch(const ModeOrderRootNotFound& e) {

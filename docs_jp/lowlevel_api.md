@@ -110,9 +110,11 @@ Fortran の低水準の根探索では、未定義の波種やゼロ以下の探
 
 重力を含めない通常の Rayleigh 波では、一様な海水は 1 層で指定できます。
 [海底で境界条件を合わせる](../docs/fluid_layers.md#matching-a-uniform-acoustic-ocean-at-the-seabed)ため、
-この場合の `disper26py.compute_dispersion_value` は正規化した符号付き残差を ppm で返します。
-`get_rayleigh_minors` が返す海面の応力とは値の尺度が異なります。
-特に海底に局在する低速な波では、根の両側でモード番号を確認してください。
+この場合の `disper26py.compute_dispersion_value` は重み付きの符号付き残差を ppm で返します。
+正規化の分母には、応力の単位に換算した固体側の水平変位を重み 0.6 で含めます。
+`get_rayleigh_minors` は従来どおり海面の値を返します。残差が小さくても
+速度の精度は保証されません。特に海底の鉛直変位がゼロに近いときは、
+根の両側で分散関数の符号とモード数を確認してください。
 
 ```python
 period_layer_cake = 5.0  # s

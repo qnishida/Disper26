@@ -217,12 +217,27 @@ def test_warning_does_not_seed_predictions_or_escape_the_requested_policy():
     assert exc.value.code == "tracking_violation"
 
 
-def test_raw_scans_and_unchecked_continuation_keep_the_residual_gate():
+@pytest.mark.parametrize("verify", ["every", "endpoints"])
+def test_strict_curve_failure_allows_context_reuse(verify):
+    model = d26.create_layer_cake_model(*stack(CASES[0], d26))
+    context = d26.create_dispersion_context()
+    opts = d26.Options(strict=True, verify=verify, start="long")
+    with pytest.raises(d26.Error) as exc:
+        d26.compute_dispersion_curve(model, periods=[6., 4.], context=context, options=opts)
+    assert exc.value.code == "not_converged"
+    s = d26.compute_dispersion(model, period=6., context=context, options=opts)
+    reference = d26.compute_dispersion(model, period=6., options=opts)
+    assert s.diagnostics.mode_verified
+    assert abs(s.phase_velocity-reference.phase_velocity) <= opts.root_tolerance
+
+
+@pytest.mark.parametrize("strict", [False, True])
+def test_raw_scans_and_unchecked_continuation_keep_the_residual_gate(strict):
     c = CASES[0][6]
     args = (*stack(CASES[0], low), math.pi/2)
     assert not low.search_roots(*args, c-.0001, c+.0001, 101, "Rayleigh")
     model = d26.create_layer_cake_model(*stack(CASES[0], d26))
-    opts = d26.Options(method="continuation", c_guess=c, verify_mode=False)
+    opts = d26.Options(method="continuation", c_guess=c, verify_mode=False, strict=strict)
     with pytest.raises(d26.Error) as exc:
         d26.compute_dispersion(model, period=4., options=opts)
     assert exc.value.code == "root_not_found"

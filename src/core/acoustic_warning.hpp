@@ -87,7 +87,6 @@ inline bool stable_bed_group(double u, double other) {
 
 inline ModeSolution check_bed_interval(SolutionData d, const VelocityGridRefinement& mesh,
                                        const ModeOrderResidualFailure& initial) {
-    if (d.options.strict) throw Error("not_converged", initial.what());
     const double w = 2*M_PI/d.period;
     constexpr auto wave = WaveType::Rayleigh;
     auto& diag = d.diagnostics;

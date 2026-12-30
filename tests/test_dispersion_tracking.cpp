@@ -1,6 +1,55 @@
 #include "../src/api_impl.hpp"
 #include <iostream>
 
+static void check_strict_history(const VelocityGridRefinement& bed, double previous) {
+    namespace api=disper26::api;
+    api::detail::DispersionTracking seed;
+    seed.initial_period=false;
+    seed.histories[0].periods={2.98};
+    seed.histories[0].roots={previous};
+    seed.histories[0].previous_prediction_error=0.;
+    // Select a rejected local candidate without fixing Brent's last bit.
+    for(int i=2997500;i<=2998700;i+=5) {
+        const double t=i*1.e-6, omega=2*M_PI/t;
+        api::Options o;
+        o.predictor="history";
+        o.method="continuation";
+        o.verify_mode=false;
+        api::Diagnostics d;
+        auto q=seed;
+        const auto solve=[&] {return q.root(bed,t,WaveType::Rayleigh,0,o,previous,{},d);};
+        if(!api::detail::strict_bed_error(bed,omega,solve())) continue;
+        q=seed;
+        d={};
+        o.strict=true;
+        try {
+            solve();
+            throw std::runtime_error("Unchecked continuation kept a rejected strict root");
+        } catch(const api::Error& e) {
+            if(e.code!="not_converged" || d.mode_count_evaluations || d.fallback_count ||
+               q.histories[0].roots!=seed.histories[0].roots ||
+               q.histories[0].periods!=seed.histories[0].periods)
+                throw std::runtime_error("Strict rejection changed history or counted modes");
+        }
+        q=seed;
+        d={};
+        o.method="continuation_recover";
+        try {
+            const auto root=solve();
+            if(api::detail::strict_bed_error(bed,omega,root) ||
+               d.fallback_count!=1 || d.fallback_reasons.at(0)!="local_bracket_or_residual" ||
+               !d.mode_count_evaluations || !d.level_mode_verified.at(0) ||
+               q.histories[0].roots!=std::vector<double>{previous,root})
+                throw std::runtime_error("Strict recovery saved an unchecked root");
+            return;
+        } catch(const api::Error& e) {
+            if(e.code!="not_converged" || q.histories[0].roots!=seed.histories[0].roots)
+                throw;
+        }
+    }
+    throw std::runtime_error("No strict history recovery near the displacement node");
+}
+
 int main() {
     // A good continuation prediction should not scan the whole old window.
     // A wider bracket must still reject two observable neighbouring roots.
@@ -80,6 +129,60 @@ int main() {
     const auto first=api::compute_dispersion(model,8.,"Rayleigh",1);
     auto data=api::Access::solution(first);
     {
+        // A small, fixed offset from the reference root near the node
+        // separates the two limits without depending on Brent's last ulp.
+        const auto water=api::create_fluid_parameters(1.5,1.03);
+        const auto silt=api::create_isotropic_parameters(1.,2.,1.9);
+        const auto crust=api::create_isotropic_parameters(3.2,5.8,2.7);
+        const auto wet=api::create_layer_cake_model({water,silt,crust},{.1,1.,12.},high);
+        const auto bed=api::detail::mesh(wet,0);
+        const double w=2*M_PI/2.998151, c=2.294738736848585+5.e-14;
+        const double value=calculateDispersionPhaseValueDouble(
+            bed.layers,bed.thicknesses,bed.halfspace,w,c,WaveType::Rayleigh);
+        if(!(std::abs(value)<=kAdaptiveResidualLimit))
+            throw std::runtime_error("Expected a small weighted bed mismatch");
+        const char* error=api::detail::strict_bed_error(bed,w,c);
+        if(!error || std::string(error).find("Normal-only")==std::string::npos)
+            throw std::runtime_error("Strict check accepted a large normal mismatch");
+        check_strict_history(bed,api::compute_dispersion(wet,2.98,"Rayleigh",0).phase_velocity());
+
+        // Constants may have empty derivative vectors. Testing the tangent
+        // must not resize them or ignore an independent stiffness seed.
+        using AD=Eigen::AutoDiffScalar<Eigen::VectorXd>;
+        PhysicalParameters<AD> p;
+        p.c13.derivatives()=Eigen::VectorXd::Unit(3,1);
+        if(disper26::psv::isotropic_tangent(p) || p.c44.derivatives().size() ||
+           p.c11.derivatives().size() || p.c33.derivatives().size())
+            throw std::runtime_error("Incorrect partial F seed");
+        p.c33.derivatives()=p.c13.derivatives();
+        if(disper26::psv::isotropic_tangent(p) || p.c11.derivatives().size())
+            throw std::runtime_error("Incorrect partial C seed");
+        p.c11.derivatives()=p.c33.derivatives();
+        if(!disper26::psv::isotropic_tangent(p) || p.c44.derivatives().size())
+            throw std::runtime_error("Isotropic tangent with constant L was lost");
+
+        using Nested=Eigen::AutoDiffScalar<Eigen::Matrix<AD,Eigen::Dynamic,1>>;
+        PhysicalParameters<Nested> nested;
+        nested.c13.derivatives().resize(1);
+        nested.c13.derivatives()[0].value()=0.;
+        nested.c13.derivatives()[0].derivatives()=Eigen::VectorXd::Ones(1);
+        if(disper26::psv::isotropic_tangent(nested))
+            throw std::runtime_error("First-order test ignored a second F derivative");
+
+        // An independent L perturbation breaks isotropy. The reference
+        // differentiates exp(z*G) at L +/- 1e-20 GPa with 75 digits.
+        auto rock=to_dual(bed.layers[2]);
+        rock.c44.grad=1.;
+        WaveVariables<autodiff::dual> wave;
+        wave.omega=2*M_PI/10.;
+        wave.k=wave.omega/.14;
+        wave.z=-.2;
+        const auto state=disper26::psv::SolidPropagation::state(rock,wave,true);
+        const double slope=state(1,0).real().grad;
+        if(!(std::abs(slope-(-.18164866487817677))<=1.e-12))
+            throw std::runtime_error("Lost the crustal L derivative of the state propagator");
+    }
+    {
         auto stack=api::detail::mesh(model,0);
         auto eligible=[&] {return api::detail::can_check_bed_interval(data,stack);};
         if(eligible()) throw std::runtime_error("Bed check on a dry model");
@@ -87,6 +190,23 @@ int main() {
         stack.layers.insert(stack.layers.begin(),water);
         stack.thicknesses.insert(stack.thicknesses.begin(),1.);
         if(!eligible()) throw std::runtime_error("Uniform acoustic ocean not recognized");
+        using disper26::psv::fluid::acoustic_secular;
+        if(std::isfinite(acoustic_secular(stack.layers,stack.thicknesses,1,2.,1.,0.,0.,1.)))
+            throw std::runtime_error("Horizontal motion alone certified a vanished normal state");
+        std::vector<double> scales;
+        size_t index=0;
+        const double recorded=acoustic_secular(stack.layers,stack.thicknesses,1,
+                                               2.,1.,.2,1.,1.,&scales);
+        const double replayed=acoustic_secular(stack.layers,stack.thicknesses,1,
+                                               2.,1.,.2,1.,2.,&scales,&index);
+        if(!std::isfinite(recorded) || recorded!=replayed || index!=1 || scales.size()!=1)
+            throw std::runtime_error("Bed scale was not held fixed on replay");
+        for(double horizontal : {1.e180,std::numeric_limits<double>::quiet_NaN()}) {
+            const auto bad=acoustic_secular(stack.layers,stack.thicknesses,1,
+                                           2.,1.,.2,1.,horizontal,&scales);
+            if(std::isfinite(bad) || scales.size()!=1)
+                throw std::runtime_error("Invalid bed scale entered the saved factors");
+        }
         stack.layers.front().gravity=.0098;
         if(eligible()) throw std::runtime_error("Bed check on a gravity model");
         stack.layers.front()=water;

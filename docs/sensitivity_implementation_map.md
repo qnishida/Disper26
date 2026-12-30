@@ -41,7 +41,9 @@ time in the historical timing below.
 
 For a [uniform, gravity-free ocean](fluid_layers.md#matching-a-uniform-acoustic-ocean-at-the-seabed),
 the root search evaluates the normalized residual $F/S$ in parts per million
-at each trial speed. At an exact root the term $-F\,dS/S^2$ vanishes.
+at each trial speed. The scale $S$ includes a weighted contribution from
+the horizontal motion of the solid, with the same weight 0.6 at every
+speed. At an exact root the term $-F\,dS/S^2$ vanishes.
 At a rounded root it can amplify errors when both the bed displacement $w$
 and the normal traction $T_{zz}$ are small.
 
@@ -51,6 +53,14 @@ share one double-precision scale. Newton refinement for derivatives also
 holds the scale fixed across each difference step. This stabilizes group
 velocity kernels and phase velocity Hessians. H/V and its sensitivities
 remain ill-conditioned near a zero of the vertical displacement.
+
+An independent stiffness perturbation can break isotropy even at an
+isotropic reference model. When the two vertical wavenumbers nearly
+coincide, both the five-component solid propagator and the four-component
+state propagator use their regular matrix exponentials for such derivatives.
+This additional guard applies only to propagation under a uniform,
+gravity-free ocean. The scalar phase search and the separate energy
+integrals retain their modal formulas for the same isotropic layer.
 
 ### Model and basis
 
@@ -80,7 +90,10 @@ level. Pass its `phase_velocity_roots` and `phase_accepted_level` together to
 AD kernels, standalone variational kernels, full or reduced Hessians, and
 extrapolated interface gradients or Hessian rows. Each consumer matches the
 extrapolation of the accepted prefix against the direct phase velocity,
-validates the level residuals and uses those roots directly.
+validates the level residuals and uses those roots directly. In a uniform
+gravity-free ocean this check uses the weighted mismatch. A small residual
+cannot prove that a caller-supplied speed is accurate. Pass the original
+roots and phase velocity together without rounding or editing them.
 
 At one known point the direct solver selected Love0, while the former
 level-0 local search window included Love1 and missed Love0. For this

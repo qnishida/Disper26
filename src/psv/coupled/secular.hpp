@@ -213,7 +213,8 @@ Eigen::Matrix<T, 5, 1> calculateRayleighDispersion(
             if (i+1 == ocean) {
                 const T f = disper26::psv::fluid::acoustic_secular(
                     layers, thicknesses, ocean, omega, k, Y(I14), Y(I24),
-                    sFactors, normMode == NormalizationMode::Provided ? sIdx : nullptr);
+                    -get_val(Y(I12)), sFactors,
+                    normMode == NormalizationMode::Provided ? sIdx : nullptr);
                 Y.setConstant(make_zero_like(omega));
                 Y(I24) = f;
                 return Y;

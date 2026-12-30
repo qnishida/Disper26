@@ -150,7 +150,8 @@ kernel/Hessianなど微分計算が要求する保存根の番号確認は従来
 `diagnostics.mode_verified` はその解の全使用レベルを確認した場合だけtrueであり、
 `level_mode_verified` はレベルごとの状態。復帰が一部レベルだけなら全体は未確認。
 これらは数値収束と独立した確認状態。
-`strict=True` はモード確認を追加する指定ではない。`predictors`、`fallback_reasons`、
+`strict=True` でもモードの確認頻度は変わらない。追加の残差判定に失敗すると、
+指定した回復方針に従って再探索する場合がある。`predictors`、`fallback_reasons`、
 `fallback_count`、`mode_count_evaluations` で経路を確認できる。
 `predictor_ad_evaluations` はautoの開始時および明示的な群速度予測のAD評価数
 （予測用評価を出力Uと共用する分を含む）であり、群速度出力の全AD評価数ではない。
@@ -273,20 +274,43 @@ Python 引数の型や未知のキーワードには `TypeError`、Python 側の
 
 ### 海底残差に対する警告
 
+重力なしの一様海水層を含む通常の Rayleigh 波では、
+[海底残差](../docs/fluid_layers.md#matching-a-uniform-acoustic-ocean-at-the-seabed)の
+正規化に固体側の水平変位を重み 0.6 で含める。海水と固体の境界条件は変わらない。
+残差の値（ppm）から速度誤差は推定できない。海底の鉛直変位がゼロに近いときは、
+分枝を確認できても、丸めた根だけで再計算したモード数が一つ大きくなったり、
+H/V の大きさや符号が不確かになったりする。海面の鉛直変位を 1 に規格化した
+固有関数では固体側の振幅が非常に大きくなることがある。節の近くでは
+`status="ok"` でも、振幅やその感度の精度は別途確認する。
+
+`Options(strict=True)` の場合に限り、鉛直変位と法線応力だけで規格化した残差も
+各メッシュで確認する。両方の残差が有限で絶対値が 0.1 ppm 以下の根だけを、
+次の予測や GRID の外挿に使う。`c_range` の両端のモード数から要求したモードだけが
+区間に含まれると確認できた場合、どちらの残差で不合格になってもモード順に
+一度だけ再探索する。GRID で、まだ周期の履歴がないレベルを粗いメッシュの根から
+初期化し、候補のモード番号を確認できた場合も同様である。どちらの場合も
+`on_violation` の設定によらず再探索する。周期の履歴があるレベルでの予測や、
+モード未確認の初期区間で不合格になった場合は、
+回復する設定なら一度だけ再探索し、新しい根を再判定する。
+`on_violation="error"` または `"missing"` のときは、これらの失敗に対して
+`tracking_violation` を返す。最終的な残差判定に失敗すると
+`not_converged` を返す。既定のモード未確認の継続探索ではモード数を使わず、
+候補自体が見つからないときはこの確認に進む前に `root_not_found` を返す。
+
 重力なしの一様海水層と弾性固体からなる層モデルでは、高速度層の下に閉じ込められた
-Rayleigh 波の海底での振幅が極めて小さく、速度の丸めだけで海底残差が大きくなることがある。
+Rayleigh 波の海底での振幅が極めて小さく、速度の丸めだけで重み付き残差が大きくなることがある。
 高水準 API ではモード数を使った探索で残差基準を満たせなかった場合に限り、
-分散関数の符号とモード数の変化を根の両側で再確認する。通常の成功時、モード未確認の探索、
-低水準の走査、GRID、直接 Cowling の判定は従来どおり。
+分散関数の符号とモード数の変化を根の両側で再確認する。モード未確認の探索、
+低水準の走査、GRID、直接 Cowling では、この警告付きの回復処理は行わない。
 
 | 結果 | 意味 |
 | --- | --- |
 | `diagnostics.status == "warning"` かつ `solution.warning_reason == "bed_residual_exceeded"` | モード数が指定番号から次の番号に変わる区間を確認した。`mode_verified` は真だが、位相速度は `convergence="not_converged"`。Python は `ConvergenceWarning` を発行する。 |
 | `diagnostics.missing_reason == "bed_interval_unverified"` | 指定モードを分離できず、要求した値は NaN。探索範囲外の `mode_not_found` と区別する。 |
-| `Options(strict=True)` | 残差判定に失敗すると追加確認を行わず `not_converged` エラーを返す。 |
+| `Options(strict=True)` | モード数を使った探索で海底残差の判定に失敗すると、警告付きの回復処理を行わず `not_converged` エラーを返す。 |
 
 海底残差の警告時には、`compute_mode_count(solution)` で指定番号を再確認できるように
-区間下端の速度を保存する。`bed_residual_ppm` はそこでの海底残差の絶対値（ppm）、
+区間下端の速度を保存する。`bed_residual_ppm` はそこでの重み付き海底残差の絶対値（ppm）、
 `root_bracket_width` は球面補正前の平面モデルでの区間幅（km/s）である。
 幅の上限は `root_tolerance` と $10^{-12}$ km/s のうち小さい方。いずれも速度の物理的な
 誤差の推定値ではない。この警告がない解では理由は空文字、両数値は NaN。

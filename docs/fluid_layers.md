@@ -73,24 +73,49 @@ Near coincident vertical wavenumbers in a VTI solid, the solver uses
 the existing matrix exponential and its regular energy moments to avoid
 dividing by a vanishing modal gap.
 
-The scalar dispersion diagnostic for this case reports the signed bed
-mismatch in parts per million. With $Z=\rho\omega^2H$ for the total
-water depth, the value is
+The scalar dispersion diagnostic reports the signed bed mismatch in
+parts per million. Let $Z=\rho\omega^2H$ for the total water depth and
+$r=-Y_{12}$ be the horizontal displacement amplitude on the solid side,
+in the same normalization as $w=Y_{14}$ and $T_{zz}=Y_{24}$.
 
 $$
 10^6\,\frac{aT_{zz}+bw}
-{\sqrt{a^2+(b/Z)^2}\sqrt{T_{zz}^2+(Zw)^2}} .
+{\sqrt{a^2+(b/Z)^2}\sqrt{T_{zz}^2+(Zw)^2+(0.6\,Zr)^2}} .
 $$
 
-This expression stays regular at displacement and traction nodes. The
-shared residual limit of 0.1 corresponds to a dimensionless mismatch of
-$10^{-7}$. Acoustic scans use a root tolerance of $10^{-12}$ km/s or
+The empirical weight 0.6 keeps the scale useful when the solid moves
+almost horizontally. The horizontal term appears only in the denominator.
+The boundary condition still couples only normal motion and traction.
+If both normal components vanish, the solver cannot certify a match.
+It also rejects a trial if the sum of their squares underflows to zero
+or the scale overflows in double precision.
+
+The limit of 0.1 ppm bounds the **weighted** mismatch. It gives no
+velocity error bound. A large horizontal component can reduce this
+residual even at a trial speed away from a root. The high-level
+[strict check](public_api.md#seabed-residual-warnings) also requires
+the same limit with the horizontal term omitted.
+Acoustic scans use a root tolerance of $10^{-12}$ km/s or
 the requested tolerance if tighter. A coarser GRID extrapolation
 tolerance still controls convergence across meshes. The raw surface minors
 remain a separate diagnostic and can lose precision on evanescent waves.
 See [endpoint calibration](mode_counting.md#endpoint-calibration) for
 the mode index at a rounded root. Stratified oceans and fluid Cowling
 models retain their existing boundary equations.
+
+Near a node of $w$, a speed can remain well resolved while the magnitude
+or even the sign of H/V ($r/w$) is unreliable. The eigenfunction calculation
+sets the vertical displacement at the sea surface to one. Weak coupling
+to the water can then give very large solid amplitudes. A small weighted
+residual alone cannot certify those amplitudes or their sensitivities.
+The normal-only check is useful here, but it cannot remove the singularity
+of H/V at $w=0$.
+
+For example, the test model with 0.1 km of water over 1 km of sediment ($V_s=1$ km/s)
+has such a node near 2.998097 s. Very close to it a rounded speed can
+fall on either side of the count transition. Check both sides of the root.
+The layer solver can issue a warning or return a missing velocity, and
+a GRID search can fail at a single refinement level.
 
 Some modes are trapped in a slow solid layer below a fast solid lid.
 The normalized residual can change sharply over one representable step in

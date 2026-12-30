@@ -712,7 +712,7 @@ inline BranModeCountResult calculateBranModeCountRayleighSolid(
             // but use the bed equation for the lower-side endpoint convention.
             if (ocean && k*k > layers.front().rho*omega*omega/layers.front().c33 &&
                 std::abs(disper26::psv::fluid::acoustic_secular(
-                    layers, thicknesses, ocean, omega, k, Y(I14), Y(I24))) <= 0.1) {
+                    layers, thicknesses, ocean, omega, k, Y(I14), Y(I24), -Y(I12))) <= 0.1) {
                 // A few ulps can remain inside the cancellation noise of
                 // the solid minors. Probe at the default root resolution.
                 constexpr double dc = disper26::psv::fluid::acoustic_root_tolerance;

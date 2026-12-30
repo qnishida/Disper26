@@ -17,6 +17,30 @@ inline double tracking_speed_cap(const VelocityGridRefinement& mesh, WaveType wa
         mesh.halfspace.c44) / mesh.halfspace.rho);
 }
 
+// Strict solves also require the normal-only mismatch at each saved root,
+// before GRID extrapolation. Use the same solid arithmetic as the search.
+inline const char* strict_bed_error(const VelocityGridRefinement& mesh,
+                                    double omega, double root) {
+    const int ocean = psv::fluid::acoustic_ocean(mesh.layers);
+    if (!ocean) return nullptr;
+#if defined(DISPER26_EXPERIMENTAL_REAL_RAYLEIGH) && DISPER26_EXPERIMENTAL_REAL_RAYLEIGH
+    constexpr bool real_layers = true;
+#else
+    constexpr bool real_layers = false;
+#endif
+    Eigen::Matrix<double,5,1> bed;
+    const double weighted = calculateRayleighDispersion<double,real_layers>(
+        mesh.layers, mesh.thicknesses, mesh.halfspace, omega, root,
+        NormalizationMode::None, &bed, nullptr, nullptr, ocean)(I24);
+    if (!(std::abs(weighted) <= kAdaptiveResidualLimit))
+        return "Weighted seabed residual exceeds the strict limit";
+    const double normal = psv::fluid::acoustic_secular(
+        mesh.layers, mesh.thicknesses, ocean, omega, omega/root, bed(I14), bed(I24), 0.);
+    if (!(std::abs(normal) <= kAdaptiveResidualLimit))
+        return "Normal-only seabed residual exceeds the strict limit";
+    return nullptr;
+}
+
 // Certify an unextrapolated root on its own refinement mesh.
 inline bool certify_tracking_root(const VelocityGridRefinement& mesh, double omega,
         WaveType wave, int mode, double root, double tolerance, int& evaluations) {
@@ -101,9 +125,11 @@ struct DispersionTracking {
             }
         }
         bool checked = verify || (recover && !has_history);
+        bool tried_mode_order = false;
         double result = missing_value;
         std::string failure;
         auto mode_order = [&]() {
+            tried_mode_order = true;
             checked = true;
             const double root = find_dispersion_root_by_mode_order(mesh,omega,wave,mode,
                 options.root_tolerance,predicted,within,&diagnostics.mode_count_evaluations);
@@ -117,6 +143,14 @@ struct DispersionTracking {
             if (options.on_violation.value_or("fallback") != "fallback")
                 throw Error("tracking_violation",reason);
             return mode_order();
+        };
+        // A verified initial solve can refine its root in mode order.
+        // This includes a new GRID level seeded from the coarser mesh.
+        auto refine_checked_initial = [&](const char* reason) {
+            const double root = mode_order();
+            ++diagnostics.fallback_count;
+            diagnostics.fallback_reasons.emplace_back(reason);
+            return root;
         };
         const bool supplied_range = initial_period && options.c_range.has_value();
         if (supplied_range) {
@@ -139,12 +173,7 @@ struct DispersionTracking {
                     const auto direct = polish_count_bracket_root(secular,lo,hi,
                         secular(lo),secular(hi),options.root_tolerance,residual,
                         wave == WaveType::Rayleigh);
-                    if (direct) result = *direct;
-                    else {
-                        result = mode_order();
-                        ++diagnostics.fallback_count;
-                        diagnostics.fallback_reasons.push_back("initial_range_secular");
-                    }
+                    result = direct ? *direct : refine_checked_initial("initial_range_secular");
                 } else {
                     int count_cap = count_hi;
                     if (hi != cap) {
@@ -308,6 +337,20 @@ struct DispersionTracking {
         if (!(result > 0.0 && result < cap)) {
             if (modern) result = violation("trapped_wave_speed_cap");
             else throw Error("root_not_found","No secular root below the trapped-wave speed cap");
+        }
+        if (options.strict && wave == WaveType::Rayleigh) {
+            // Reject a local candidate before it enters the predictor.
+            // Plain unchecked continuation must never introduce a count.
+            const char* error = strict_bed_error(mesh,omega,result);
+            if (error && !tried_mode_order && (verify || recover || modern)) {
+                const char* reason = supplied_range ? "initial_range_secular" :
+                                                      "local_bracket_or_residual";
+                if (checked && (supplied_range || !has_history))
+                    result = refine_checked_initial(reason);
+                else result = violation(reason);
+                error = strict_bed_error(mesh,omega,result);
+            }
+            if (error) throw Error("not_converged",error);
         }
         diagnostics.level_mode_verified.push_back(checked);
         diagnostics.predictors.push_back(predictor);

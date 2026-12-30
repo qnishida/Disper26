@@ -11,6 +11,35 @@ template<class Derivatives>
 inline constexpr bool second_order_ad<Eigen::AutoDiffScalar<Derivatives>> =
     !std::is_arithmetic_v<typename Derivatives::Scalar>;
 
+// Independent stiffness derivatives can leave the isotropic subspace
+// even when the unperturbed medium is isotropic.
+template<class T>
+bool isotropic_tangent(const PhysicalParameters<T>&) {
+    return std::is_same_v<T,double>;
+}
+
+inline bool isotropic_tangent(const PhysicalParameters<autodiff::dual>& p) {
+    return p.c11.grad == p.c33.grad && p.c13.grad == p.c33.grad-2.*p.c44.grad;
+}
+
+// A first-order tangent cannot certify isotropy of nested derivatives.
+template<class D, std::enable_if_t<std::is_arithmetic_v<typename D::Scalar>, int> = 0>
+bool isotropic_tangent(const PhysicalParameters<Eigen::AutoDiffScalar<D>>& p) {
+    // Unseeded constants can have empty gradients. Read them as zero
+    // without asking Eigen to resize the operands of an AD expression.
+    const auto& a = p.c11.derivatives();
+    const auto& c = p.c33.derivatives();
+    const auto& f = p.c13.derivatives();
+    const auto& l = p.c44.derivatives();
+    const auto n = std::max({a.size(),c.size(),f.size(),l.size()});
+    auto at = [](const auto& v, Eigen::Index i) {return v.size() ? v[i] : 0.;};
+    for (auto size : {a.size(),c.size(),f.size(),l.size()})
+        if (size && size != n) return false;
+    for (Eigen::Index i=0; i<n; ++i)
+        if (at(a,i) != at(c,i) || at(f,i) != at(c,i)-2.*at(l,i)) return false;
+    return true;
+}
+
 } // namespace disper26::psv
 
 // Finite-layer quantities with the removable P/SV wavenumber factors already
@@ -28,7 +57,7 @@ template<class T, class CT>
 bool computeRayleighEntireValues(const PhysicalParameters<T>& p,
                                 const WaveVariables<T>& v,
                                 RayleighEntireValues<T, CT>& out,
-                                bool acoustic_match = false) {
+                                bool acoustic_match = false, bool for_propagator = false) {
     auto divide = [](const CT& a, const CT& b) -> CT {
         if constexpr (std::is_same_v<CT,double>) return disper26_math::divide_real_like_complex(a,b);
         else return a/b;
@@ -68,11 +97,14 @@ bool computeRayleighEntireValues(const PhysicalParameters<T>& p,
             if (gap <= std::cbrt(std::sqrt(eps))*disc_scale) return false;
         } else if (gap <= std::sqrt(std::sqrt(eps))*disc_scale) {
             // For isotropic P-SV the squared vertical slownesses stay
-            // separated by 1/Vs^2 - 1/Vp^2 even at very small c. Reserve
-            // the extra value/first-derivative guard for VTI coalescence.
+            // separated by 1/Vs^2 - 1/Vp^2 even at very small c. The
+            // state and reduced matrices divide by D5 or D6. Guard
+            // their derivatives for perturbations that break isotropy.
+            // The energy integral builds a separate modal basis.
             const double a = get_val(p.c11), c = get_val(p.c33);
             if (std::abs(a-c) > 64.*eps*c ||
-                std::abs(get_val(p.c13)-(c-2.*get_val(p.c44))) > 64.*eps*c)
+                std::abs(get_val(p.c13)-(c-2.*get_val(p.c44))) > 64.*eps*c ||
+                (for_propagator && !disper26::psv::isotropic_tangent(p)))
                 return false;
         }
     }
@@ -202,7 +234,7 @@ Eigen::Matrix<T,5,5> computeRayleighReducedPropagatorEntire(
     const PhysicalParameters<T>& p, const WaveVariables<T>& wave,
     bool acoustic_match = false) {
     RayleighEntireValues<T> v;
-    if (!computeRayleighEntireValues(p,wave,v,acoustic_match))
+    if (!computeRayleighEntireValues(p,wave,v,acoustic_match,/*for_propagator=*/true))
         return computeRayleighReducedPropagatorRegular(p,wave);
     return assembleRayleighReducedPropagator(p,v);
 }
@@ -213,7 +245,7 @@ inline bool tryRayleighReducedPropagatorReal(
     const PhysicalParameters<double>& p, const WaveVariables<double>& wave,
     Eigen::Matrix<double,5,5>& matrix, bool acoustic_match = false) {
     RayleighEntireValues<double,double> v;
-    if (!computeRayleighEntireValues(p,wave,v,acoustic_match)) return false;
+    if (!computeRayleighEntireValues(p,wave,v,acoustic_match,/*for_propagator=*/true)) return false;
     const auto result = assembleRayleighReducedPropagator(p,v);
     if (!result.allFinite()) return false;
     matrix = result;
@@ -234,7 +266,7 @@ Eigen::Matrix<typename ComplexType<T>::type,4,4> computeRayleighStatePropagatorE
     bool acoustic_match = false) {
     using CT = typename ComplexType<T>::type;
     RayleighEntireValues<T> v;
-    if (!computeRayleighEntireValues(p,wave,v,acoustic_match))
+    if (!computeRayleighEntireValues(p,wave,v,acoustic_match,/*for_propagator=*/true))
         return computeRayleighStatePropagatorRegular(p,wave);
     const CT zero = toComplex(make_zero_like(p.rho));
     const CT one(zero.real()+1.0, zero.imag());

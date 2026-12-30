@@ -4,13 +4,15 @@
   [seabed matching](fluid_layers.md#matching-a-uniform-acoustic-ocean-at-the-seabed).
   This improves root finding and derivatives for slow interface waves.
   In this case `disper26py.compute_dispersion_value` returns a signed
-  normalized mismatch in ppm. `get_rayleigh_minors` still returns the
+  weighted mismatch in ppm. Its scale includes the solid horizontal
+  motion to improve velocity recovery near vertical displacement nodes.
+  `get_rayleigh_minors` still returns the
   surface diagnostic. Recompute any stored residuals before comparing them.
 - For weakly coupled modes under a uniform ocean, a counted high-level
   layer-model search can now return [velocities with a warning](public_api.md#seabed-residual-warnings)
   after a failed bed residual check. Inspect `solution.warning_reason` and
-  `diagnostics.availability` before using the result. Strict mode retains
-  the residual requirement.
+  `diagnostics.availability` before using the result. Strict mode also checks
+  the normal-only mismatch on each mesh before extrapolation.
 - The low-level finite-difference kernel check now keeps uniform-ocean
   matching when perturbing one of several equal water layers. Its
   isotropy check preserves the sign of `c13`, which can be negative

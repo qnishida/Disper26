@@ -704,13 +704,20 @@ counters).
 For a [uniform acoustic ocean](fluid_layers.md#matching-a-uniform-acoustic-ocean-at-the-seabed)
 with real positive $\nu$, the fluid traction has at most one zero. At a
 bed-localized root roundoff in the upward trace can place the apparent
-surface crossing far inside the water. When the bed residual from the
+surface crossing far inside the water. When the weighted bed residual from the
 counting pass is within 0.1 ppm, the solver checks the independent
 full-layer bed equation on either side of the candidate. A zero or sign
 change within the default root resolution of $10^{-12}$ km/s excludes
 that entering crossing from the calibrated label. The raw crossing list
 is preserved. A smaller window of only a few floating-point steps can
 leave both probes inside the roundoff noise of the solid minors.
+
+Very close to a vertical displacement node, a count evaluated at the
+rounded speed can still give the upper label. A checked search verifies
+the branch using the enclosing interval. Inspect the sign and the two
+counts across the root when interpreting a single-point recount. The
+surface crossing tolerance can also make an interval of a few ulps too
+narrow to see the transition.
 
 This calibration is used for solid Rayleigh, solid Love, and ocean Rayleigh
 models.  It is a counting convention, not a change to the dispersion equation.
