@@ -1,7 +1,9 @@
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
 #include <limits>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -98,9 +100,156 @@ std::vector<double> legacy_search_roots(Func func, double min_c, double max_c,
     return roots;
 }
 
+// A large endpoint residual makes the first secant step round to b.
+// Both orientations must probe inside the bracket, only once.
+void check_stalled_bracket(double a, double b) {
+    const double tol = 8 * std::numeric_limits<double>::epsilon();
+    const double q = b + std::copysign(tol / 2, a - b);
+    const double fa = -1.e15, fb = 1.e-4;
+    std::vector<double> trials;
+    auto solve = [&](double probe_value, double limit, bool restart = false) {
+        trials.clear();
+        auto f = [&](double x) {
+            trials.push_back(x);
+            if (x == a) return fa;
+            if (x == q) return probe_value;
+            if (x == b) return fb;
+            return 0.25 - std::abs(x - b);
+        };
+        if (restart) {
+            // The first bisection encounters an invalid solid scale after
+            // the failed probe. Restarting with R must not grant a new probe.
+            auto bed = [&](double x) {
+                return BedBrentSample{f(x), {x == (a+b)/2 ? 0. : 1.}};
+            };
+            return brents_method_with_values(bed, std::min(a,b), std::max(a,b),
+                BedBrentSample{a < b ? fa : fb, {1.}},
+                BedBrentSample{a < b ? fb : fa, {1.}}, tol, 100, limit);
+        }
+        return brents_method_with_values(f, std::min(a,b), std::max(a,b),
+            a < b ? fa : fb, a < b ? fb : fa, tol, 100, limit);
+    };
+    for (double fq : {0., -fb / 2, -fb * 2}) {
+        const auto root = solve(fq, 0.1);
+        require(trials == std::vector<double>{q}, "Stalled probe missed the narrow bracket");
+        const bool take_q = std::abs(fq) < fb;
+        require(root.root == (take_q ? q : b) && root.function_value == (take_q ? fq : fb),
+                "Stalled probe lost the best root/residual pair");
+    }
+    const auto baseline = solve(fb, 0.);
+    const auto history = trials;
+    require(std::abs(baseline.root - b) == 0.25, "Expected an interior fallback root");
+    solve(fb, fb);
+    require(trials == history, "Probe ignored the residual limit");
+    for (double fq : {fb, std::numeric_limits<double>::quiet_NaN()}) {
+        const auto root = solve(fq, 0.1);
+        require(trials.size() == history.size() + 1 && trials.front() == q &&
+                std::equal(history.begin(), history.end(), trials.begin() + 1) &&
+                root.root == baseline.root && root.function_value == baseline.function_value,
+                "Failed probe changed the original Brent iteration");
+    }
+    const auto restarted = solve(fb, 0.1, true);
+    require(std::count(trials.begin(), trials.end(), q) == 1 &&
+            std::count(trials.begin(), trials.end(), (a+b)/2) == 2 &&
+            restarted.root == baseline.root && restarted.function_value == baseline.function_value,
+            "Seabed restart repeated the probe or changed the scalar result");
+}
+
+// The point used for interpolation need not have the better residual.
+// Lock in both rankings and the pairing of each velocity with its residual.
+void check_bed_ordinates() {
+    using Sample = BedBrentSample;
+    const auto no_trial = [](double) -> Sample {
+        throw std::runtime_error("Unexpected extra Brent evaluation");
+    };
+    const Sample a{-.02, {1.}}, b{.08, {.01}};
+    const auto width = brents_method_with_values(no_trial, 1., 2., a, b, 2.);
+    const auto limit = brents_method_with_values(no_trial, 1., 2., a, b, 1.e-12, 0);
+    for (auto r : {width, limit})
+        require(r.root == 1. && r.function_value == a.residual,
+                "Interpolation ranking leaked into endpoint selection");
+
+    // A tiny ordinate alone cannot satisfy the residual shortcut. If
+    // interpolation rounds to b, probe from the opposite, better endpoint.
+    const double tol = 8 * std::numeric_limits<double>::epsilon();
+    const double q = 1. + tol/2;
+    std::vector<double> trials;
+    auto probe = [&](double x) {
+        trials.push_back(x);
+        return Sample{.01, {.25}};
+    };
+    const auto near = brents_method_with_values(
+        probe, 1., 2., a, Sample{.25, {1.e-24}}, tol, 100, .1);
+    require(trials == std::vector<double>{q} && near.root == q && near.function_value == .01,
+            "Seabed probe did not use the best physical residual");
+
+    // The new left endpoint must replace the discarded point, even if
+    // the latter had a smaller residual than either active endpoint.
+    const auto replaced = brents_method_with_values(
+        [](double) { return Sample{-.2, {.01}}; }, 1., 2.,
+        Sample{-.01, {1.}}, Sample{.02, {1.}}, tol, 1);
+    require(replaced.root == 2. && replaced.function_value == .02,
+            "Brent retained a discarded endpoint or returned an ordinate");
+
+    // The rescaled function is linear. Reuse both endpoint evaluations.
+    trials.clear();
+    auto f = [&](double x) {
+        trials.push_back(x);
+        return Sample{(x - 1.25) / x, {x}};
+    };
+    const auto root = brents_method_with_values(
+        f, 1., 2., Sample{-.25, {1.}}, Sample{.375, {2.}}, 1.e-12);
+    require(trials == std::vector<double>{1.25} && root.root == 1.25 &&
+            root.function_value == 0., "Secant used the varying solid scale");
+}
+
+void check_bed_restart() {
+    using Sample = BedBrentSample;
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    const double tiny = std::numeric_limits<double>::denorm_min();
+    const auto residual = [](double x) { return x - 1.25; };
+    for (double invalid : {0., -1., nan, tiny, std::numeric_limits<double>::infinity()}) {
+        std::vector<double> trials;
+        auto f = [&](double x) {
+            trials.push_back(x);
+            return Sample{residual(x), {1.}};
+        };
+        const auto r = brents_method_with_values(
+            f, 1., 2., Sample{-.25, {invalid}}, Sample{.75, {2.}}, 1.e-12);
+        require(trials == std::vector<double>{1.25} && r.root == 1.25 &&
+                r.function_value == 0., "Invalid endpoint scale did not reuse the bracket");
+    }
+    // When both bed components reverse, the first trial must use R.
+    std::vector<double> trials;
+    auto linear = [&](double x) {
+        trials.push_back(x);
+        return Sample{residual(x), {1.}};
+    };
+    const auto reversed = brents_method_with_values(
+        linear, 1., 2., Sample{-.25, {3., false, false}},
+        Sample{.75, {1., true, true}}, 1.e-12);
+    require(trials == std::vector<double>{1.25} && reversed.root == 1.25,
+            "Reversing bed state changed the original interpolation");
+
+    trials.clear();
+    auto skipped_scale = [&](double x) {
+        trials.push_back(x);
+        return Sample{residual(x), {0.}};
+    };
+    const auto r = brents_method_with_values(
+        skipped_scale, 1., 2., Sample{-.25, {3.}}, Sample{.75, {1.}}, 1.e-12);
+    require(trials == std::vector<double>{1.5, 1.25} &&
+            r.root == 1.25 && r.function_value == 0.,
+            "Invalid trial scale did not restart with the original residuals");
+}
+
 }  // namespace
 
 int main() {
+    check_bed_ordinates();
+    check_bed_restart();
+    check_stalled_bracket(1., 2.);
+    check_stalled_bracket(2., 1.);
     const auto mesh_node_root = searchRoots([](double x) {return x - 1.75;},
                                           1., 1.8, .25);
     require(mesh_node_root == std::vector<double>{1.75}, "Lost exact last interior root");

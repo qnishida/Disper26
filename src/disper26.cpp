@@ -1064,49 +1064,100 @@ struct BrentResult {
     T function_value;
 };
 
+// Evaluated in one pass through a uniform, gravity-free ocean. Removing
+// only the solid norm leaves the fluid row's exponential scaling cancelled.
+struct BedBrentSample {
+    double residual;
+    disper26::psv::fluid::BedScale scale;
+
+    double ordinate(double inverse_reference) const {
+        if (!(scale.solid > 0. && inverse_reference > 0.) || !std::isfinite(inverse_reference))
+            return std::numeric_limits<double>::quiet_NaN();
+        const double y = residual * (scale.solid * inverse_reference);
+        if ((y == 0.) != (residual == 0.) || std::signbit(y) != std::signbit(residual))
+            return std::numeric_limits<double>::quiet_NaN();
+        return y;
+    }
+};
+
+template <class T>
+inline T brent_residual_value(T value) { return value; }
+inline double brent_residual_value(BedBrentSample value) { return value.residual; }
+
 // Brent solve for a bracket whose endpoint values are already known.  Root
 // scans evaluate both endpoints before they discover a sign change, so
 // accepting those values avoids two repeated propagator evaluations.  The
 // returned residual likewise avoids evaluating the converged root again.
-template <typename T, typename Func>
+// A positive probe limit enables one extra bracket check on stagnation.
+template <typename T, typename Func, typename Value = T>
 BrentResult<T> brents_method_with_values(
     Func func,
     T min,
     T max,
-    T f_min,
-    T f_max,
+    Value f_min,
+    Value f_max,
     T tol = 1e-6,
-    int max_iter = 100
+    int max_iter = 100,
+    T probe_residual_limit = T(0)
 ) {
     T a = min;
     T b = max;
-    T fa = f_min;
-    T fb = f_max;
-    
+    T ra = brent_residual_value(f_min);
+    T rb = brent_residual_value(f_max);
     if (!std::isfinite(a) || !std::isfinite(b) ||
-        !std::isfinite(fa) || !std::isfinite(fb) || fa * fb > 0) {
-        return {T(-1.0), fb};
+        !std::isfinite(ra) || !std::isfinite(rb) || ra * rb > 0) {
+        return {T(-1.0), rb};
+    }
+
+    // Only the interpolation ordinates (fa, fb, fc) use a fixed solid
+    // scale. Keep the signed residual attached to each active endpoint.
+    constexpr bool bed = std::is_same_v<Value, BedBrentSample>;
+    const auto restart = [&]() {
+        if constexpr (bed) {
+            auto secular = [&](T x) { return func(x).residual; };
+            return brents_method_with_values(secular, min, max, f_min.residual,
+                f_max.residual, tol, max_iter, probe_residual_limit);
+        }
+    };
+    const auto best = [&]() -> BrentResult<T> {
+        if constexpr (bed) {
+            if (std::abs(ra) < std::abs(rb)) return {a, ra};
+        }
+        return {b, rb};
+    };
+    T fa = ra, fb = rb;
+    T inverse_reference = 0;
+    if constexpr (bed) {
+        // Both normal components can reverse across a nearly vanishing
+        // bed state. Preserve the original iteration and its predictor
+        // history in this ill-conditioned region.
+        if (f_min.scale.negative_w != f_max.scale.negative_w &&
+            f_min.scale.negative_traction != f_max.scale.negative_traction)
+            return restart();
+        const double reference = std::max(f_min.scale.solid, f_max.scale.solid);
+        if (!(reference > 0.)) return restart();
+        inverse_reference = 1. / reference;
+        fa = f_min.ordinate(inverse_reference);
+        fb = f_max.ordinate(inverse_reference);
+        if (!std::isfinite(fa) || !std::isfinite(fb)) return restart();
     }
     
     if (std::abs(fa) < std::abs(fb)) {
         std::swap(a, b);
         std::swap(fa, fb);
+        std::swap(ra, rb);
     }
     
     T c = a;
     T fc = fa;
     bool mflag = true;
     T s = 0;
-    T fs = 0;
     T d = 0;
     
     for (int i = 0; i < max_iter; ++i) {
-        if (std::abs(b - a) < tol) {
-            return {b, fb}; // Converged
-        }
-        if (std::abs(fb) < 1e-12) {
-            return {b, fb}; // Exact zero found
-        }
+        const auto current = best();
+        if (std::abs(b - a) < tol || std::abs(current.function_value) < 1e-12)
+            return current;
         
         if (fa != fc && fb != fc) {
             // Inverse quadratic interpolation
@@ -1118,8 +1169,23 @@ BrentResult<T> brents_method_with_values(
             s = b - fb * (b - a) / (fb - fa);
         }
         
-        // Conditions to force bisection
-        // bool cond1 = (s < (3 * a + b) / 4) || (s > b); // Remove unused variable
+        const bool stalled = mflag ? std::abs(b - c) < tol : std::abs(c - d) < tol;
+        if (probe_residual_limit > 0 && (s == b || stalled) &&
+            std::abs(current.function_value) < probe_residual_limit) {
+            // Interpolation can round to b while the opposite endpoint is
+            // still far away. Require an actual sign bracket within tol.
+            // A failed probe leaves Brent's interval and history untouched.
+            probe_residual_limit = T(0);
+            const T x = current.root;
+            const T r = current.function_value;
+            const T other = x == b ? a : b;
+            const T q = x + std::copysign(T(0.5) * tol, other - x);
+            if (((b < q && q < a) || (a < q && q < b)) && std::abs(q - x) < tol) {
+                const T rq = brent_residual_value(func(q));
+                if (std::isfinite(rq) && (rq == 0 || std::signbit(rq) != std::signbit(r)))
+                    return std::abs(rq) < std::abs(r) ? BrentResult<T>{q, rq} : current;
+            }
+        }
         
         T lower_bound = std::min((3 * a + b) / 4, b);
         T upper_bound = std::max((3 * a + b) / 4, b);
@@ -1128,8 +1194,7 @@ BrentResult<T> brents_method_with_values(
         if (s_outside ||
             (mflag && std::abs(s - b) >= std::abs(b - c) / 2) ||
             (!mflag && std::abs(s - b) >= std::abs(c - d) / 2) ||
-            (mflag && std::abs(b - c) < tol) ||
-            (!mflag && std::abs(c - d) < tol)) {
+            stalled) {
             
             s = (a + b) / 2;
             mflag = true;
@@ -1137,27 +1202,36 @@ BrentResult<T> brents_method_with_values(
             mflag = false;
         }
         
-        fs = func(s);
-        if (!std::isfinite(fs)) return {T(-1.0), fs};
+        const auto trial = func(s);
+        const T rs = brent_residual_value(trial);
+        if (!std::isfinite(rs)) return {T(-1.0), rs};
+        T fs = rs;
+        if constexpr (bed) {
+            fs = trial.ordinate(inverse_reference);
+            if (!std::isfinite(fs)) return restart();
+        }
         d = c;
         c = b;
         fc = fb; // c is previous b
         
-        if (fa * fs < 0) {
+        if (ra * rs < 0) {
             b = s;
             fb = fs;
+            rb = rs;
         } else {
             a = s;
             fa = fs;
+            ra = rs;
         }
         
         if (std::abs(fa) < std::abs(fb)) {
             std::swap(a, b);
             std::swap(fa, fb);
+            std::swap(ra, rb);
         }
     }
     
-    return {b, fb};
+    return best();
 }
 
 template <typename T, typename Func>

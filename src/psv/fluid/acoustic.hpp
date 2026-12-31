@@ -40,6 +40,12 @@ double scan_tolerance(const std::vector<PhysicalParameters<T>>& layers,
     return requested;
 }
 
+// Optional information for a local search. A zero norm disables rescaling.
+struct BedScale {
+    double solid = 0.;
+    bool negative_w = false, negative_traction = false;
+};
+
 // Propagate the free-surface traction ROW (0,1) down to the bed.
 // Each upward fluid matrix multiplies the row on the right. Keep each
 // layer's own inputs even in a uniform ocean for independent derivatives.
@@ -48,7 +54,8 @@ T acoustic_secular(const std::vector<PhysicalParameters<T>>& layers,
                    const std::vector<T>& heights, int count,
                    const T& omega, const T& k, const T& w, const T& traction,
                    double horizontal,
-                   std::vector<double>* scales = nullptr, size_t* index = nullptr) {
+                   std::vector<double>* scales = nullptr, size_t* index = nullptr,
+                   double* solid_scale = nullptr) {
     using std::sqrt;
     const T zero = make_zero_like(k);
     const T one = zero + 1.;
@@ -106,7 +113,9 @@ T acoustic_secular(const std::vector<PhysicalParameters<T>>& layers,
         // A vanished normal state cannot certify a match, even with nonzero H.
         if (!(row2>0 && normal2>0)) return make_nan<T>();
         const double h = (Z*horizontal)*acoustic_horizontal_weight;
-        norm = sqrt(row2)*sqrt(normal2 + h*h);
+        const double solid = sqrt(normal2 + h*h);
+        if (solid_scale) *solid_scale = solid;
+        norm = sqrt(row2)*solid;
     }
     if (!(norm>0) || !std::isfinite(norm)) return make_nan<T>();
     if (scales && !index) scales->push_back(norm);

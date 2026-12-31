@@ -95,6 +95,47 @@ velocity error bound. A large horizontal component can reduce this
 residual even at a trial speed away from a root. The high-level
 [strict check](public_api.md#seabed-residual-warnings) also requires
 the same limit with the horizontal term omitted.
+
+For a mode-verified local Rayleigh search with `strict=False`, the solver
+can simplify the function used for Brent interpolation. Write $R(c)$ for
+the signed ppm residual above and $M(c)$ for the second square root in
+its denominator. Once a bracket $[c_l,c_r]$ has been found, the secant
+and inverse quadratic steps can use
+
+$$
+P(c)=R(c)\,\frac{M(c)}{\max(M(c_l),M(c_r))}.
+$$
+
+This holds the solid scale fixed during interpolation. Recomputing the
+fluid row norm at each trial cancels the common exponential factor even
+when the bracket crosses $\nu H=1/2$. The sign checks, stopping criteria
+and reported residual still use $R$. The solver selects the active
+endpoint with the smaller $|R|$ and retains the mode checks on both sides.
+
+The solver uses this interpolation for periods $T\ge 4H/V_p$, with $H$
+the total uniform water depth. This period is a performance heuristic.
+It does not change the boundary condition or define a physical cutoff.
+At shorter periods, or if both $w$ and $T_{zz}$ change sign across the
+bracket, the solver interpolates $R$ directly. The latter case can occur
+near a node where the solid scale drops sharply. If a solid layer skips
+max normalization or the rescaling becomes numerically invalid, the solver
+can reuse the original bracket and interpolate $R$ directly.
+
+Solid propagation still normalizes the minors by their maximum magnitude.
+When a different minor sets that maximum at the bed, $P$ can have a kink
+even if $R$ is smooth.
+A change in the last few bits of a root can affect the prediction at a
+later period, even across the period threshold. Individual curves may
+therefore require more iterations.
+
+When a trial speed rounds to the current endpoint or recent endpoint
+motion falls below the speed tolerance, the solver can check a nearby
+speed inside the bracket. This requires an endpoint that already meets
+the weighted residual limit. The solver makes at most one such check per
+bracket, even if interpolation restarts. It takes the shortcut only for
+an exact zero or a sign change within the local speed tolerance.
+Otherwise the original iteration continues.
+
 Acoustic scans use a root tolerance of $10^{-12}$ km/s or
 the requested tolerance if tighter. A coarser GRID extrapolation
 tolerance still controls convergence across meshes. The raw surface minors
@@ -114,8 +155,11 @@ of H/V at $w=0$.
 For example, the test model with 0.1 km of water over 1 km of sediment ($V_s=1$ km/s)
 has such a node near 2.998097 s. Very close to it a rounded speed can
 fall on either side of the count transition. Check both sides of the root.
-The layer solver can issue a warning or return a missing velocity, and
-a GRID search can fail at a single refinement level.
+The layer solver can issue a warning or return a missing velocity.
+In a GRID curve, a failed search at one refinement level can stop the
+whole request. Near this node, even rounding the preceding period by
+one floating-point step can change the outcome. Check the affected
+period separately when diagnosing a failed curve.
 
 Some modes are trapped in a slow solid layer below a fast solid lid.
 The normalized residual can change sharply over one representable step in

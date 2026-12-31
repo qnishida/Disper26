@@ -1007,7 +1007,8 @@ inline std::optional<double> try_phase_velocity_root_bracket(
     double maximum_half_width,
     double root_tolerance,
     double unique_scan_step = 0.0,
-    double* root_residual = nullptr
+    double* root_residual = nullptr,
+    double probe_residual_limit = 0.0
 ) {
     if (root_residual) *root_residual=std::numeric_limits<double>::quiet_NaN();
     if (!std::isfinite(centre) || !(centre > minimum_velocity) ||
@@ -1030,7 +1031,8 @@ inline std::optional<double> try_phase_velocity_root_bracket(
                 kAdaptiveMinScanPoints,
                 static_cast<int>(std::ceil((b - a) / unique_scan_step)));
             std::vector<double> residuals;
-            auto roots = searchRoots(func, a, b, (b-a)/points, root_tolerance,
+            auto secular = [&](double c) { return brent_residual_value(func(c)); };
+            auto roots = searchRoots(secular, a, b, (b-a)/points, root_tolerance,
                                      root_residual ? &residuals : nullptr);
             if (roots.size() == 1) {
                 if (root_residual) *root_residual=residuals.front();
@@ -1038,14 +1040,15 @@ inline std::optional<double> try_phase_velocity_root_bracket(
             }
             if (roots.size() > 1) return std::nullopt;
         } else {
-            const double fa = func(a);
-            const double fb = func(b);
-            if (!std::isfinite(fa) || !std::isfinite(fb)) {
+            const auto fa = func(a);
+            const auto fb = func(b);
+            const double ra = brent_residual_value(fa), rb = brent_residual_value(fb);
+            if (!std::isfinite(ra) || !std::isfinite(rb)) {
                 return std::nullopt;
             }
-            if (fa * fb <= 0.0) {
+            if (ra * rb <= 0.0) {
                 const auto refined = brents_method_with_values(
-                    func, a, b, fa, fb, root_tolerance);
+                    func, a, b, fa, fb, root_tolerance, 100, probe_residual_limit);
                 if (refined.root > 0.0 &&
                     std::isfinite(refined.function_value) &&
                     std::abs(refined.function_value) < kAdaptiveResidualLimit) {

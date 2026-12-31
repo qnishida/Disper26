@@ -1,6 +1,90 @@
 #include "../src/api_impl.hpp"
 #include <iostream>
 
+static void check_local_bed_tracking() {
+    namespace api = disper26::api;
+    const auto model = api::create_layer_cake_model(
+        {api::create_fluid_parameters(1.5,1.03),
+         api::create_isotropic_parameters(.65,2.,1.9),
+         api::create_isotropic_parameters(3.2,5.8,2.7)},
+        {3.,.8,12.}, api::create_isotropic_parameters(4.5,8.,3.3));
+    const auto bed = api::detail::mesh(model,0);
+    // Four acoustic transit times for the whole ocean, including when
+    // that same water is represented by multiple identical layers.
+    // Use exactly representable water properties for the one-ulp test.
+    auto single = bed;
+    single.layers.front() = createIsotropicParameters(0.,1.5,1.);
+    auto split = single;
+    split.layers.insert(split.layers.begin(),single.layers.front());
+    split.thicknesses[0] = 2.;
+    split.thicknesses.insert(split.thicknesses.begin(),1.);
+    for (int n : {1,2}) {
+        const auto& mesh = n == 1 ? single : split;
+        if (api::detail::use_fixed_bed_scale(mesh,n,std::nextafter(8.,0.)) ||
+            !api::detail::use_fixed_bed_scale(mesh,n,8.))
+            throw std::runtime_error("Acoustic interpolation used the wrong depth or period");
+    }
+    // The first interval misses the root. Only the widened interval's
+    // endpoints may set the interpolation scale. Neither needs a second sweep.
+    std::vector<double> trials;
+    auto scaled = [&](double x) {
+        trials.push_back(x);
+        const double scale = x == 1. ? 4. : 2.;
+        return BedBrentSample{(x - 1.875)/scale, {scale}};
+    };
+    double bed_residual = api::missing_value;
+    const auto expanded = try_phase_velocity_root_bracket(
+        scaled,1.5,.5,2.5,.125,.5,1.e-12,0.,&bed_residual,kAdaptiveResidualLimit);
+    if (!expanded || *expanded != 1.875 || bed_residual != 0. ||
+        trials != std::vector<double>{1.375,1.625,1.,2.,1.875})
+        throw std::runtime_error("Widened seabed bracket lost its endpoint samples");
+
+    // Replay fixed predictions independently of rounding at earlier periods.
+    // Both reference speeds come from a 95-digit boundary determinant.
+    const api::Options options;
+    auto checked = [&](double period, double predicted, double reference) {
+        api::detail::DispersionTracking tracking;
+        tracking.initial_period = false;
+        tracking.histories[0].periods = {period + .25};
+        tracking.histories[0].roots = {predicted};
+        api::Diagnostics diagnostics;
+        const auto before = disper26_stats::dispersion_evals_double;
+        const auto c = tracking.root(bed,period,WaveType::Rayleigh,0,options,predicted,{},diagnostics);
+        const auto calls = disper26_stats::dispersion_evals_double - before;
+        if (!(std::abs(c-reference) <= options.root_tolerance) ||
+            diagnostics.mode_count_evaluations != 2 || diagnostics.fallback_count ||
+            !diagnostics.level_mode_verified.at(0))
+            throw std::runtime_error("Seabed refinement lost its verified local root");
+        return calls;
+    };
+    checked(8.25, 2.357635601487189, 2.3578709661875383);
+
+    // Compare against direct R interpolation with the same probe and bracket.
+    // A majority over nearby predictions avoids fixing a compiler-specific
+    // iteration count. The verified search also evaluates two certificate ends.
+    constexpr double period = 50., reference = 4.012577660298476;
+    const double upper = api::detail::tracking_speed_cap(bed,WaveType::Rayleigh);
+    const double tol = 4.*std::numeric_limits<double>::epsilon()*upper;
+    auto secular = [&](double c) {
+        return calculateDispersionPhaseValueDouble(bed.layers,bed.thicknesses,
+            bed.halfspace,2*M_PI/period,c,WaveType::Rayleigh);
+    };
+    constexpr int offsets = 6;
+    int savings = 0;
+    for (int i = -offsets; i <= offsets; ++i) {
+        const double predicted = reference*(1. + i*.0003);
+        const auto before = disper26_stats::dispersion_evals_double;
+        const auto raw = try_phase_velocity_root_bracket(secular,predicted,
+            .05,upper,.01,.04,tol,0.,nullptr,kAdaptiveResidualLimit);
+        const auto calls = disper26_stats::dispersion_evals_double - before;
+        if (!raw || !(std::abs(*raw-reference) <= options.root_tolerance))
+            throw std::runtime_error("Scalar seabed comparison lost its local root");
+        if (checked(period,predicted,reference) < calls + 2) ++savings;
+    }
+    if (savings <= offsets)
+        throw std::runtime_error("Fixed seabed scale did not reduce propagation work");
+}
+
 static void check_strict_history(const VelocityGridRefinement& bed, double previous) {
     namespace api=disper26::api;
     api::detail::DispersionTracking seed;
@@ -51,6 +135,7 @@ static void check_strict_history(const VelocityGridRefinement& bed, double previ
 }
 
 int main() {
+    check_local_bed_tracking();
     // A good continuation prediction should not scan the whole old window.
     // A wider bracket must still reject two observable neighbouring roots.
     int evaluations=0;
@@ -144,6 +229,21 @@ int main() {
         const char* error=api::detail::strict_bed_error(bed,w,c);
         if(!error || std::string(error).find("Normal-only")==std::string::npos)
             throw std::runtime_error("Strict check accepted a large normal mismatch");
+        // In the local bracket around a near-node root, both normal
+        // components reverse and the solid norm collapses in the interior.
+        auto sample = [&](double speed) {
+            BedBrentSample point;
+            point.residual = calculateRayleighDispersion<double,api::detail::real_rayleigh_layers>(
+                bed.layers,bed.thicknesses,bed.halfspace,w,speed,NormalizationMode::None,
+                nullptr,nullptr,nullptr,1,&point.scale)(I24);
+            return point;
+        };
+        const auto left = sample(c-.0025*c), centre = sample(c), right = sample(c+.0025*c);
+        if (!(left.residual*right.residual < 0. && centre.scale.solid > 0. &&
+              centre.scale.solid < std::min(left.scale.solid,right.scale.solid)) ||
+            left.scale.negative_w == right.scale.negative_w ||
+            left.scale.negative_traction == right.scale.negative_traction)
+            throw std::runtime_error("Lost the normal sign reversals near the seabed node");
         check_strict_history(bed,api::compute_dispersion(wet,2.98,"Rayleigh",0).phase_velocity());
 
         // Constants may have empty derivative vectors. Testing the tangent

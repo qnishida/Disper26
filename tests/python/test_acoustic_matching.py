@@ -64,6 +64,39 @@ def test_bed_modes(depth, vs, h, period, mode, c, u, kg, slices):
     assert len(roots) == 1 and abs(roots[0]-c) <= s.options.root_tolerance
 
 
+# Independent 95-digit full-state determinant and implicit derivative.
+# With one water layer the first three brackets span qH = 1/2.
+# At 8 s the endpoint rankings reverse. The next curve continues below
+# the period threshold. At 2 s both modes use direct residual interpolation.
+@pytest.mark.parametrize("depth,vs,h,periods,mode,c,u", [
+    (3., 1., 3., [9.72, 9.71], 0, 1.3997873708029198, .4808532424882902),
+    (1., .65, .8, [4.025, 4.015], 0, 1.3511543414992528, .39075787253773544),
+    (.1, .3, 1., [4.32, 4.31], 0, .28645561364458444, .23930781370142396),
+    (3., .65, .8, [8.01, 8.], 0, 2.267447846606157, .9908915642078992),
+    (3., .65, .8, [8.01, 8., 7.99], 0, 2.263795541649852, .9888258358113586),
+    (3., .65, .8, [50.01, 50.], 0, 4.012577660298476, 3.898429663628819),
+    (4., .65, .8, [2.01, 2.], 0, .5943685201546431, .48771490092680275),
+    (4., .65, .8, [2.01, 2.], 1, 1.5856721360597945, 1.4298741847071408),
+])
+def test_local_bed_interpolation(depth, vs, h, periods, mode, c, u):
+    for slices in (1, 4):
+        profile = model(depth, vs, h, slices=slices)
+        args = (*stack(depth, vs, h, slices=slices), 2*math.pi/periods[-1])
+        for outputs in (SPEEDS[:1], SPEEDS):
+            curve = d26.compute_dispersion_curve(
+                profile, periods=periods, mode=mode, outputs=outputs)
+            for solution in curve.solutions:
+                diag = solution.diagnostics
+                assert diag.status == "ok" and diag.mode_verified and diag.fallback_count == 0
+            s = curve.solutions[-1]
+            assert abs(s.phase_velocity-c) <= s.options.root_tolerance
+            assert abs(raw.compute_dispersion_value(*args, s.phase_velocity, "Rayleigh")) < .1
+            counts = [low.compute_mode_count(*args, c*(1+dc)) for dc in (-1e-5, 1e-5)]
+            assert counts == [mode, mode+1]
+            if outputs == SPEEDS:
+                assert s.group_velocity == pytest.approx(u, rel=1e-9)
+
+
 def test_fundamental_count_grid():
     # Check the jump independently of both the saved label and its recount.
     for depth in (.1, 1., 3., 6.):
@@ -448,6 +481,23 @@ def test_speeds_near_bed_displacement_node(period, c, u):
             assert s.diagnostics.level_mode_verified
             for level, verified in enumerate(s.diagnostics.level_mode_verified):
                 assert verified and d26.compute_mode_count(s, level=level) in (0, 1)
+            if outputs == SPEEDS:
+                assert s.group_velocity == pytest.approx(u, rel=1e-9)
+
+
+@pytest.mark.parametrize("period,c,u", [
+    (2.998096, 2.2947182716978914, 1.544067914870957),
+    (2.998098, 2.294719015889942, 1.5440684859182063),
+])
+def test_checked_tracking_across_bed_node(period, c, u):
+    # Seed the local search at 3 s. The same independent determinant gives
+    # the speeds on either side of the node, even where H/V is ill-conditioned.
+    for m in node_profiles():
+        for outputs in (SPEEDS[:1], SPEEDS):
+            curve = d26.compute_dispersion_curve(m, periods=[3., period], outputs=outputs)
+            s = curve.solutions[-1]
+            assert s.diagnostics.status == "ok" and s.diagnostics.mode_verified
+            assert abs(s.phase_velocity-c) <= s.options.root_tolerance
             if outputs == SPEEDS:
                 assert s.group_velocity == pytest.approx(u, rel=1e-9)
 

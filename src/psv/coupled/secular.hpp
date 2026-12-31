@@ -104,8 +104,10 @@ Eigen::Matrix<T, 5, 1> calculateRayleighDispersion(
     Eigen::Matrix<T, 5, 1>* seabedState = nullptr,
     std::vector<double>* sFactors = nullptr,
     size_t* sIdx = nullptr,
-    int reference_ocean = 0
+    int reference_ocean = 0,
+    disper26::psv::fluid::BedScale* bed_scale = nullptr
 ) {
+    if (bed_scale) *bed_scale = {};
     ++disper26_stats::dispersion_evals_total;
     if constexpr (std::is_same_v<T, double>) ++disper26_stats::dispersion_evals_double;
 
@@ -180,6 +182,10 @@ Eigen::Matrix<T, 5, 1> calculateRayleighDispersion(
                 if (max_val > (ocean ? 1.e-20 : 1.e10)) {
                     scale = 1.0 / max_val;
                     Y = Y * T(scale);
+                } else {
+                    // A skipped max scaling can change the amplitude convention
+                    // between trials. Keep only the scale-invariant residual.
+                    bed_scale = nullptr;
                 }
                 if (record_search_scale) sFactors->push_back(scale);
             } else if (normMode == NormalizationMode::Vertical) {
@@ -211,10 +217,15 @@ Eigen::Matrix<T, 5, 1> calculateRayleighDispersion(
             if (seabedState) *seabedState = Y;
 
             if (i+1 == ocean) {
+                if (bed_scale) {
+                    bed_scale->negative_w = get_val(Y(I14)) < 0.;
+                    bed_scale->negative_traction = get_val(Y(I24)) < 0.;
+                }
                 const T f = disper26::psv::fluid::acoustic_secular(
                     layers, thicknesses, ocean, omega, k, Y(I14), Y(I24),
                     -get_val(Y(I12)), sFactors,
-                    normMode == NormalizationMode::Provided ? sIdx : nullptr);
+                    normMode == NormalizationMode::Provided ? sIdx : nullptr,
+                    bed_scale ? &bed_scale->solid : nullptr);
                 Y.setConstant(make_zero_like(omega));
                 Y(I24) = f;
                 return Y;

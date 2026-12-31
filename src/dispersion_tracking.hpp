@@ -17,19 +17,30 @@ inline double tracking_speed_cap(const VelocityGridRefinement& mesh, WaveType wa
         mesh.halfspace.c44) / mesh.halfspace.rho);
 }
 
+#if defined(DISPER26_EXPERIMENTAL_REAL_RAYLEIGH) && DISPER26_EXPERIMENTAL_REAL_RAYLEIGH
+inline constexpr bool real_rayleigh_layers = true;
+#else
+inline constexpr bool real_rayleigh_layers = false;
+#endif
+
+// Use one policy throughout each bracket. Four acoustic transit times
+// are a performance heuristic, independent of the trial phase velocity.
+inline bool use_fixed_bed_scale(const VelocityGridRefinement& mesh,
+                                int ocean, double period) {
+    double depth = 0.;
+    for (int j=0; j<ocean; ++j) depth += mesh.thicknesses[j];
+    const auto& water = mesh.layers.front();
+    return period >= 4.*depth/std::sqrt(water.c33/water.rho);
+}
+
 // Strict solves also require the normal-only mismatch at each saved root,
 // before GRID extrapolation. Use the same solid arithmetic as the search.
 inline const char* strict_bed_error(const VelocityGridRefinement& mesh,
                                     double omega, double root) {
     const int ocean = psv::fluid::acoustic_ocean(mesh.layers);
     if (!ocean) return nullptr;
-#if defined(DISPER26_EXPERIMENTAL_REAL_RAYLEIGH) && DISPER26_EXPERIMENTAL_REAL_RAYLEIGH
-    constexpr bool real_layers = true;
-#else
-    constexpr bool real_layers = false;
-#endif
     Eigen::Matrix<double,5,1> bed;
-    const double weighted = calculateRayleighDispersion<double,real_layers>(
+    const double weighted = calculateRayleighDispersion<double,real_rayleigh_layers>(
         mesh.layers, mesh.thicknesses, mesh.halfspace, omega, root,
         NormalizationMode::None, &bed, nullptr, nullptr, ocean)(I24);
     if (!(std::abs(weighted) <= kAdaptiveResidualLimit))
@@ -245,17 +256,35 @@ struct DispersionTracking {
             // Unchecked continuation samples for observable multiple roots.
             // Checked tracking instead certifies the candidate's narrow bracket
             // with the same integer counter as the fallback mode-order search.
-            double residual=missing_value;
-            const auto candidate = verify
-                ? try_phase_velocity_root_bracket(secular,predicted,
-                    lower,upper,width/4,width,
-                    4.0*std::numeric_limits<double>::epsilon()*std::max(1.0,upper))
-                : try_predicted_phase_velocity_root(secular,predicted,
-                    history.previous_prediction_error,lower,upper,width,
-                    scan_tol,&residual);
+            // The weighted ppm residual can exceed Brent's shortcut even at
+            // machine precision. Keep strict roots on their original path
+            // because the normal-only check can resolve the last bit.
+            const int ocean = verify && !options.strict && wave == WaveType::Rayleigh
+                ? psv::fluid::acoustic_ocean(mesh.layers) : 0;
+            double residual = missing_value;
+            const double tol = 4.0*std::numeric_limits<double>::epsilon()*std::max(1.0,upper);
+            std::optional<double> candidate;
+            if (ocean && use_fixed_bed_scale(mesh,ocean,period)) {
+                auto bed = [&](double c) {
+                    BedBrentSample point;
+                    point.residual = calculateRayleighDispersion<double,real_rayleigh_layers>(
+                        mesh.layers,mesh.thicknesses,mesh.halfspace,omega,c,
+                        NormalizationMode::None,nullptr,nullptr,nullptr,ocean,&point.scale)(I24);
+                    return point;
+                };
+                candidate = try_phase_velocity_root_bracket(bed,predicted,
+                    lower,upper,width/4,width,tol,0.,&residual,kAdaptiveResidualLimit);
+            } else if (verify) {
+                candidate = try_phase_velocity_root_bracket(secular,predicted,
+                    lower,upper,width/4,width,tol,0.,
+                    ocean ? &residual : nullptr,ocean ? kAdaptiveResidualLimit : 0.);
+            } else {
+                candidate = try_predicted_phase_velocity_root(secular,predicted,
+                    history.previous_prediction_error,lower,upper,width,scan_tol,&residual);
+            }
             if (candidate && std::isfinite(*candidate) &&
                 std::abs(*candidate-predicted)<=width &&
-                std::abs(verify ? secular(*candidate) : residual)<kAdaptiveResidualLimit) {
+                std::abs(verify && !ocean ? secular(*candidate) : residual)<kAdaptiveResidualLimit) {
                 if (!verify) {
                     result = *candidate;
                 } else {
