@@ -1,4 +1,8 @@
-# Unreleased
+# Disper26 0.1.109
+
+The [Python examples](../examples/README.md#gravity-examples) compare
+first-order gravity corrections with direct Cowling solutions and show
+[how to interpret a seabed warning](../examples/README.md#bed-warning).
 
 - Gravity-free Rayleigh waves under a uniform ocean now use
   [seabed matching](fluid_layers.md#matching-a-uniform-acoustic-ocean-at-the-seabed).
