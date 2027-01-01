@@ -3,7 +3,7 @@
 [English edition](../docs/grid_wf_hessian.md)
 
 > 現行の GRID 変分 Hessian は Rayleigh 波で台形積分、Love 波で解析積分を使う。
-> 以下には両波で台形積分を検討した時点の設計も含む。
+> 以下には Love 波と Rayleigh 波の両方に台形積分を使う案を検討した時点の設計も含む。
 > [感度・Hessian実装マップ](sensitivity_implementation_map.md) と [共通API](public_api.md) を参照。
 
 ## 改訂履歴
@@ -248,8 +248,8 @@ Romberg外挿をHessianに適用しない。converged_levelのみでWF Hessian�
 | 2 | Romberg外挿ループの追加 | Rayleigh | 新規実装（小規模） |
 | 3 | Love台形積分の実装 | Love | 新規実装（中規模） |
 | 4 | ノードベースWF Hessian（台形, Love） | Love | 3完了後 |
-| 5 | Pythonバインディング | 両波動 | 新規実装 |
-| 6 | テスト（有限差分 / FD vs Romberg Hessian比較） | 両波動 | 新規 |
+| 5 | Pythonバインディング | Love 波・Rayleigh 波 | 新規実装 |
+| 6 | テスト（有限差分 / FD vs Romberg Hessian比較） | Love 波・Rayleigh 波 | 新規 |
 
 ### 5.3 勾配（感度カーネル）との対応表（改訂）
 

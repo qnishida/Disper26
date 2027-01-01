@@ -4,7 +4,8 @@
 
 例 1〜3 では高水準 API（`import disper26 as d26`）を使い、モデルの作成から分散曲線・固有関数・感度・Hessian の計算までを試します。
 例 4 では低水準 API を使って海底コンプライアンスを求めます。
-例 5〜7 では高水準 API で重力の影響を調べ、海底残差の警告の読み方を学びます。
+例 5〜6 では高水準 API で重力の影響を調べます。
+例 7 では海底での残差が許容値を超えたときに、どの計算結果を利用できるか確認します。
 論文で扱う手法から日常の利用に役立つものを選んだ例で、全図の再現は目的にしていません。
 入力は各スクリプト内にあり、別の研究用リポジトリや論文ソースは不要です。
 
@@ -77,12 +78,15 @@ python -m pip install matplotlib
 python -m examples.plot_layered_model docs/figures/examples
 ```
 
-### 同じ球面 Layer-cake モデルから両波種を計算する
+### 同じ球面 Layer-cake モデルで Love 波・Rayleigh 波の位相速度を求める
 
-固体の密度指数と位相速度（km/s）を出力します。入力の各層から平面の 1 層を作るため、
-波種ごとに自動変換と明示的な変換の位相速度は一致します。球面での物性や界面深さに対する
-微分が必要な場合は元の球面モデルを渡してください。[EFT の設定と CPS の追加補正](../docs_jp/public_api.md#eft-policies)
-も参照してください。
+この例では、Earth flattening transform（EFT）をソルバーに任せる場合と、
+計算前に明示的に適用する場合を比較します。どちらも球面モデルの各層を平面モデルの 1 層に変換するため、
+各波の位相速度（km/s）は 2 通りの計算で一致します。固体の密度を変換する際の指数も表示します。
+
+球面モデルの物性や界面深さに対する微分が必要な場合は、元の球面モデルを渡してください。
+[EFT の設定](../docs_jp/public_api.md#eft-policies)と
+[Computer Programs in Seismology（CPS）の速度補正](../docs_jp/public_api.md#cps-の追加速度補正)も参照してください。
 
 ```python
 import disper26 as d26
@@ -206,7 +210,7 @@ python -m examples.seabed_warnings
 
 [seabed_warnings.py](../examples/seabed_warnings.py) では、高速度層の下に低速度層がある
 モデルを周期 4 秒で計算します。狭い速度区間の両端でモード番号の変化を確認できますが、
-海底残差が上限を超えるため `ConvergenceWarning` が出ます。残差（ppm）や区間幅から
+海底での残差が許容値を超えるため `ConvergenceWarning` が出ます。残差（ppm）や区間幅から
 速度誤差の上限は求められません。
 
 `solution.warning_reason` が `"bed_residual_exceeded"` のときは、出力ごとに扱いが異なります。
@@ -219,10 +223,10 @@ python -m examples.seabed_warnings
   値が得られても、区間両端での安定性を確認しただけで、精度は保証されません。
 - **派生計算**では、この解から固有関数、エネルギー積分、微分、重力補正を求めることはできません。
 
-最後に、海底残差の影響を調べるため、位相速度だけを `strict=True` で再計算し、
-エラー `not_converged` を捕捉します。群速度と Rayleigh 波の H/V は、根が十分な精度で
-求まっても strict 判定に通らないため除外します。
-[海底残差の警告](../docs_jp/public_api.md#海底残差に対する警告)も参照してください。
+最後に、`strict=True` で位相速度だけを再計算します。海底での残差が許容値を超えると、
+警告の代わりに `not_converged` エラーが発生します。群速度と Rayleigh 波の H/V は、
+根が十分な精度で求まっても strict 判定に通らないため除外します。
+[海底での残差に対する警告](../docs_jp/public_api.md#seabed-residual-warnings)も参照してください。
 
 ## 例の検証
 

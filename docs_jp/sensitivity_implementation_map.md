@@ -2,10 +2,11 @@
 
 [English edition](../docs/sensitivity_implementation_map.md)
 
-[共通 API の EFT](public_api.md#eft-policies) はメッシュ作成前に波種から指数を決める。
+共通 API では、メッシュを作る前に波種に応じて [Earth flattening transform（EFT）](public_api.md#eft-policies) の指数を決める。
 球面 Layer-cake の物性微分は `api_eft_impl.hpp` で弾性定数と密度の倍率を用いて球面物性の微分に戻してから基底変換する。
-界面移動に伴う物性評価点の半径変化も含める。CPS の追加補正を指定した場合は、得られた勾配と
-位相速度 Hessian に連鎖律を適用する。明示的平坦化後の微分の座標は平面となる。
+界面移動に伴う物性評価点の半径変化も含める。Computer Programs in Seismology（CPS）の
+速度補正を指定した場合は、得られた勾配と位相速度 Hessian に連鎖律を適用する。
+あらかじめ EFT を適用したモデルでは、平面座標で微分する。
 
 位相速度 c、群速度 U、H/V とその感度 dc/dp・dU/dp・d(H/V)/dp、
 位相速度の Hessian d²c/dp² には複数の計算法がある。
@@ -39,7 +40,7 @@ nested AD（AD 2 段）は、球面の弾性定数補間 GRID の界面 Hessian 
 `u_kernel_mode="full_ad"` の dU/dp、LAYER_CAKE の `HessianAD<N>` Hessian などに使う。
 U の**値**も full-AD だが、これは各レベル 1 回で全体の 0.1%。
 
-微分の前に保存した解を確認する。[海底残差の警告](public_api.md#海底残差に対する警告)が
+微分の前に保存した解を確認する。[海底での残差に対する警告](public_api.md#seabed-residual-warnings)が
 出た場合、モード番号を確認できても速度の精度は不確かである。
 共通 API はこの解の微分を `bed_residual_exceeded` で拒否する。
 
@@ -130,8 +131,8 @@ derivative 用の余分な refinement level を生成しない。詳細・評価
 Rayleigh で `needs_rayleigh_derivative_fallback` が減衰層の下の伝播層や
 波長に対して厚い層をいずれかのメッシュで検出すると、
 `try_variational_grid_materials` は全レベルを従来の経路に切り替える。
-[GRID 回帰テスト](../tests/python/test_grid_material_derivatives.py)で両波種、両補間方法、
-経路の切り替えを検証している。
+[GRID 回帰テスト](../tests/python/test_grid_material_derivatives.py)では、Love 波と Rayleigh 波のそれぞれについて、
+弾性定数補間と速度補間を試し、計算経路の切り替えも検証している。
 
 ### 低水準 API の関数
 

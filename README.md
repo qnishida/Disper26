@@ -5,10 +5,25 @@ vertically transversely isotropic (VTI) layered media. Its C++, C, Fortran
 and Python interfaces provide eigenfunctions, sensitivity kernels and
 phase-velocity Hessians.
 
-**Version 0.1.109** · [Release notes](docs/release_notes.md)
+## What's new in 0.1.109
 
-**Spherical model migration.** The [EFT defaults](docs/public_api.md#eft-policies)
-now follow the paper. Use `spherical_ba97_legacy` to reproduce the former
+- **[Seabed compliance](docs/lowlevel_api.md#seabed-compliance).** The experimental
+  Python module `disper26.lowlevel.compliance` computes the displacement-to-pressure
+  ratio, normalized compliance and sensitivity kernels for Rayleigh waves and
+  external gravity waves.
+- **[Gravity corrections](examples/README.md#gravity-examples).** Compare a
+  first-order phase velocity correction with a direct Cowling solution in
+  Python or C++.
+- **[Rayleigh waves under a uniform ocean](docs/fluid_layers.md#matching-a-uniform-acoustic-ocean-at-the-seabed).**
+  Matching the wavefields at the seabed improves root finding and derivatives
+  for slow interface waves.
+
+See the [release notes](docs/release_notes.md) for changes to mode numbering
+and residuals.
+
+**Upgrading from 0.1.107 or earlier?** The default
+[Earth flattening transform (EFT)](docs/public_api.md#eft-policies) follows
+the paper. Use `spherical_ba97_legacy` to reproduce the former
 BA97 convention. Supply a wave for explicit flattening with the new defaults.
 Flat Earth remains the default geometry.
 
@@ -39,8 +54,10 @@ Start with `disper26` for models, curves and derivatives. Use
 or propagate a layer. The `disper26py` extension also exposes individual
 numerical methods. One installation provides all three imports.
 
-For Rayleigh waves, the [gravity examples](examples/README.md#gravity-examples)
-compare a first-order phase correction with a direct Cowling solve.
+The [seabed compliance example](examples/README.md#4-seabed-compliance)
+shows how sediment shear-wave speed affects vertical displacement per unit
+pressure at the seabed.
+
 Under a uniform ocean, the solver can verify a mode while its speed remains
 uncertain. See [how to check a seabed warning](examples/README.md#bed-warning).
 

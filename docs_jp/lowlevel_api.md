@@ -50,7 +50,7 @@ VTI固体を水平に伝播するS波では、`beta_v`（$V_{SV}=\sqrt{c_{44}/\r
 5. [感度カーネル](#lowlevel-kernels)
 6. [位相速度ヘシアン](#lowlevel-hessian)
 7. [界面深さ感度とヘシアン](#lowlevel-interface)
-8. [地球平坦化とQ補正](#lowlevel-eft-q)
+8. [Earth flattening transform（EFT）と Q 補正](#lowlevel-eft-q)
 
 <a id="lowlevel-model"></a>
 
@@ -359,7 +359,7 @@ print(rayleigh["dp_ratio"])
 この場合は分枝名と返された位相速度も使って根を識別してください。
 [モード計数](../docs/mode_counting.md#uniform-cowling-ocean)と
 [変分式](sensitivity_implementation_map.md#compliance)を参照してください。
-[堆積層を含む実行例](../examples/seabed_compliance.py)では両波の深さ別感度と層積分を表示します。
+[堆積層を含む実行例](../examples/seabed_compliance.py)では、外部重力波と Rayleigh 波について、深さごとの感度と各層での積分値を表示します。
 
 <a id="lowlevel-kernels"></a>
 
@@ -503,9 +503,10 @@ row_z = d26_lowlevel.compute_interface_hessian_row_variational_ad_grid_extrapola
 
 <a id="lowlevel-eft-q"></a>
 
-## 8. 地球平坦化変換 (EFT) と Mineos 減衰 Q 補正
+## 8. Earth flattening transform（EFT）と Mineos の Q 補正
 
-以下は**変換方法の独立した例**です。同じ数値を球面モデルの入力例として扱い、§1–7の平面モデルやその根は上書きしません。
+ここでは §1〜7 と同じ数値を球面モデルの入力として使います。元の平面モデルやその根は上書きしません。
+有限層の例では論文の Rayleigh 波の設定を、GRID の例では Computer Programs in Seismology（CPS）の Love 波の設定を使います。
 
 ```python
 r_earth = 6371.0

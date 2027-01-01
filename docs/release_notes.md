@@ -80,10 +80,11 @@ first-order gravity corrections with direct Cowling solutions and show
 - Spherical Layer-cake inputs now support automatic EFT with one flat layer per
   input layer. Derivatives refer to the input coordinate system. Inspect
   `solution.eft` for the applied settings.
-- `spherical_cps` selects solid density exponents 2.275 and 5. A separate
-  `apply_cps_spherical_correction` maps speeds and derivatives on solutions
-  or curves in the shared Python, C++, C and Fortran API. Inversion and
-  low-level routines retain flat roots.
+- `spherical_cps` uses the solid density exponents from
+  Computer Programs in Seismology (CPS), 2.275 for Rayleigh waves and 5 for
+  Love waves. Call `apply_cps_spherical_correction` separately to correct
+  speeds and derivatives on solutions or curves in the shared Python, C++,
+  C and Fortran API. Inversion and low-level routines retain flat roots.
 
 ## Acknowledgments
 

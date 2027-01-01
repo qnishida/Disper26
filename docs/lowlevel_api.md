@@ -561,6 +561,8 @@ $d^2c/dz^2$.
 
 These independent examples interpret the same input values as a spherical
 model. The flat-model solutions from the preceding sections remain available.
+The GRID example uses the Love-wave scaling from
+Computer Programs in Seismology (CPS).
 
 ```python
 r_earth = 6371.0

@@ -614,7 +614,7 @@ API for checks such as fixed-level full AD on a GRID.
 
 <a id="eft-policies"></a>
 
-### Selecting an Earth flattening transformation
+### Selecting an Earth flattening transform (EFT)
 
 `Geometry()` still means flat Earth. For spherical inputs, `Geometry("spherical_ba97")`
 selects the wave-dependent prescription in the [Disper26 paper, Sections 2.3
@@ -630,6 +630,9 @@ $q=p+2$. Thus velocities scale by $1/x$. In the three presets below,
 `flattening_exponent` is $e=-p$, so $q=2-e$. A finite override, **including
 zero**, wins for either wave. In fluids these presets preserve density and
 use $C_f=x^{-2}C_s$.
+
+The `spherical_cps` preset uses the solid density exponents from
+Computer Programs in Seismology (CPS).
 
 | Geometry | Rayleigh $(p,q,e)$ | Love $(p,q,e)$ |
 |---|---|---|

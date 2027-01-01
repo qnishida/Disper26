@@ -86,8 +86,9 @@ python -m examples.plot_layered_model docs/figures/examples
 This example prints the solid density exponent and two phase speeds in km/s.
 The solver uses one flat layer per input layer. For each wave the direct and
 explicit calculations give the same speed. Use the original spherical model
-for derivatives with respect to spherical inputs. See [EFT settings and the
-optional CPS correction](../docs/public_api.md#eft-policies).
+for derivatives with respect to spherical inputs. See the
+[Earth flattening transform (EFT) settings](../docs/public_api.md#eft-policies)
+and the [optional velocity correction from Computer Programs in Seismology (CPS)](../docs/public_api.md#optional-cps-velocity-correction).
 
 ```python
 import disper26 as d26

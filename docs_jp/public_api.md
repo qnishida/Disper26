@@ -3,7 +3,7 @@
 [English edition](../docs/public_api.md)
 
 Python では、モデル作成から分散・感度・Hessian の計算まで、高水準 API（`disper26`）だけで完結する。
-球面の弾性定数補間 GRID で地球平坦化変換（EFT）を含む界面微分を求める場合も同じである。
+球面の弾性定数補間 GRID では、[Earth flattening transform（EFT）](#eft-policies)の影響を含めて界面深さに対する微分を求められる。
 高水準 API の例では `import disper26 as d26` を使う。[練習例](../example_jp/README.md)を参照。
 
 層や根を直接指定する場合は [`disper26.lowlevel`](lowlevel_api.md) と機能別の
@@ -123,8 +123,8 @@ Layer-cake Love 波の Hessian で `integration="trapezoidal"` を指定する�
 `predictor="auto"` は、同じレベルで計算済みの群速度を再利用する。
 群速度を出力しない場合でも、次の周期の予測に使うため、追跡開始時に群速度を計算することがある。
 
-欠損や海底残差の警告が出ると、次の周期から追跡をやり直す。通常の群速度計算では、
-追跡を開始するたびに次の回数だけ自動微分（AD）を追加する。
+解が欠損した場合や、海底での残差が許容値を超えて警告が出た場合は、次の周期から追跡をやり直す。
+通常の群速度計算では、追跡を開始するたびに次の回数だけ自動微分（AD）を追加する。
 
 - Layer-cake では 1 回追加する。
 - 全周期で番号を確認する GRID ではレベル 0 で 1 回、それ以外の GRID ではレベル 0 と 1 で最大 2 回追加する。
@@ -316,7 +316,7 @@ Q 補正後も保持され、C++・C・Fortran でも同じ規則を使う。計
 
 1. `diagnostics.status` が `"ok"` の場合も `diagnostics.messages` を読む。
    `"missing"` なら `diagnostics.missing_reason` を調べる。GRID の細分化が指定精度に届かないと
-   `"warning"` になる。警告時は `solution.warning_reason` で[海底残差の警告](#海底残差に対する警告)かどうかを確認する。
+   `"warning"` になる。`solution.warning_reason` を調べると、[海底での残差に対する警告](#seabed-residual-warnings)と区別できる。
 2. `diagnostics.availability["group_velocity"]` のように、量ごとに値の有無を確認する。
    `"computed"` は計算済みを示す。`"missing"` なら値は `NaN` になりうる。
    Python では `"not_requested"`（未要求）と `"not_applicable"`（適用外）の値は `None` になる。
@@ -359,11 +359,14 @@ strict では `disper26.Error`（`code="not_converged"`）が発生する。
 派生計算のOptionsは各呼び出しの設定であり、解のOptionsを暗黙に継承しない。
 根の追跡には解に保存したモード・root toleranceを使い、必要な追加レベルのみ生成する。
 
-### 海底残差に対する警告
+<a id="seabed-residual-warnings"></a>
 
-重力なしの一様海水層を含む通常の Rayleigh 波では、
-[海底残差](../docs/fluid_layers.md#matching-a-uniform-acoustic-ocean-at-the-seabed)の
-正規化に固体側の水平変位を重み 0.6 で含める。海水と固体の境界条件は変わらない。
+### 海底での残差に対する警告
+
+一様な海水層を含むモデルで重力を無視して Rayleigh 波を計算するときは、
+[海底での残差](../docs/fluid_layers.md#matching-a-uniform-acoustic-ocean-at-the-seabed)を使って、
+海水と固体の境界条件がどの程度満たされているかを確認する。
+固体側の水平変位は、残差の正規化にだけ重み 0.6 で用いる。境界条件自体は変わらない。
 残差の値（ppm）から速度誤差は推定できない。海底の鉛直変位がゼロに近いときは、
 分枝を確認できても、丸めた根だけで再計算したモード数が一つ大きくなったり、
 H/V の大きさや符号が不確かになったりする。海面の鉛直変位を 1 に規格化した
@@ -395,10 +398,11 @@ Rayleigh 波の海底での振幅が極めて小さく、速度の丸めだけ�
 | --- | --- |
 | `diagnostics.status == "warning"` かつ `solution.warning_reason == "bed_residual_exceeded"` | モード数が指定番号から次の番号に変わる区間を確認した。`mode_verified` は真だが、位相速度は `convergence="not_converged"`。Python は `ConvergenceWarning` を発行する。 |
 | `diagnostics.missing_reason == "bed_interval_unverified"` | 指定モードを分離できず、要求した値は NaN。探索範囲外の `mode_not_found` と区別する。 |
-| `Options(strict=True)` | モード数を使った探索で海底残差の判定に失敗すると、警告付きの回復処理を行わず、例外 `disper26.Error`（`code="not_converged"`）が発生する。 |
+| `Options(strict=True)` | モード数を使って探索した結果、海底での残差が判定基準を満たさない場合は、警告付きの回復処理を行わず、例外 `disper26.Error`（`code="not_converged"`）が発生する。 |
 
-海底残差の警告時には、`compute_mode_count(solution)` で指定番号を再確認できるように
-区間下端の速度を保存する。`solution.bed_residual_ppm` はそこでの重み付き海底残差の絶対値（ppm）、
+この警告が出たときは、`compute_mode_count(solution)` で指定番号を再確認できるように
+区間下端の速度を保存する。この速度を使って海底での重み付き残差を計算し、その絶対値（ppm）を
+`solution.bed_residual_ppm` に記録する。
 `solution.root_bracket_width` は球面補正前の平面モデルでの区間幅（km/s）である。
 幅の上限は `root_tolerance` と $10^{-12}$ km/s のうち小さい方。この区間が挟むのは数値計算した分散関数の符号変化であり、
 関数の評価自体に伴う丸め誤差は含まない。区間幅や残差から速度誤差の上限は求められない。この警告がない解では理由は空文字、両数値は NaN。
@@ -449,7 +453,7 @@ Love 波の H/V は未定義であり、要求していない値には既存の�
 
 両方の `_iso` 基底は等方な基準媒質に対して等方性を保つ摂動を扱う。
 `stiffness_iso` の独立な弾性定数はラメ定数 $\lambda$ と $\mu$（GPa）である。密度微分では $\lambda$ と $\mu$ を固定し、
-`velocity_iso` の密度微分では両波速度を固定する。同じ等方解に対し、
+`velocity_iso` の密度微分では Vs と Vp を固定する。同じ等方解に対し、
 `compute_kernels(solution, basis="velocity_iso")` は Vs と Vp を、
 `basis="velocity_vti"` は $V_{PH}$、$V_{PV}$、$V_{SH}$、$V_{SV}$ を独立に摂動する。
 `isotropic` と `stiffness` もそれぞれ `velocity_iso` と `stiffness_vti` の別名として使える。
@@ -549,7 +553,7 @@ GRIDの周波数曲率は固有のRomberg停止条件を使うため、戻り値
 
 <a id="eft-policies"></a>
 
-### 地球平坦化変換（EFT）の選択
+### Earth flattening transform（EFT）の設定
 
 `Geometry()` の既定は従来どおり平面である。球面の `Geometry("spherical_ba97")` には
 [Disper26 論文の 2.3 節と 7.1 節](https://arxiv.org/abs/2612.05744)で採用した波種別の指数を用いる。
@@ -565,6 +569,8 @@ API での平坦化深さは下向き正の $z_f=R\ln(R/r)$ で、式 (10) の�
 **ゼロを含む有限値**を明示するとどちらの波種でもその値を優先する。
 流体は密度を保存し、$C_f=x^{-2}C_s$ とする。
 
+固体の密度を変換する際、`spherical_cps` では Computer Programs in Seismology（CPS）と同じ指数を使う。
+
 | Geometry | Rayleigh 波 $(p,q,e)$ | Love 波 $(p,q,e)$ |
 |---|---|---|
 | `spherical_ba97` | 0, 2, 0 | 3, 5, −3 |
@@ -574,14 +580,16 @@ API での平坦化深さは下向き正の $z_f=R\ln(R/r)$ で、式 (10) の�
 旧 BA97 の既定値は `spherical_ba97_legacy` または `flattening_exponent=-2.0` で再現できる。
 従来の `spherical_experimental_density` は指定値を直接 $q$ と解釈し、流体を含め従来の変換を維持する。
 
-球面モデルは同じものを両波種の `compute_dispersion` や `compute_dispersion_curve` に渡せる。
+Love 波と Rayleigh 波のどちらを計算するときも、`compute_dispersion` や
+`compute_dispersion_curve` に同じ球面モデルを渡せる。
 入力の `model.eft` は指定した設定を保持し、波種に依存する未確定の指数は NaN となる。
 解の `solution.eft` で適用した設定、波種、半径、$e,p,q$、明示指定の有無 `explicit_exponent`、
 入力の明示的平坦化の有無 `flattened`、速度補正の有無 `cps_corrected` と係数 `correction_factor` を確認できる。
 
 明示的変換は `earth_flattening_transformation(model, wave="Love")` と書く。
-波種依存の設定で波種も固定指数も省略するとエラーになる。固定指数または Legacy では波種を省略でき、
-その場合は両波種に使える。波種を指定して平坦化したモデルの別波種への使用と、二重変換は共通 API が拒否する。
+指数が波種に依存する設定で、波種も固定指数も省略するとエラーになる。
+固定指数を指定した場合や Legacy を選んだ場合は、波種を省略して変換したモデルを Love 波と Rayleigh 波の両方に使える。
+波種を指定して変換したモデルは、その波種にだけ使える。変換済みのモデルに再度 EFT を適用するとエラーになる。
 
 ### CPS の追加速度補正
 
@@ -701,7 +709,7 @@ Legacy BA97 や CPS の指数と異なる。両引数は併用できない。同
 境界上ではマントル側の物性を半無限媒質に使う。それより深い指定では `ValueError` が発生する。
 
 逆解析の PREM ローダーでは `geometry=` に相当する指定が `refinement_policy=GridRefinementPolicy("spherical_cps")` となる。
-両波種の同時逆解析には球面ノードを用いる。検証用の `shallow_reference` は従来の $q=-2.275$ を維持する。
+Love 波と Rayleigh 波の同時逆解析には球面ノードを用いる。検証用の `shallow_reference` は従来の $q=-2.275$ を維持する。
 EFT を変更したときは球面モデルの逆解析キャッシュを再生成する。
 
 ### 重力補正
@@ -754,7 +762,7 @@ C++ では `disper26::api::compute_gravity_phase_correction(ref, 9.80665e-3, "al
 
 例では、有限層ごとに異なる重力加速度を与え、半無限層にも 1 つの値を指定した。
 各係数は深さ方向に積分済みなので、層厚を再度掛ける必要はない。
-明示的に地球平坦化変換（EFT）したモデルを使う場合、平面座標での重力加速度を指定する。
+あらかじめ EFT を適用したモデルを使う場合は、平面座標での重力加速度を指定する。
 重力加速度の変換は行わない。球面モデル、GRID、CPS 球面補正を適用済みの解は対象外である。
 
 C++ と Python の `get_capabilities` では `gravity_phase_correction` の手法を `analytical` と表示する。
