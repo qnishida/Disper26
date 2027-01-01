@@ -2,6 +2,7 @@
 
 import itertools
 import math
+import warnings
 from types import SimpleNamespace
 
 from mpmath import mp
@@ -13,6 +14,12 @@ import disper26py as raw
 from vti_cowling_reference import Solid, basis, generator, match, water
 
 
+# A midpoint can fall between the sign and count transitions.
+# Depending on rounding, the ordinary double-precision check can also pass.
+ROUNDING_CASE = (.5, (3., 1.8, 3.5, 2.15), (1., .35, 2.05, 2.), (3.2, 5.6, 2.7),
+                 3., 0, .7406538260)
+
+
 # (water depth, cap and buried layer (h, Vs, Vp, rho), halfspace, period,
 #  mode, phase speed seed). The third mode oscillates in the water.
 CASES = [
@@ -22,9 +29,7 @@ CASES = [
      2., 0, .3568938860),
     (4., (20., 3.45, 6., 2.7), (6., 2.4, 5., 2.5), (4.5, 8., 3.3),
      2., 2, 2.6756586202),
-    # A midpoint falls between the sign and count transitions on x86-64.
-    (.5, (3., 1.8, 3.5, 2.15), (1., .35, 2.05, 2.), (3.2, 5.6, 2.7),
-     3., 0, .7406538260),
+    ROUNDING_CASE,
 ]
 
 
@@ -76,22 +81,46 @@ def test_buried_waveguide(case):
     for delta in (1e-8, 1e-11):
         speeds = [c-delta, c+delta]
         assert [low.compute_mode_count(*args, v) for v in speeds] == [mode, mode+1]
-    with pytest.warns(d26.ConvergenceWarning, match="bed residual"):
+    with warnings.catch_warnings(record=True) as emitted:
+        warnings.simplefilter("error")
+        warnings.simplefilter("always", d26.ConvergenceWarning)
         s = d26.compute_dispersion(model, period=t, mode=mode,
                                    outputs=("phase_velocity", "group_velocity", "hv_ratio"))
-    assert s.diagnostics.status == "warning"
-    assert s.warning_reason == "bed_residual_exceeded"
-    assert s.diagnostics.mode_verified and s.diagnostics.level_mode_verified == [True]
-    assert d26.compute_mode_count(s) == mode
+    diag = s.diagnostics
+    assert diag.mode_verified and diag.level_mode_verified == [True]
     assert abs(s.phase_velocity-c) <= 1e-12
     assert s.group_velocity == pytest.approx(u, rel=1e-9)
-    assert math.isnan(s.hv_ratio) and s.diagnostics.availability["hv_ratio"] == "missing"
-    assert s.diagnostics.convergence_by_quantity["group_velocity"] == "not_evaluated"
-    assert math.isnan(s.diagnostics.relative_error)
+    assert diag.convergence_by_quantity["group_velocity"] == "not_evaluated"
+    assert math.isnan(diag.relative_error)
+    residual = abs(raw.compute_dispersion_value(*args, s.phase_velocity, "Rayleigh"))
+    if case == ROUNDING_CASE and diag.status == "ok":
+        assert not emitted and not s.warning_reason
+        assert residual <= .1
+        assert diag.convergence_by_quantity["phase_velocity"] == "converged"
+        assert math.isfinite(s.hv_ratio) and diag.availability["hv_ratio"] == "computed"
+        assert math.isnan(s.bed_residual_ppm) and math.isnan(s.root_bracket_width)
+        # An ordinary root can round to either side of the count jump.
+        sides = [low.compute_mode_count(*args, s.phase_velocity+dc) for dc in (-1e-11, 1e-11)]
+        assert sides == [mode, mode+1]
+        return
+
+    assert diag.status == "warning" and s.warning_reason == "bed_residual_exceeded"
+    assert any(issubclass(w.category, d26.ConvergenceWarning) and
+               "bed residual" in str(w.message) for w in emitted)
+    assert diag.convergence_by_quantity["phase_velocity"] == "not_converged"
+    assert d26.compute_mode_count(s) == mode
+    assert math.isnan(s.hv_ratio) and diag.availability["hv_ratio"] == "missing"
     assert 0 < s.root_bracket_width <= 1e-12
-    assert math.isfinite(s.bed_residual_ppm) and s.bed_residual_ppm > .1
-    assert s.bed_residual_ppm == abs(raw.compute_dispersion_value(
-        *args, s.phase_velocity, "Rayleigh"))
+    assert math.isfinite(s.bed_residual_ppm) and s.bed_residual_ppm == residual
+    if case == ROUNDING_CASE:
+        # The warning records failure of the original solve. The lower
+        # endpoint saved after recovery can have a smaller residual.
+        assert low.compute_mode_count(*args, s.phase_velocity+s.root_bracket_width) == mode+1
+        with pytest.raises(d26.Error) as exc:
+            d26.compute_dispersion(model, period=t, mode=mode, options=d26.Options(strict=True))
+        assert exc.value.code == "not_converged"
+    else:
+        assert s.bed_residual_ppm > .1
 
 
 @pytest.mark.filterwarnings("ignore:The bed residual check failed")
