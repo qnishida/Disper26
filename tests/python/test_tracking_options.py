@@ -50,6 +50,31 @@ def test_default_starts_at_longest_period_and_legacy_frequency_is_kept():
     assert all(s.diagnostics.mode_count_evaluations == 0 for s in unchecked.solutions)
 
 
+@pytest.mark.parametrize("verify, expected", [
+    (None, [False, False, False]),
+    ("endpoints", [True, False, True]),
+    ("every", [True, True, True]),
+])
+def test_explicit_verification_overrides_continuation(verify, expected):
+    result = solve(solid(), [8., 8.02, 8.04], method="continuation",
+                   c_guess=2.85, verify=verify, strict=True)
+    assert [s.diagnostics.mode_verified for s in result.solutions] == expected
+
+
+@pytest.mark.parametrize("kind", ["layer_cake", "grid"])
+@pytest.mark.parametrize("quantity", ["group_velocity", "hv_ratio"])
+def test_strict_curve_requires_convergence_for_each_output(kind, quantity):
+    model = solid(kind, "stiffness" if kind == "grid" else None)
+    # Use the loose phase threshold from test_public_api to isolate the
+    # missing error estimate for each optional Rayleigh observable.
+    options = d26.Options(max_steps=3, tolerance=1e-2, strict=True)
+    curve = d26.compute_dispersion_curve(model, periods=[8.], options=options)
+    assert curve.solutions[0].diagnostics.convergence == "converged"
+    with pytest.raises(d26.Error) as failure:
+        d26.compute_dispersion_curve(model, periods=[8.], outputs=(quantity,), options=options)
+    assert failure.value.code == "not_converged"
+
+
 @pytest.mark.parametrize('wave', ['Rayleigh', 'Love'])
 @pytest.mark.parametrize('start', ['short', 'long'])
 def test_initial_range_uses_two_counts_and_ignores_guess(wave, start):

@@ -28,7 +28,8 @@ same Hessian. Here L counts layers and N counts parameter directions.
 
 | Target | Variational method | Direct propagator method |
 |---|---|---|
-| First derivative (dc/dp, dU/dp) | Closed-form phase gradient, or first-order AD of the energy expression `U=I₃/(c·I₁)` | First-order AD of the propagator and implicit differentiation of the root |
+| Phase gradient (dc/dp) | Closed-form variational gradient | First-order AD of the propagator and implicit differentiation of the root |
+| Group gradient (dU/dp) | First-order AD of `U=I₃/(c·I₁)` | Nested second-order AD for `u_kernel_mode="full_ad"` |
 | Second derivative (d²c/dp²) | First-order AD of the variational gradient, O(L·N) | Nested second-order `HessianAD<N>`, O(L·N²) |
 
 The GRID material Hessian uses the variational method. Nested AD is used for
@@ -36,6 +37,11 @@ the spherical GRID interface Hessian row, `u_kernel_mode="full_ad"` for
 dU/dp and the full-AD layer-cake Hessian.
 Computing the U value by full AD once per level took about 0.1% of the total
 time in the historical timing below.
+
+Before computing derivatives, check the saved solution. A
+[seabed warning](public_api.md#seabed-residual-warnings) can confirm the
+mode index while leaving the speed uncertain. The shared API rejects
+derivatives of that solution with `bed_residual_exceeded`.
 
 ### Normalization at the seabed
 

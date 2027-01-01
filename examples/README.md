@@ -2,7 +2,8 @@
 
 Examples 1–3 use the high-level Python API (`import disper26 as d26`) for
 dispersion, eigenfunctions, sensitivity kernels and Hessians. Example 4 uses
-the low-level Python module for seabed compliance. All inputs are included.
+the low-level Python module for seabed compliance. Examples 5–7 return to
+the high-level API for gravity and seabed warnings. All inputs are included.
 A [Japanese edition](../example_jp/README.md) is available.
 
 ## Setup
@@ -37,9 +38,15 @@ Changing only $V_{SH}$ affects Love waves, so one Rayleigh curve represents
 both models. At 5 s the Love phase velocity rises from 3.184 to 3.339 km/s.
 At 20 s the difference is 0.040 km/s. Markers are spaced 1 s apart.
 
-Run `python -m examples.tracking_options` for the [tracking example](tracking_options.py). It sets the starting period, initial velocity interval and endpoint checks, with `on_violation="fallback"`. The default starts at the longest
-period and returns results in input order. The [shared API guide](../docs/public_api.md)
-describes the checks for each setting.
+Run `python -m examples.tracking_options` for the [tracking example](tracking_options.py).
+It starts at the longest period, sets an initial speed range and uses
+`on_violation="fallback"` to recover from tracking failures. Results follow
+the input order.
+
+With `verify="endpoints"`, `mode verified: False` at an interior period means
+the index was left unchecked. The calculation can still succeed. Verified
+endpoints alone cannot rule out a change of mode in between. Use
+`verify="every"` to check every period. See the [shared API guide](../docs/public_api.md).
 
 ### Rayleigh eigenfunctions at 8 s
 
@@ -103,8 +110,10 @@ python -m examples.gradient_convergence
 ```
 
 [gradient_convergence.py](gradient_convergence.py) uses
-`kind="grid"` and `interpolation="stiffness"` to interpolate stiffness between depth nodes.
-It varies `Options.max_steps`, the maximum Romberg level, and prints phase velocity, the accepted
+`kind="grid"` and `interpolation="stiffness"` to linearly interpolate
+stiffness and density between depth nodes.
+It varies `Options.max_steps`, the highest allowed Romberg level
+(`max_steps=5` allows levels 0 through 5). It prints phase velocity, the accepted
 level, estimated relative error and convergence status. The small level cap
 intentionally shows an unconverged result. The table reports the status, so
 the example suppresses duplicate `ConvergenceWarning` messages. The error
@@ -139,9 +148,96 @@ Both calls use the experimental [disper26.lowlevel.compliance](../docs/lowlevel_
 The example prints signed D/P and its derivative with respect to Vs at
 fixed Vp and density. The rows at 0.8 and 12.8 km below the bed appear
 twice because the kernel has a value on each side of the interface.
-Layer `-1` is the halfspace. The sediment derivative integrated over its
+In `layer_index`, sediment is layer 1, crust is 2 and mantle is −1.
+Their `layer_kernels` rows are 0, 1 and 2, respectively, because the
+integrals exclude water. The sediment derivative integrated over its
 full thickness is +0.100976 s/GPa for the external wave and −0.004056 s/GPa
 for the Rayleigh wave. These signs apply to the specified modes and periods.
+
+<a id="gravity-examples"></a>
+
+## 5. First-order gravity correction
+
+```sh
+python -m examples.gravity_phase_correction
+```
+
+[gravity_phase_correction.py](gravity_phase_correction.py) starts with the
+gravity-free Rayleigh fundamental mode at 100 s. The model has 3 km of water,
+20 km of crust and a mantle halfspace.
+
+- **Uniform gravity.** Pass `region="all"` to include all three media.
+  The default `"solid"` excludes water. Add `delta_c` to the reference
+  `phase_velocity` **once**.
+- **Layer-dependent gravity.** Multiply each entry in `layer_coefficients`
+  (s) by the local gravity (km/s²) and sum the shifts. The array includes
+  water and all other finite layers. Add the halfspace contribution using
+  `halfspace_coefficient` and the gravity in the halfspace.
+
+## 6. Direct Cowling dispersion
+
+```sh
+python -m examples.cowling_rayleigh
+```
+
+[cowling_rayleigh.py](cowling_rayleigh.py) solves for phase and signed group
+speeds with gravity. Compare the sea case with example 5 at the same period
+and uniform gravity of 0.00980665 km/s² (`region="all"`).
+
+| Calculation | Phase speed (km/s) |
+|---|---:|
+| Gravity-free reference | 4.050581 |
+| First-order prediction | 4.047010 |
+| Direct Cowling solution | 4.045996 |
+
+Here the first-order shift is −0.003571 km/s and the direct shift is
+−0.004585 km/s. They differ by about 22% of the magnitude of the direct
+shift. This difference does not measure numerical error. Use the first-order
+coefficients to examine layer contributions and the direct solver to obtain
+phase and group velocities at the specified gravity.
+
+The direct speeds already include gravity. Only the gravity-free reference
+has a verified mode index. If `diagnostics.status` is `"missing"`, the
+reference phase speed and both direct speeds are NaN and unusable.
+Check `diagnostics.missing_reason` to find out why the match failed.
+The wave may still exist.
+
+The example also tests a land model with the ocean removed. On land,
+`region="fluid"` applies zero gravity while preserving the requested value in
+`result.gravity`. Check `diagnostics.messages` even when `status` is `"ok"`.
+See the [direct solver limits](../docs/public_api.md#direct-cowling-rayleigh-dispersion).
+
+<a id="bed-warning"></a>
+
+## 7. When a verified mode has an uncertain speed
+
+```sh
+python -m examples.seabed_warnings
+```
+
+[seabed_warnings.py](seabed_warnings.py) uses a slow layer beneath a faster
+cap at a period of 4 s. Expect a `ConvergenceWarning`. The solver verifies
+the mode index across a narrow interval, but the seabed mismatch exceeds
+the limit. Neither the mismatch in ppm nor the interval width bounds the
+speed error.
+
+When `solution.warning_reason` is `"bed_residual_exceeded"`, check which
+outputs you can use.
+
+- **Phase velocity** is finite at the lower end of the root interval.
+  `d26.compute_mode_count(solution)` returns the requested index, but
+  phase velocity still has convergence status `"not_converged"`.
+- **H/V** is missing even if requested.
+- **Group velocity** may be missing. Check
+  `solution.diagnostics.availability["group_velocity"]`. An available
+  value passed a stability check at the two endpoints. Its accuracy remains uncertain.
+- **Derived calculations** such as eigenfunctions, energy integrals,
+  derivatives and gravity corrections reject this solution.
+
+To isolate the seabed check, the example requests only phase speed in
+strict mode and catches `not_converged`. Group velocity and Rayleigh H/V
+would fail strict mode even for a well-resolved root.
+See [seabed residual warnings](../docs/public_api.md#seabed-residual-warnings).
 
 ## Check the examples
 
@@ -152,8 +248,9 @@ python -m pytest -q tests/python/test_examples.py
 These tests run the same calculations and check the velocity ranges, requested
 convergence and improvement in the second-order prediction. They check the
 integrated sediment derivative against fresh solutions with perturbed Vs.
-They also run in the full Python regression suite. For historical data and figure reproduction,
-see the [paper guide](../paper/README.md).
+The full Python regression suite includes these checks and the tests for
+gravity shifts, direct speeds and warning diagnostics. For historical data
+and figure reproduction, see the [paper guide](../paper/README.md).
 
 <a id="advanced"></a>
 

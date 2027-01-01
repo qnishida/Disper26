@@ -101,16 +101,19 @@ eta = [1.0] * len(depth)
 
 ## 2. Roots and mode counts
 
-Use `"Rayleigh"` or `"Love"` and a positive `n_search`. In the four shared
-Python operations that accept a wave name, only `"Love"` and `"love"` select
-Love waves. Other spellings, including `"LOVE"`, select Rayleigh waves.
+Use `"Rayleigh"` or `"Love"` and a positive `n_search`. In `disper26.lowlevel`,
+`search_roots`, `compute_mode_count`, `compute_group_velocity_ad` and
+`compute_hv_ratio` select Love waves only for `"Love"` and `"love"`. Other spellings, including `"LOVE"`, select Rayleigh waves.
 Python's `search_roots` treats a nonpositive `n_search` as one interval.
 The low-level Fortran search rejects unknown wave names and nonpositive counts.
 
+To evaluate the residual at a trial phase speed, call
+`disper26py.compute_dispersion_value(layers, thicknesses, half_space, omega, c, wave_type)`.
+Pass angular frequency (rad/s) before speed (km/s). Both are positional floats.
+
 For ordinary Rayleigh waves under a uniform, gravity-free ocean, one
-water layer suffices. The solver [matches at the seabed](fluid_layers.md#matching-a-uniform-acoustic-ocean-at-the-seabed).
-The raw binding `disper26py.compute_dispersion_value` reports the signed
-weighted mismatch in ppm. The scale includes 0.6 times the solid horizontal
+water layer suffices. The solver [matches at the seabed](fluid_layers.md#matching-a-uniform-acoustic-ocean-at-the-seabed)
+and reports the signed weighted mismatch in ppm. The scale includes 0.6 times the solid horizontal
 displacement in traction units. The surface diagnostic in `get_rayleigh_minors`
 is unchanged. A small mismatch alone cannot certify a root. Check the sign
 and the mode count on both sides, especially near a vertical displacement node.
@@ -183,17 +186,19 @@ c_grid_velocity = grid_curve["phase_velocities"]
 print("GRID fallback count:", grid_curve["fallback_count"])
 ```
 
-For layer-cake models, `branch=0` selects the lowest-velocity root at
-initialization and recovery. `verify_branch=True` also checks the integer
-count of predicted roots. For GRID, `branch=0` specifies the mode order at
+For a layer-cake model without ocean gravity, `branch=0` selects the slowest
+root detected inside `(c_min, c_max)` at initialization and recovery.
+Even with `verify_branch=True`, those scans number roots within the interval.
+Only predicted roots are checked against the global integer count. For GRID, `branch=0` specifies the mode order at
 each level. The default `branch=None` follows the nearby root, with different
 runtime characteristics.
 
 For a uniform Cowling ocean, `verify_branch=True` also checks the global
 mode order at initialization and recovery. If the requested root lies
-outside `(c_min, c_max)`, the call raises an exception. The 20 s gravity
-wave in the [compliance example](#seabed-compliance) needs a lower bound
-below 0.031 km/s, for example `c_min=0.01`. Unchecked scans retain their
+outside `(c_min, c_max)`, the call raises an exception. For the ocean and crust in the
+[compliance example](#seabed-compliance), the external wave travels at
+about 0.13717 km/s at 100 s. At 20 s it slows to 0.03122 km/s, below the
+default `c_min=0.1`. Use `c_min=0.01` to include both periods. Unchecked scans retain their
 interval-relative numbering.
 
 The result also contains `relative_errors`, `converged_levels` and
@@ -285,12 +290,12 @@ dE/dp = sign(epsilon)*d(epsilon)/dp, not abs(d(epsilon)/dp).
 Across a smooth zero crossing predict abs(epsilon + gradient @ delta_p).
 The signed ratio is differentiable at a horizontal-displacement zero;
 the amplitude and normalized sensitivity (p/epsilon)*d(epsilon)/dp are not
-regular there. A vertical-displacement zero is a pole of the ratio: values
-and sensitivities are undefined (NaN), not clipped or replaced by zero.
+regular there. At a vertical-displacement zero, the ratio has a pole.
+The low-level API returns NaN for both the ratio and its sensitivities.
 The existing Love-wave and unrequested-output availability rules still apply.
 
 Even near a pole, a finite H/V value can vary strongly over the fixed
-relative perturbation of `compute_sensitivity_kernels_fd` (0.0001).
+relative perturbation of `compute_kernels_fd_layer_cake` (0.0001).
 Use automatic differentiation for the local sensitivity. For a numerical
 cross-check, vary the step and verify the same mode on both sides.
 
@@ -335,7 +340,8 @@ print(rayleigh["dp_ratio"])
 
 The example gives $R=-0.05683359$ for the external gravity wave and
 $R=-0.48599413$ for the Rayleigh wave. For `external_gravity` set
-positive internal fluid gravity in km/s² with the standard free surface.
+positive internal fluid gravity in km/s² and keep the standard free surface
+(`gravity_surface_scale=0`).
 The solver follows the compressible rigid-bed root as the pressure
 loading increases. The dry solid count and traction sign keep trials
 between the same dry poles. The solver checks for a reversal of loading
@@ -362,13 +368,15 @@ It does not apply to the external wave or its D/P kernels.
   factor of 1/km.
 - Give `depths` as increasing distances in km below the bed. The
   returned `depth` and `layer_index` include both sides of each requested
-  solid interface. Indices refer to the original input, with `-1` for
-  the halfspace. Omitting `depths` gives empty point arrays.
+  solid interface. In `layer_index`, water is layer 0. The integrated
+  kernel for a finite solid layer `i` is in row `i - 1` of each
+  `layer_kernels` array. The halfspace has index `-1` and occupies the
+  last row. Omitting `depths` gives empty point arrays.
 - `diagnostics` includes the branch, signed mode index, residual,
   continuation evaluation count, `solid_slope` ($-\partial R_s/\partial c$
   at fixed frequency) and denominator condition number. The residual is
   a scaled traction mismatch for gravity modes and a fractional Newton
-  correction for acoustic modes.
+  correction for `branch="rayleigh"`.
 - For the external wave, `diagnostics["log_t"]` gives
   $x=\log[(g/(\omega c))^2-1]$. Both kernel dictionaries include `log_t`
   derivatives. These and the D/P kernels can remain finite and nonzero

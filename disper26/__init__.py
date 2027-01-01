@@ -150,18 +150,35 @@ def compute_dispersion(model: Model, *, period: float, wave: str = "Rayleigh",
                         mode: int = 0, outputs: Sequence[str] = ("phase_velocity",),
                         options: Optional[Options] = None,
                         context: Optional[DispersionContext] = None) -> ModeSolution:
-    """Solve one mode at a period in seconds; optional values are otherwise None.
+    """Solve one mode at a period in seconds.
 
     With spherical_ba97, the default solid density exponent is 2 for Rayleigh
     and 5 for Love. See solution.eft for the applied exponents. A spherical
-    Layer-cake is flattened once per solve without GRID refinement.
+    layer-cake model is flattened once per solve without GRID refinement.
     A context reuses scratch capacity across calls.
-    Select phase_velocity, group_velocity and/or hv_ratio (signed y3/y1;
-    negative retrograde for k>0, z upward, ux=i*y3*exp(i(kx-omega*t))). All computation is
-    explicit; accessing a result property performs no further calculation.
-    Options(strict=True) requires verified accuracy for every requested output.
-    Unchecked continuation uses c_guess to select a nearby root without mode
-    counts. Its mode is a label; call compute_mode_count to inspect the root.
+
+    Select phase_velocity, group_velocity and/or hv_ratio. The signed H/V
+    ratio y3/y1 is negative for retrograde motion with k>0, z upward and
+    ux=i*y3*exp(i(kx-omega*t)). Reading a property performs no calculation.
+
+    Check diagnostics.status ("ok", "warning" or "missing") and warning_reason.
+    Inspect diagnostics.availability and diagnostics.convergence_by_quantity
+    for each output. Unrequested optional values are None. Missing values
+    can be NaN.
+
+    With warning_reason="bed_residual_exceeded", the mode index is verified
+    but phase and group speed accuracy is uncertain. Requested H/V is missing.
+    Group velocity can be NaN. A finite value passed only a stability check
+    across the root interval. Eigenfunctions, energy integrals, derivatives
+    and gravity corrections reject this solution.
+
+    Options(strict=True) requires convergence for each requested quantity
+    and raises an error if the final residual check fails. Group velocity
+    and Rayleigh H/V lack independent error estimates, so requesting either
+    fails in strict mode for both layer-cake and GRID models.
+
+    Mode verification is separate. Plain unchecked continuation selects
+    a nearby root using c_guess. See compute_dispersion_curve for overrides.
     """
     if context is None:
         return _checked(_api.compute_dispersion(model, period, wave, mode, outputs, _options(options)))
@@ -174,13 +191,15 @@ def compute_dispersion_cowling_rayleigh(model: Model, *, period: float, referenc
 
     Supply a gravity-free flat layer-cake model, optionally with a uniform
     ocean. Downward gravity (km/s²) acts on the solids including the halfspace
-    ("solid"), water ("fluid") or both ("all"). All layers participate.
+    ("solid"), water ("fluid") or both ("all"). The wave calculation always
+    includes all layers, even where gravity is zero.
     On land "fluid" applies zero gravity and records a diagnostic message.
 
     Only the gravity-free reference_mode (zero-based) has a verified index.
     A local match does not establish branch continuity across calls.
-    If diagnostics.status is "missing", the speeds and residual are NaN.
-    Inspect diagnostics.missing_reason before using the result.
+    If diagnostics.status is "missing", the reference phase speed, both
+    direct speeds and the residual are NaN. Inspect diagnostics.missing_reason
+    for the cause. The wave may still exist.
     """
     return _checked(_api.compute_dispersion_cowling_rayleigh(
         model, period, reference_mode, gravity, region))
@@ -194,15 +213,45 @@ def compute_dispersion_curve(model: Model, *, periods: Sequence[float], wave: st
 
     A shared context serializes calls. Use one context per worker for parallelism.
     Mode means phase-velocity order, not eigenfunction tracking across periods.
-    With method="continuation", verify_mode=False (or None) performs no mode
-    counts, including initial selection and recovery. Supply c_guess near the
-    desired root; mode is an unverified label. Use compute_mode_count explicitly
-    at selected solutions and GRID levels. Method="continuation_recover" counts
-    during initialization at each level and recovery after failed local tracking;
-    intermediate roots remain unverified. verify_mode=True verifies every root
-    in either method. Auto uses one startup group-velocity predictor on layer-cake models.
-    GRID uses level 0 for all-point verification, or levels 0 and 1 otherwise;
-    history disables this extra computation.
+    By default, tracking starts at the longest period. c_range overrides
+    c_guess for the initial search.
+
+    The method sets the default frequency of mode index checks. Neither
+    c_range nor on_violation changes this frequency.
+
+    - "standard" (default) and "mode_order" check every period at every
+      level used. Both reject verify_mode=False.
+    - "continuation" skips mode counts by default. Supply c_guess near the
+      desired root.
+    - "continuation_recover" checks the index at initialization and recovery
+      on each level by default.
+
+    For both continuation methods, verify_mode=None or False keeps these
+    defaults. verify_mode=True checks every root.
+
+    Use verify or verify_mode, never both. Explicit verify overrides the
+    default for all methods. "every" checks all periods, "endpoints" checks
+    the ends of each valid segment and "none" skips routine checks.
+
+    Setting verify (even "none") or c_range enables on_violation="fallback"
+    by default. This recovery counts modes. Choose "error" to raise
+    tracking_violation or "missing" to mark affected periods as missing.
+    If an endpoint check fails, this includes every period after the last
+    verified point through the failed endpoint.
+    For unchecked continuation without counts, omit verify, verify_mode,
+    c_range and on_violation.
+
+    strict=True keeps the same verification frequency but raises for missing
+    solutions even with on_violation="missing". An extra seabed residual
+    check using only normal displacement and traction can trigger a new
+    search. Inspect each solution's diagnostics and
+    warning_reason as described in compute_dispersion. A seabed warning
+    starts a new segment at the next period.
+
+    At each segment start, predictor="auto" may compute group velocity for the
+    next period. On GRID, this extra calculation is limited to level 0 when
+    checking every period, and to levels 0 and 1 otherwise. Setting
+    predictor="history" disables it.
     """
     if context is None:
         result = _api.compute_dispersion_curve(model, periods, wave, mode, outputs, _options(options))

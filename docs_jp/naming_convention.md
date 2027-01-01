@@ -38,7 +38,7 @@ Fortran の高水準 API は `disper26_api`、低水準 API は `disper26_lowlev
 | token | 意味 |
 |---|---|
 | `dispersion` | c（および U, H/V）をまとめて返す値 |
-| `dispersion_curve` | 単調な周期列に沿う位相速度cと収束・fallback診断の一括値 |
+| `dispersion_curve` | 複数周期の位相速度と収束・再探索の診断。共通 API は入力順と重複を保持する。低水準の一括計算では周期を重複なく昇順または降順に並べる。 |
 | `dispersion_cowling_rayleigh` | 背景重力を入れて直接求めた Rayleigh 波の位相速度と符号付き群速度 |
 | `gravity_correction` | 数値積分による位相速度と群速度の一次重力補正 |
 | `gravity_phase_correction` | 解析積分による位相速度の一次重力補正と積分済みの係数 |

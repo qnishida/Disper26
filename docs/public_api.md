@@ -72,7 +72,16 @@ in phase-velocity order. This ordering does not track eigenfunction identity.
 For a [uniform ocean with internal Cowling gravity](mode_counting.md#uniform-cowling-ocean),
 the index includes the external gravity wave. In the 3 km ocean example at
 100 s this gives `mode=0` for the gravity wave and `mode=1` for the first
-Rayleigh wave. The non-gravitating ocean retains its original indices.
+Rayleigh wave. For that Rayleigh wave the [direct Cowling solver](#direct-cowling-rayleigh-dispersion)
+uses `reference_mode=0` because it numbers the gravity-free roots.
+The direct solver leaves `diagnostics.mode_verified` false even at zero gravity.
+
+For the ordinary solver, set fluid gravity with `d26.Material`. For example,
+use `K = 1.03 * 1.5**2` and
+`water = d26.Material(1.03, K, K, K, 0., 0., gravity=0.00980665)`.
+Pass `water` in `layers` for `d26.create_layer_cake_model` or in `materials`
+for `d26.create_grid_model`.
+For the direct solver, use gravity-free water and pass gravity to the solve.
 For a flat GRID with a uniform ocean and isotropic solids, both stiffness
 and velocity interpolation preserve the prescribed fluid gravity. Use
 duplicate depths at the seabed to separate the water and solid nodes.
@@ -83,7 +92,7 @@ For signed seabed D/P and its solid sensitivities use the
 
 | Option | Default | Use |
 |---|---|---|
-| `max_steps` / `tolerance` | 5 / 1e-10 | GRID phase and curve refinement, and frequency curvature |
+| `max_steps` / `tolerance` | 5 / 1e-10 | GRID phase and curve refinement (levels 0 through `max_steps`), and frequency curvature |
 | `max_levels` / `derivative_tolerance` | 5 / 1e-6 | GRID derivative refinement and error checks, depending on the [kernel request](#grid-kernel-levels) |
 | `root_tolerance` | 1e-12 | Root searches on individual meshes |
 | `num_sub_layers` | 10 | Within-layer sampling for operations taking this option |
@@ -96,29 +105,41 @@ Use 200 explicitly to reproduce those trapezoidal calculations.
 
 ### Mode selection and tracking
 
+The table assumes that you omit `verify`, `verify_mode`, `c_range` and `on_violation`.
+
 | `Options.method` | When the solver checks the mode index |
 |---|---|
 | `standard` (default) or `mode_order` | At every period and every level used |
 | `continuation_recover` | At each level's initial search and during recovery from local tracking failure |
 | `continuation` | Follows the nearby root with zero internal counts, including initialization and recovery, under the default tracking options |
 
-For `continuation`, supply `c_guess` near the desired root. The mode label is
-unverified. By default, `continuation_recover` checks the requested mode
-during initialization and recovery, which can require multiple counts. It
-skips routine checks at intermediate points and the endpoint. For either
-tracking method, `verify_mode=True` checks every point. `None` or `False`
-selects the behavior in the table. Both `standard` and `mode_order` reject `verify_mode=False`.
-Choose an explicit policy such as `verify="every"` in place of `verify_mode`.
+For `continuation`, supply `c_guess` near the desired root. The mode label
+remains unverified. With `continuation_recover`, initialization and recovery
+can each require multiple counts. The solver skips routine checks at
+intermediate periods and at the last period.
+
+Choose at most one verification option.
+
+- `verify_mode=True` checks every root. For both continuation methods,
+  `None` or `False` keeps the behavior in the table. The other two methods,
+  `standard` and `mode_order`, use the same search and reject `verify_mode=False`.
+- `verify` overrides the check frequency for any method. For a single period,
+  `verify="endpoints"` checks every level used because that period is an endpoint.
+
 Only roots actually checked have `level_mode_verified=True`.
 
 `predictor="history"` uses up to three recent points at the same level and
 information across levels. `"auto"` reuses group velocity U at the same level.
 Even when U is omitted from the output, auto can compute it at startup to
-predict the next period. This adds one AD evaluation for a layer-cake model.
+predict the next period. Tracking can restart after a missing solution or
+a seabed warning. At each start, the usual group speed calculation adds
+one AD evaluation for a layer-cake model.
 For GRID with checks at every period, it adds one at level 0. Other GRID
 tracking methods add at most two, at levels 0 and 1. No extra evaluation is
 needed for a single period, with no next distinct period, or for a frequency
 change exceeding 25%. A requested U output shares the evaluation.
+Where the Rayleigh solver uses the fluid-gravity energy integral for U,
+the calculation does not contribute to `predictor_ad_evaluations`.
 
 Unchecked auto tracking uses the prediction error to size its local search.
 From level 2 it also considers the adaptive cross-level search used by the
@@ -135,14 +156,18 @@ The C and Fortran names are `d26_api_compute_mode_count` and
 indices are zero-based in every language. An unavailable level raises an error.
 A mismatch neither triggers a search nor changes the solution's `mode`,
 `mode_verified` or `level_mode_verified`. The check applies to that one root.
+Rounding at the root can shift the count. Before inferring a change of mode,
+use [`disper26.lowlevel.compute_mode_count`](lowlevel_api.md#lowlevel-roots)
+on both sides of the root if you can reproduce the same layer mesh.
+For a high-level check, solve again with `verify="every"`, including for GRID.
 
 ```python
 periods = [5.0, 5.2, 5.4]
 curve = d26.compute_dispersion_curve(
     grid, periods=periods,
-    options=d26.Options(method="continuation", verify_mode=False, c_guess=3.0))
-last_mode = d26.compute_mode_count(curve.solutions[-1])
-first_coarse_mode = d26.compute_mode_count(curve.solutions[0], level=0)
+    options=d26.Options(method="continuation", c_guess=3.0))
+longest_mode = d26.compute_mode_count(curve.solutions[-1])
+shortest_coarse_mode = d26.compute_mode_count(curve.solutions[0], level=0)
 ```
 
 By default, internal tracking proceeds from longest to shortest period.
@@ -176,7 +201,7 @@ accurate. The flags neither measure the error nor verify the mode. The path
 fields describe the indicated methods on this mesh. They do not record
 separate calls with trapezoidal integration or direct propagation AD.
 
-With verification, auto uses the coarser root at the same period from
+When checking a root, auto uses the coarser root at the same period from
 level 1 onward. At level 0, auto can compute U on its first step even for
 phase-only output. It uses `dc/dω=(c/ω)(1-c/U)` for frequency changes up to
 25%, with history or a coarser level available as alternatives.
@@ -195,7 +220,7 @@ only the recovered levels. These flags are independent of convergence, and
 `strict=True` leaves the verification frequency unchanged. A stricter
 residual check can trigger the selected recovery policy.
 
-Inspect `predictors`, `fallback_reasons`, `fallback_count` and
+In `solution.diagnostics`, inspect `predictors`, `fallback_reasons`, `fallback_count` and
 `mode_count_evaluations` for the search history. `predictor_ad_evaluations`
 counts AD used for auto startup and explicit group-velocity prediction,
 including evaluations shared with a requested U. Before computing kernels, Hessians, eigenfunctions, energy integrals, gravity corrections
@@ -221,7 +246,7 @@ below for workspace reuse across calls.
 | `start` | `"long"` starts at the longest period, `"short"` at the shortest | `"long"` |
 | `c_range` | Initial phase-velocity interval `(lo, hi)` in km/s | Unspecified |
 | `verify` | `"none"` skips routine index checks, `"endpoints"` checks the ends of each valid segment, `"every"` checks every period | Method-specific |
-| `on_violation` | `"fallback"` searches for the requested index, `"error"` raises, `"missing"` reports a missing value | `"fallback"` with explicit verification or range settings |
+| `on_violation` | `"fallback"` searches for the requested index, `"error"` raises, `"missing"` reports a missing value | `"fallback"` when `verify` or `c_range` is set |
 
 ```python
 options = d26.Options(
@@ -231,8 +256,9 @@ curve = d26.compute_dispersion_curve(model, periods=[2., 5., 10., 20.], options=
 ```
 
 This example computes 20, 10, 5 and 2 s and returns results at 2, 5, 10 and
-20 s. Repeated periods are computed once. `c_range` overrides `c_guess` at
-every generated GRID level of the first valid period. If an overtone is
+20 s. Repeated periods are computed once. At the first valid period,
+`c_range` takes precedence over `c_guess` for a layer-cake model and at
+every generated GRID level. If an overtone is
 absent at the longest period, the interval applies at the first period where
 it exists. Bounds must be finite and positive with `lo < hi`. The search caps
 the upper bound at $0.9995\,V_{SV}$ for Rayleigh waves and $0.9995\,V_{SH}$
@@ -242,12 +268,20 @@ A verified initial range enclosing just the requested index and a finite
 sign change of the secular function permits a direct Brent solve. Tangencies
 or residual problems use the narrow-interval search.
 
-`verify` overrides the method's verification frequency and is mutually
-exclusive with `verify_mode`. With `verify="none"`, a scan checks that it
-resolves a single root. Its resolution limits detection of nearby roots,
-and the index is unverified. With `on_violation="fallback"`, recovery counts
-modes and selects the requested index. Plain `continuation` retains zero
-internal counts when verification, range and recovery options are omitted.
+`verify` overrides the verification frequency for any method. You cannot
+combine it with `verify_mode`. If you set `verify` or `c_range`, the default
+response to a tracking violation is `on_violation="fallback"`. Recovery
+counts modes to find the requested index. Use `on_violation="error"` to
+raise `tracking_violation` instead.
+
+With `verify="none"`, the initial search scans `c_range` if supplied.
+Without a range, it tries a local search first. If that fails at startup,
+it scans within ±20% of the prediction, clipped to the allowed speeds.
+Either scan must detect exactly one root to accept it. A scan can miss
+nearby roots and cannot verify the index. The same range scan applies to
+`method="continuation"` with `c_range` and no verification options.
+To keep `continuation` free of internal counts, omit `verify`, `verify_mode`,
+`c_range` and `on_violation`.
 
 `endpoints` checks each level's unextrapolated root at the first and last
 period of each valid segment. On an endpoint mismatch, automatic recovery
@@ -263,10 +297,11 @@ handled as missing gives `missing_reason="tracking_violation"`. Requested U
 and H/V are also missing. Unrequested quantities and Love H/V remain `None`.
 Tracking restarts after a gap and excludes missing points from the predictor
 history. Strict mode raises for missing results. Invalid input and unsupported
-conditions always raise. Kernels, Hessians, eigenfunctions, energy integrals and gravity
-corrections check the saved solution. Missing roots report `missing_solution`,
-and a tracked root belonging to a different mode reports `mode_mismatch` during
-derived calculations. The explicit mode-count operation returns the measured index.
+conditions always raise. With a missing solution, `compute_mode_count` and
+derived calculations raise `missing_solution`. For a stored root of another
+mode, `compute_mode_count` returns the measured index. Kernels, Hessians,
+eigenfunctions, energy integrals, frequency curvature and gravity corrections
+raise `mode_mismatch`.
 
 ### Model arrays
 
@@ -299,6 +334,24 @@ and Q corrections. Both names use the same solver.
 
 ## Results and diagnostics
 
+For each `ModeSolution`, read the diagnostics in this order.
+
+1. Read `diagnostics.status` and `diagnostics.messages`, even when the status
+   is `"ok"`. For `"missing"`, check `diagnostics.missing_reason`. A GRID
+   refinement that misses its tolerance gives `"warning"`. For a warning,
+   check `solution.warning_reason` for a [seabed warning](#seabed-residual-warnings).
+2. Look up each quantity in `diagnostics.availability`, for example
+   `diagnostics.availability["group_velocity"]`. `"computed"` means a value
+   was calculated. `"missing"` can give `NaN`. In Python, `"not_requested"`
+   and `"not_applicable"` give `None`.
+3. Inspect `diagnostics.convergence_by_quantity`. A failed check gives
+   `"not_converged"`. A quantity without an independent estimate can be
+   `"not_evaluated"`. For a layer-cake phase speed, `"converged"` records
+   successful root finding without an independent speed error estimate.
+4. Check `diagnostics.mode_verified` separately. It concerns the phase-speed
+   order of the root. Use `verify="every"` to check every period, even
+   when `strict=True`.
+
 Python argument type errors and unknown keywords raise `TypeError`. Python wrapper checks on array shapes and values can raise `ValueError`. The shared model and solver API raises `disper26.Error` with a machine-readable `code`.
 
 | Item | Contract |
@@ -315,15 +368,20 @@ Python argument type errors and unknown keywords raise `TypeError`. Python wrapp
 
 By default, an extrapolation that misses its tolerance returns a result and
 diagnostics, with a Python `ConvergenceWarning`. `Options(strict=True)`
-raises when the requested accuracy cannot be verified. Quantities without an
-independent error estimate, including some Hessians, report
-`convergence="not_evaluated"` and also fail in strict mode.
+raises if a requested quantity is missing, fails to converge or has
+`convergence="not_evaluated"` (as for some Hessians).
+For layer-cake phase velocity, passing strict mode confirms the root search
+and applicable residual checks. There is no independent speed error estimate.
 
-In `compute_dispersion`, `relative_error` estimates phase-velocity extrapolation error.
-Check `convergence_by_quantity` for each observable. Requesting U or Rayleigh H/V leaves
-overall accuracy `not_evaluated` even if phase velocity converged, so strict
-mode fails. Derived calculations use their own default options unless you pass options for that call. Root tracking uses
-the mode and root tolerance stored in the solution and generates additional
+For `compute_dispersion` and each solution from `compute_dispersion_curve`,
+`relative_error` estimates the phase-velocity extrapolation error.
+Check `convergence_by_quantity` for each observable. On both layer-cake
+and GRID models, requesting U or Rayleigh H/V leaves
+the overall `diagnostics.convergence` at `"not_evaluated"` if phase velocity
+converged. Strict mode then raises `disper26.Error` with code `not_converged`.
+
+Derived calculations use their own defaults unless you pass options to
+that call. Root tracking uses the mode and root tolerance stored in the solution and generates additional
 levels only as needed.
 
 ### Seabed residual warnings
@@ -331,26 +389,32 @@ levels only as needed.
 For ordinary Rayleigh waves under a uniform, gravity-free ocean, the
 [seabed residual](fluid_layers.md#matching-a-uniform-acoustic-ocean-at-the-seabed)
 uses horizontal motion on the solid side to stabilize its scale. Its
-magnitude in ppm does not estimate the speed error. Close to a vertical
-displacement node, H/V can be unreliable even for a verified mode with
-`status="ok"`. Solid eigenfunction amplitudes can become very large when
+magnitude in ppm does not estimate the speed error. Near a vertical
+displacement node the rounded speed can fall on either side of a count
+jump. A count at that speed alone can give the next index even when
+the interval confirms the requested mode. H/V can also be unreliable
+with `status="ok"`. Solid eigenfunction amplitudes can become very large when
 normalized to unit vertical displacement at the sea surface. Check amplitude
 and sensitivity estimates separately before using them near a node.
 
-`Options(strict=True)` also checks the mismatch using only normal
-displacement and traction. Both residuals must be finite and at most
-0.1 ppm in magnitude on each mesh before prediction or GRID extrapolation.
-When `c_range` isolates the requested mode, either residual can trigger
-one more search in mode order. The same rule applies to a verified GRID
-level initialized from a coarser mesh before it has any period history.
-These initial refinements apply under every `on_violation` policy.
-For a failed prediction at a level with period history or an unchecked
-initial range, a policy with recovery retries once and checks the new root. With
-`on_violation="error"` or `"missing"`, strict tracking raises
-`tracking_violation` in those cases. A root that fails the final residual
-check raises `not_converged`.
-Plain unchecked continuation never adds a mode count. If it finds no
-candidate, it raises `root_not_found` before the strict check.
+Even with `strict=False`, the weighted residual threshold for an ordinary
+root on each mesh is 0.1 ppm. With `Options(strict=True)`, the solver also
+checks the mismatch using only normal displacement and traction. Both residuals
+must be finite and at most 0.1 ppm in magnitude on each mesh before prediction
+or GRID extrapolation.
+
+In strict mode the response depends on the search stage.
+
+- **Verified initialization.** If `c_range` isolates the requested mode,
+  failure on either residual triggers one more search in mode order under
+  every `on_violation` policy. The same rule applies to a verified GRID root
+  initialized from a coarser mesh at a level with no period history.
+- **Prediction with period history or an unchecked initial range.** A policy
+  with recovery retries once and checks the new root. With
+  `on_violation="error"` or `"missing"`, these failures raise `tracking_violation`.
+- **Final residual check.** A root that fails this check raises `not_converged`.
+- **Plain unchecked continuation.** This search never counts modes. If it
+  finds no candidate, it raises `root_not_found` before the residual check.
 
 For a Rayleigh layer model with a uniform, gravity-free ocean and elastic
 solids, a mode trapped below a fast solid layer can couple very weakly to
@@ -368,10 +432,12 @@ and direct Cowling.
 
 For a bed warning, the solver saves the lower endpoint so that
 `compute_mode_count(solution)` returns the requested index. The solution
-reports the absolute weighted `bed_residual_ppm` there and the interval width
-`root_bracket_width` in flat-model km/s, before any spherical correction.
+reports the absolute weighted residual `solution.bed_residual_ppm` there
+and the interval width `solution.root_bracket_width` in flat-model km/s, before any spherical correction.
 The width is at most the tighter of `root_tolerance` and $10^{-12}$ km/s.
-Neither quantity estimates the physical error in the velocity. For other
+The interval brackets a sign change in the computed function. It cannot
+account for roundoff in evaluating that function. Neither the width nor the
+residual bounds the physical speed error. For other
 solutions the reason is empty and both numbers are NaN. C and Fortran
 expose the same keys through `d26_api_solution_info` and `%info`.
 
@@ -379,8 +445,9 @@ When requested, signed group velocity is returned only if its two AD
 evaluations agree across the interval to $10^{-9}$ relative plus 64 times
 binary64 machine epsilon in km/s. This is a stability check. Otherwise
 group velocity is NaN. Requested H/V is always NaN for this warning.
-Check `diagnostics.availability` for `"missing"`. Unrequested quantities
-remain absent. Eigenfunctions, energy integrals, sensitivities, Hessians,
+In `diagnostics.availability`, these NaN values have status `"missing"`.
+In Python, unrequested group velocity and H/V are `None` with status
+`"not_requested"`. Eigenfunctions, energy integrals, sensitivities, Hessians,
 frequency curvature and gravity corrections reject the solution with
 `bed_residual_exceeded`. A curve starts a fresh tracking segment after
 this point and never uses the warned velocity as a predictor.
@@ -727,6 +794,7 @@ direct $q=-2.275$. Rebuild spherical inversion caches after changing the EFT.
 ### Gravity correction
 
 Start from a gravity-free Rayleigh solution on a flat layer-cake model.
+Both corrections reject a solution with CPS speed corrections already applied.
 The first-order shifts estimate `delta_c = c(g) − c(0)` and, where available,
 `delta_u = U(g) − U(0)`. Add a shift to the reference prediction or subtract
 it from an observation. Both functions take a finite, nonnegative downward
@@ -796,12 +864,14 @@ the model.
 
 #### Sampled phase and group shifts
 
-`compute_gravity_correction` uses the perturbation formula with 40 subdivisions per
-layer and a relative angular-frequency difference step of 0.005 by default.
-Check convergence on the target model when changing these values. The result
+`compute_gravity_correction` uses `num_sub_layers=40` subdivisions per layer
+and a relative angular-frequency step of `domega_relative=0.005` by default.
+These are arguments to this call, independent of `Options.num_sub_layers`.
+Check convergence by varying both parameters on the target model, even
+when using the defaults. The result
 reports the original velocities and `delta_c` and `delta_u` separately.
 The sampled [gravity integral](energy_integral.md#rayleigh-gravity-post-correction)
-ends at the top of the halfspace. For a solid correction, extend the stack
+ends at the top of the halfspace. For `region="solid"` or `"all"`, extend the stack
 with identical halfspace material until both corrections converge over the
 period range of interest.
 
@@ -870,7 +940,10 @@ a second direct solution at zero gravity only when both calls succeed.
 Each region requires its own solve. The direct shifts need not add up.
 
 The function uses a private copy of a gravity-free flat layer-cake model
-with default gravity scales. It accepts a bare solid halfspace, isotropic
+with `gravity_internal_scale=1` and `gravity_surface_scale=0` (the defaults).
+Other scales raise `unsupported`. A single `gravity` applies throughout
+the selected region, so the direct solver cannot represent variation with depth.
+It accepts a bare solid halfspace, isotropic
 and stable VTI solids, and one or more identical acoustic water layers at
 the top. The direct propagator uses one [whole-layer update](compound_matrix.md#3-whole-layer-cowling-propagation)
 per finite solid, without subdivision or retry. The preceding gravity-free
@@ -918,7 +991,7 @@ operations.
 These outcomes leave the existence of a physical wave at finite gravity
 open. Very slow layers and closely spaced branches can defeat the local
 match. See [numerical limits](compound_matrix.md#32-numerical-limits).
-Preloaded material, unstable VTI solids and water with nonacoustic
+Materials with nonzero gravity, unstable VTI solids and water with nonacoustic
 stiffnesses raise `Error` with code `invalid_argument`.
 Unsupported models such as GRID, spherical geometry,
 buried fluids and stratified water raise `unsupported`. Unexpected numerical

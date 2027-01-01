@@ -64,7 +64,15 @@ GRIDは `interpolation="stiffness"` または `"velocity"` が必須。同じノ
 
 [一様な海水層に流体 Cowling 重力を入れた場合](../docs/mode_counting.md#uniform-cowling-ocean)は、
 海洋外部重力波も位相速度順に数える。水深 3 km、周期 100 秒の例では外部重力波が
-`mode=0`、Rayleigh 基本モードが `mode=1` となる。無重力時の番号は従来どおり。
+`mode=0`、Rayleigh 基本モードが `mode=1` となる。
+同じ Rayleigh 波を [Cowling 近似で直接計算](#direct-cowling-rayleigh-dispersion)するときは、
+重力なしの根を基準に数えるため `reference_mode=0` を指定する。直接解の `diagnostics.mode_verified` は
+重力加速度をゼロにしても偽のままである。
+
+通常の分散計算で海水に重力を設定するには、例えば `K = 1.03 * 1.5**2` として
+`water = d26.Material(1.03, K, K, K, 0., 0., gravity=0.00980665)` を使う。
+`water` は `d26.create_layer_cake_model` の `layers` または `d26.create_grid_model` の
+`materials` に含める。直接計算では重力なしの海水を用意し、計算時に重力加速度を渡す。
 一様な海水層と等方固体からなる平面 GRID では、弾性定数補間と速度補間の両方で
 海水層の重力を保持する。海底には同じ深さのノードを 2 つ設け、海水と固体を区別する。
 海底の D/P と固体物性に対する感度は低水準 API の
@@ -74,7 +82,7 @@ GRIDは `interpolation="stiffness"` または `"velocity"` が必須。同じノ
 
 | オプション | 既定値 | 用途 |
 |---|---|---|
-| `max_steps` / `tolerance` | 5 / 1e-10 | GRID の分散・曲線・周波数曲率の細分化 |
+| `max_steps` / `tolerance` | 5 / 1e-10 | GRID の分散・曲線（レベル 0 から `max_steps` まで）と周波数曲率の細分化 |
 | `max_levels` / `derivative_tolerance` | 5 / 1e-6 | GRID 微分の細分化と誤差判定。[カーネルの要求量](#grid-kernel-levels)により適用範囲が異なる |
 | `root_tolerance` | 1e-12 | 個々のメッシュでの根探索 |
 | `num_sub_layers` | 10 | この設定を取る演算の層内分割数 |
@@ -86,7 +94,8 @@ Layer-cake Love 波の Hessian で `integration="trapezoidal"` を指定する�
 
 ### モード選択と追跡
 
-分散計算の `Options.method` は次の方式を選べる。既定は `standard` のまま。
+分散計算では `Options.method` で追跡方式を選ぶ。既定は `standard`。
+次の表は `verify`、`verify_mode`、`c_range`、`on_violation` を省略した場合を示す。
 
 | method | mode count の使用 |
 |---|---|
@@ -94,70 +103,121 @@ Layer-cake Love 波の Hessian で `integration="trapezoidal"` を指定する�
 | `continuation_recover` | 各レベルの初期探索と、局所追跡失敗時の復帰探索で番号を確認 |
 | `continuation` | 初期探索・復帰も含め内部 count 0。近傍根を追跡 |
 
-`continuation` では `c_guess` を目的の根の近くに指定する。`mode` は未確認のラベル。
-`continuation_recover` は初期・復帰時に指定 `mode` を選ぶが、中間点の番号保証はない。
-定期的な確認や最終点の自動確認は行わず、初期・復帰探索ではカウンタを複数回使う場合がある。
-両追跡方式の `verify_mode=True` は全点確認に切り替える。
-`None` / `False` は表の方式を使う（recoverの初期・復帰確認は無効化しない）。
-`standard` と `mode_order` は `verify_mode=False` を拒否する。`verify="every"` などの方針を指定するときは `verify_mode` を省略する。`level_mode_verified` は実際に
-確認した根だけtrueとなる。端点の確認だけでは、途中で別のモードブランチ（mode branch）に移ったことを見落とす場合がある。
+`continuation` では目的の根に近い `c_guess` を指定する。モード番号は未確認のままである。
+`continuation_recover` は初期探索と復旧時に要求したモードを選ぶため、複数回カウントすることがある。
+中間の周期や最終周期での定期的な確認は行わない。
 
-`predictor="history"` は同じレベルの直近最大3点とレベル間情報を使う。
-`"auto"` は既に求めた同じレベルの群速度を再利用する。群速度を出力しない場合も、
-周期方向の予測に使うレベルの初回に群速度を計算して次点を予測する。
-layer_cakeは1回のADを追加する。毎周期確認するGRIDはlevel 0のみ1回、
-それ以外のGRID追跡はlevel 0・1だけ最大2回とする。
-次の異なる周期がない場合、周波数差25%超、単点計算では追加しない。
-群速度も出力する場合には、その計算を再利用する。
-確認なしautoは予測誤差に応じた局所区間を使い、レベル2以降では従来GRID曲線と
-同じレベル間の適応探索も候補にする。level間の変化が既存の直接Brent条件を
-満たす場合はその探索を優先し、それ以外は推定探索幅が狭い方を選ぶ。
-根と一緒に計算済み残差を受け取り、同じ残差判定を重複計算せずに行う。
-必要な地点ではPython/C++の `compute_mode_count(solution, level=-1)` を明示的に呼ぶ。
-1呼出しにつき整数カウンタを1回実行し、再探索や他レベルの確認は行わない。
-GRIDの `level` は保存済みレベル番号、`-1` は最後に生成したレベルを選ぶ。
-そのレベルの外挿前の根と対応するmeshを使用する。layer_cakeでは `0` または `-1`。
-Cは `d26_api_compute_mode_count`、Fortranは `compute_mode_count` を提供する。
-refinement levelは全言語で0始まり。
-戻り値は0始まりの整数mode番号。要求番号と異なっても再探索や自動修正は行わない。
-解の `mode`、診断の `mode_verified` / `level_mode_verified` は変更しない。
-一地点の確認は他の周期・レベルの番号保証ではない。保存されていないレベルはエラー。
+確認方法を変更する場合は、次のどちらか一方を指定する。
+
+- `verify_mode=True` は全点で根の番号を確認する。`continuation` と `continuation_recover` では
+  `None` と `False` は表の動作を保つ。`standard` と `mode_order` は同じ探索を使い、
+  `verify_mode=False` を拒否する。
+- どの方式でも `verify` が既定の確認頻度に優先する。単一周期ではその点が端点になるため、
+  `verify="endpoints"` で使用した全レベルを確認する。
+
+実際に確認した根だけが `level_mode_verified=True` になる。
+
+#### 次の周期の速度を予測する
+
+`predictor="history"` は、同じレベルの直近最大 3 点とレベル間の情報を使う。
+`predictor="auto"` は、同じレベルで計算済みの群速度を再利用する。
+群速度を出力しない場合でも、次の周期の予測に使うため、追跡開始時に群速度を計算することがある。
+
+欠損や海底残差の警告が出ると、次の周期から追跡をやり直す。通常の群速度計算では、
+追跡を開始するたびに次の回数だけ自動微分（AD）を追加する。
+
+- Layer-cake では 1 回追加する。
+- 全周期で番号を確認する GRID ではレベル 0 で 1 回、それ以外の GRID ではレベル 0 と 1 で最大 2 回追加する。
+- 単一周期の計算、次に異なる周期がない場合、周波数の相対変化が 25% を超える場合は追加しない。
+
+流体重力を考慮したエネルギー積分で Rayleigh 波の群速度を求める場合は、
+この計算を `predictor_ad_evaluations` に含めない。
+
+番号を確認しない `"auto"` 追跡では、予測誤差に応じて局所探索の区間を決める。
+レベル 2 以降では低水準 GRID 曲線と同じレベル間の適応探索も候補に加える。
+レベル間の変化が直接 Brent 探索の条件を満たす場合はその探索を優先し、
+それ以外は推定探索幅の狭い方を選ぶ。根とともに得た残差を再利用して重複計算を避ける。
+
+#### 保存した根のモード番号を調べる
+
+Python と C++ では `compute_mode_count(solution, level=-1)` を呼ぶ。
+C の関数名は `d26_api_compute_mode_count`、Fortran は `compute_mode_count` である。
+指定したレベルの外挿前の根と対応するメッシュについて、整数カウンタを 1 回だけ実行する。
+
+- GRID では保存済みのレベル番号を指定する。`-1` は最後に生成したレベルを選ぶ。
+- Layer-cake では `0` または `-1` を使う。保存されていないレベルを指定するとエラーになる。
+
+細分化レベルも戻り値の整数モード番号も、全言語で 0 始まりである。
+戻り値が要求番号と異なっても再探索は行わず、解の `mode` や診断の `mode_verified`、
+`level_mode_verified` は変更しない。確認の対象は指定した周期とレベルに限られる。
+根の位置では丸めでカウントがずれることがある。別のモードと判断する前に、
+同じ層構造のメッシュを再現できる場合は [`disper26.lowlevel.compute_mode_count`](lowlevel_api.md#lowlevel-roots)
+で根の両側のカウントを比較する。GRID を含め、高水準 API で番号を確認するには
+`verify="every"` で解き直す。
 
 ```python
 periods = [5.0, 5.2, 5.4]
 curve = d26.compute_dispersion_curve(
     grid, periods=periods,
-    options=d26.Options(method="continuation", verify_mode=False, c_guess=3.0))
-last_mode = d26.compute_mode_count(curve.solutions[-1])
-first_coarse_mode = d26.compute_mode_count(curve.solutions[0], level=0)
+    options=d26.Options(method="continuation", c_guess=3.0))
+longest_mode = d26.compute_mode_count(curve.solutions[-1])
+shortest_coarse_mode = d26.compute_mode_count(curve.solutions[0], level=0)
 ```
 
 曲線は既定で最長周期から最短周期へ内部計算するため、`c_guess` は最長周期の初期推定となる。
 従来の計算方向を指定するには `Options(start="short")` を使う。
 返却順は入力順なので、上の `[-1]` は入力の最後の地点を意味する。この例の二つのカウンタはともに `0` を返す。
-kernel/Hessianなど微分計算が要求する保存根の番号確認は従来通り別途行う。
-確認付きautoのレベル1以降では、同一周期の粗い根を使う。群速度予測を利用し得るのは
-レベル0であり、cのみを要求したautoでも初回に群速度を計算する。群速度による一次予測は
-`dc/dω=(c/ω)(1-c/U)` を使い、前の角周波数からの変化が25%以内の場合に候補とする。
-条件に応じて履歴や粗いレベルの情報へ切り替える。
-`"group_velocity"` はAD評価を許可し、出力にUを要求した場合はその評価を共用する。
-未要求の公開群速度は引き続きNone。局所追跡に失敗した場合、`continuation` は
-予測速度の±20%内の根を探索して最も近いものを選ぶ。既定の追跡設定で根がなければ `root_not_found` を返す。
-`continuation_recover` と全点確認の方式はモード順探索へ戻り、失敗したら例外を返す。
+カーネルや Hessian などの微分計算では、保存した根の番号を別途確認する。
 
-全方式で `solution.mode` は入力した要求番号であり、検出した実際の番号へ自動更新しない。
-特に `continuation_recover` の通常の追跡点でも、返す番号は未確認のラベルとなる。
-`diagnostics.mode_verified` はその解の全使用レベルを確認した場合だけtrueであり、
-`level_mode_verified` はレベルごとの状態。復帰が一部レベルだけなら全体は未確認。
-これらは数値収束と独立した確認状態。
-`strict=True` でもモードの確認頻度は変わらない。追加の残差判定に失敗すると、
-指定した回復方針に従って再探索する場合がある。`predictors`、`fallback_reasons`、
-`fallback_count`、`mode_count_evaluations` で経路を確認できる。
-`predictor_ad_evaluations` はautoの開始時および明示的な群速度予測のAD評価数
-（予測用評価を出力Uと共用する分を含む）であり、群速度出力の全AD評価数ではない。
-未確認解から固有関数・エネルギー積分・重力補正・感度・Hessian・周波数曲率を求める前には保存済みの各レベル根を再確認する。
-不一致の場合、PythonとC++ではコード `mode_mismatch` の例外が発生する。
-成功した確認は内部で共有し、公開の元の解・診断は変更せず、派生結果に確認状態を返す。
+#### Love 波の規格化を調べる
+
+Love 波では Python と C++ の `compute_love_normalization_diagnostics(solution, level=-1)`
+で、同じ保存根とメッシュについて振幅の規格化に伴うリスクを調べられる。
+呼び出したときだけ層を走査し、根の再探索、残差評価、モードの計数は行わない。
+
+| フィールド | 意味 |
+| --- | --- |
+| `level` | 調べた外挿前のメッシュのレベル |
+| `max_exponent` | 連続する減衰区間ごとに $\nu h$ を合計した値の最大値 |
+| `max_phase_exponent` | 下に伝播層がある減衰区間に限った最大値 |
+| `phase_risk`, `derivative_risk` | 上部または内部の減衰区間を上向きに伝播させると、仮数部の有効桁の半分を失う可能性がある |
+| `energy_risk` | 最下部の減衰区間も含め、片側からエネルギーを再構成する場合の同じリスク |
+| `phase_path` | `upward` |
+| `energy_path` | 有限層の一つでも解析的なモーメントの計算に両端を使う場合は `two_ended`、それ以外は `top_state` |
+| `derivative_path` | 解析的な弱形式で用いる `matched_cap` または `scaled_upward` |
+
+フラグは安定化前の誤差増幅の可能性を示す。指数を $x$、倍精度の機械イプシロンを
+$\epsilon$ とすると、判定条件は $\epsilon\exp(2x)\geq\sqrt{\epsilon}$ である。
+深部で大きく減衰すると、[安定化した積分](../docs/eigen_function.md#love-wave-reconstruction)
+が正確でも `energy_risk` が立つことがある。フラグから誤差の大きさやモード番号は分からない。
+各 `_path` はこのメッシュでの計算法を示す。別途実行した台形積分や直接伝播の自動微分の履歴は含まない。
+
+#### 予測と復旧の履歴を読む
+
+根の番号を確認するとき、`auto` はレベル 1 以降で同じ周期の粗いメッシュの根を使う。
+レベル 0 では、位相速度だけを要求した場合も初回に群速度を求めることがある。
+角周波数の相対変化が 25% 以内なら、`dc/dω=(c/ω)(1-c/U)` による一次予測を候補とする。
+条件に応じて履歴や粗いメッシュの情報に切り替える。`predictor="group_velocity"` では
+AD 評価を許可し、群速度 U を出力する場合はその評価を共用する。未要求の群速度は `None` となる。
+
+局所追跡に失敗すると、既定の追跡設定の `continuation` は予測速度の ±20% 以内を探索し、
+最も近い根を選ぶ。根がなければ Python では `disper26.Error`（`code="root_not_found"`）が発生する。
+`continuation_recover` と全点確認の方式ではモード順探索に戻る。
+
+どの方式でも `solution.mode` には要求した番号が残る。`continuation_recover` の通常の追跡点でも、
+番号が未確認の場合がある。`diagnostics.mode_verified` は使用した全レベルで確認した場合だけ真となる。
+一部のレベルだけを復旧した場合は `level_mode_verified` で個別の状態を調べる。
+番号の確認と数値収束は独立している。`strict=True` でも確認頻度は変わらないが、
+追加の残差判定に失敗すると指定した復旧方針に従って再探索することがある。
+
+探索履歴は `solution.diagnostics` の `predictors`、`fallback_reasons`、`fallback_count`、
+`mode_count_evaluations` で確認できる。`predictor_ad_evaluations` は `auto` の開始時と
+明示的な群速度予測で行った AD 評価を数える。出力 U と共用した評価も含むが、出力専用の評価は含まない。
+
+未確認の解から固有関数、エネルギー積分、重力補正、感度、Hessian、周波数曲率を求める前に、
+保存済みの各レベルの根を再確認する。番号が一致しないと、Python と C++ では
+コード `mode_mismatch` の例外が発生する。確認に成功した結果は内部で共有する。
+元の解と診断は変更せず、確認状態を派生計算の結果に記録する。
 
 これらの指定はPython/C++の型付き入口とFortranの `computation_options` で利用できる。
 Cは既存の `d26_api_options` を維持し、追加の `d26_api_tracking_options` を
@@ -176,7 +236,7 @@ Cは既存の `d26_api_options` を維持し、追加の `d26_api_tracking_optio
 | `start` | `"long"`: 最長周期から、`"short"`: 最短周期から | `"long"` |
 | `c_range` | 開始点の位相速度範囲 `(lo, hi)` [km/s] | なし |
 | `verify` | `"none"`: 通常の番号確認を省略、`"endpoints"`: 有効区間の開始・終了、`"every"`: 毎周期 | 上記のmethod別の動作 |
-| `on_violation` | `"fallback"`: 指定番号を再探索、`"error"`: 例外、`"missing"`: 欠損値 | 新しい確認・範囲設定では `"fallback"` |
+| `on_violation` | `"fallback"`: 指定番号を再探索、`"error"`: 例外、`"missing"`: 欠損値 | `verify` または `c_range` の指定時は `"fallback"` |
 
 ```python
 options = d26.Options(
@@ -186,19 +246,25 @@ curve = d26.compute_dispersion_curve(model, periods=[2., 5., 10., 20.], options=
 ```
 
 この例は20→10→5→2秒で計算し、結果は指定した2・5・10・20秒の順に返す。
-重複周期は一度だけ計算する。`c_range` は最初に解を得られる周期の各生成GRIDレベルに
-適用し、その開始点では `c_guess` を使わない。高次モードが最長の要求周期に存在しない場合、
+重複周期は一度だけ計算する。最初に解を得られる周期では、Layer-cake モデルでも
+GRID の各生成レベルでも `c_range` が `c_guess` に優先する。高次モードが最長の要求周期に存在しない場合、
 欠損周期を飛ばした最初の有効周期に範囲を適用する。
 範囲の両端は有限・正で `lo < hi` が必要。探索範囲の上端は、半無限媒質のS波速度を用いて
 Rayleigh波では $0.9995\,V_{SV}$、Love波では $0.9995\,V_{SH}$ に制限する。切り詰めた範囲が空なら入力エラーとする。
 初期範囲のモードカウントから指定したモードが1つだけ含まれると確認でき、区間の両端で分散関数が有限な値をとって根を挟む場合は、
 その区間で直接Brent法を使う。接する根や残差の問題には従来の狭い区間での探索を使う。
 
-`verify` を明示するとmethod別の確認頻度を置き換える。`verify_mode` との同時指定は拒否する。
-`verify="none"` の走査は、走査の分解能で検出できた根が1つであることだけを調べ、
-指定モードの番号や近接根の不在を保証しない。異常時に `on_violation="fallback"` を使うと、
-その復旧探索ではモード数を計算し、要求番号の根を選ぶ。
-新しい確認・範囲・復旧設定を省略した既存の `continuation` は、内部count 0の動作を保つ。
+`verify` を指定すると、どの方式でもその確認頻度が優先される。`verify_mode` とは併用できない。
+`verify` または `c_range` を指定した場合、追跡に異常があれば既定の `on_violation="fallback"`
+が働き、モード数を調べて指定番号の根を探し直す。`on_violation="error"` では例外
+`tracking_violation` が発生する。
+
+`verify="none"` の開始時に `c_range` があれば、その範囲を走査する。範囲の指定がなければ
+まず局所探索を試み、失敗した場合に限り、予測速度の ±20% と許容速度範囲が重なる部分を走査する。
+どちらの走査でも検出した根が 1 つの場合に限り採用する。近接した根を見落とすことがあり、
+番号は確認できない。`method="continuation"` で確認方法を指定せずに `c_range` を渡した場合も
+同様に指定範囲を走査する。
+`continuation` でモード数の計算を完全に省くには、`verify`、`verify_mode`、`c_range`、`on_violation` をすべて省略する。
 
 `endpoints` は各有効区間の最初と最後の、外挿前の各レベル根を確認する。
 終点で番号不一致を検出した自動復旧は、直前の確認済み地点から終点までを毎周期確認して
@@ -246,7 +312,24 @@ Q 補正後も保持され、C++・C・Fortran でも同じ規則を使う。計
 
 ## 結果と診断の契約
 
-Python 引数の型や未知のキーワードには `TypeError`、Python 側の配列形状や値の検証には `ValueError` が使われます。共有 API のモデル検証や計算エラーは `disper26.Error` の `code` で識別できます。
+各周期の解 `ModeSolution` は次の順に確認する。
+
+1. `diagnostics.status` が `"ok"` の場合も `diagnostics.messages` を読む。
+   `"missing"` なら `diagnostics.missing_reason` を調べる。GRID の細分化が指定精度に届かないと
+   `"warning"` になる。警告時は `solution.warning_reason` で[海底残差の警告](#海底残差に対する警告)かどうかを確認する。
+2. `diagnostics.availability["group_velocity"]` のように、量ごとに値の有無を確認する。
+   `"computed"` は計算済みを示す。`"missing"` なら値は `NaN` になりうる。
+   Python では `"not_requested"`（未要求）と `"not_applicable"`（適用外）の値は `None` になる。
+3. `diagnostics.convergence_by_quantity` で量ごとの収束を調べる。
+   `"not_converged"` は判定基準を満たさなかったことを示す。
+   独立した誤差推定がない量では `"not_evaluated"` となることがある。
+   Layer-cake の位相速度で `"converged"` が示すのは根探索の成功で、速度誤差の独立な推定値はない。
+4. `diagnostics.mode_verified` で位相速度順のモード番号を確認できたかを別途調べる。
+   `strict=True` でも、全周期で番号を確認するには `verify="every"` を指定する。
+
+Python で引数の型が違う場合や未知のキーワードを指定した場合は `TypeError` が発生する。
+配列の形状や値を Python 側で検査するときは `ValueError` が発生することがある。
+共通 API のモデル検証や計算のエラーは `disper26.Error` の `code` で識別できる。
 
 | 項目 | 契約 |
 |---|---|
@@ -261,13 +344,17 @@ Python 引数の型や未知のキーワードには `TypeError`、Python 側の
 | 所有権 | Python配列はコピー。Cハンドルは参照カウント、Fortranは代入・終了処理で管理 |
 
 既定では外挿が指定精度に届かなくても結果と診断を返す。Pythonは
-`ConvergenceWarning` を発行する。`Options(strict=True)` は要求精度を確認できない
-結果を例外にする。既存バックエンドが独立の誤差推定を返さないHessianなどは
-`convergence="not_evaluated"` とし、収束済みとは表示しない。この場合もstrictでは失敗する。
+`ConvergenceWarning` を発行する。`Options(strict=True)` では、要求した量が欠損、
+未収束、または一部の Hessian のように `convergence="not_evaluated"` の場合に例外が発生する。
+Layer-cake の位相速度で strict の判定に合格した場合、確認できたのは根探索の成功と
+適用対象の残差条件である。速度誤差の独立した推定はない。
 
-`compute_dispersion` の `relative_error` は位相速度の外挿誤差を推定する。
-`convergence_by_quantity` で量別の状態を確認できる。U または Rayleigh の H/V を要求した場合は、
-位相速度が収束していても全要求量の精度は `not_evaluated` となり、strictは失敗する。
+`compute_dispersion` の解と `compute_dispersion_curve` の各周期の解では、
+`relative_error` は位相速度の外挿誤差を推定する。
+`convergence_by_quantity` で量別の状態を確認できる。Layer-cake でも GRID でも、
+U または Rayleigh の H/V を要求した場合は、
+位相速度が収束していても全体の `diagnostics.convergence` は `"not_evaluated"` となり、
+strict では `disper26.Error`（`code="not_converged"`）が発生する。
 
 派生計算のOptionsは各呼び出しの設定であり、解のOptionsを暗黙に継承しない。
 根の追跡には解に保存したモード・root toleranceを使い、必要な追加レベルのみ生成する。
@@ -283,19 +370,20 @@ H/V の大きさや符号が不確かになったりする。海面の鉛直変�
 固有関数では固体側の振幅が非常に大きくなることがある。節の近くでは
 `status="ok"` でも、振幅やその感度の精度は別途確認する。
 
-`Options(strict=True)` の場合に限り、鉛直変位と法線応力だけで規格化した残差も
-各メッシュで確認する。両方の残差が有限で絶対値が 0.1 ppm 以下の根だけを、
-次の予測や GRID の外挿に使う。`c_range` の両端のモード数から要求したモードだけが
-区間に含まれると確認できた場合、どちらの残差で不合格になってもモード順に
-一度だけ再探索する。GRID で、まだ周期の履歴がないレベルを粗いメッシュの根から
-初期化し、候補のモード番号を確認できた場合も同様である。どちらの場合も
-`on_violation` の設定によらず再探索する。周期の履歴があるレベルでの予測や、
-モード未確認の初期区間で不合格になった場合は、
-回復する設定なら一度だけ再探索し、新しい根を再判定する。
-`on_violation="error"` または `"missing"` のときは、これらの失敗に対して
-`tracking_violation` を返す。最終的な残差判定に失敗すると
-`not_converged` を返す。既定のモード未確認の継続探索ではモード数を使わず、
-候補自体が見つからないときはこの確認に進む前に `root_not_found` を返す。
+各メッシュの通常の根に対する重み付き残差の判定基準は、`strict=False` でも 0.1 ppm である。
+`Options(strict=True)` では、鉛直変位と法線応力だけで規格化した残差も各メッシュで確認する。
+両方の残差が有限で絶対値が 0.1 ppm 以下の根だけを、次の予測や GRID の外挿に使う。
+
+strict モードでの再探索と例外は、探索の段階によって異なる。
+
+- **モード確認済みの初期探索**では、`c_range` が要求モードだけを含むと確認できれば、
+  どちらの残差で不合格になっても `on_violation` の設定によらずモード順に一度だけ再探索する。
+  GRID で周期の履歴がないレベルを粗いメッシュの根から初期化し、候補のモード番号を確認できた場合も同様である。
+- **周期の履歴があるレベルでの予測やモード未確認の初期区間**では、復旧する設定なら一度だけ再探索し、新しい根を再判定する。
+  `on_violation="error"` または `"missing"` の場合は、Python で `disper26.Error`（`code="tracking_violation"`）が発生する。
+- **最終的な残差判定**に失敗すると、例外コードは `not_converged` となる。
+- **既定のモード未確認の継続探索**はモード数を使わない。候補が見つからない場合は残差判定の前に
+  `disper26.Error`（`code="root_not_found"`）が発生する。
 
 重力なしの一様海水層と弾性固体からなる層モデルでは、高速度層の下に閉じ込められた
 Rayleigh 波の海底での振幅が極めて小さく、速度の丸めだけで重み付き残差が大きくなることがある。
@@ -307,21 +395,22 @@ Rayleigh 波の海底での振幅が極めて小さく、速度の丸めだけ�
 | --- | --- |
 | `diagnostics.status == "warning"` かつ `solution.warning_reason == "bed_residual_exceeded"` | モード数が指定番号から次の番号に変わる区間を確認した。`mode_verified` は真だが、位相速度は `convergence="not_converged"`。Python は `ConvergenceWarning` を発行する。 |
 | `diagnostics.missing_reason == "bed_interval_unverified"` | 指定モードを分離できず、要求した値は NaN。探索範囲外の `mode_not_found` と区別する。 |
-| `Options(strict=True)` | モード数を使った探索で海底残差の判定に失敗すると、警告付きの回復処理を行わず `not_converged` エラーを返す。 |
+| `Options(strict=True)` | モード数を使った探索で海底残差の判定に失敗すると、警告付きの回復処理を行わず、例外 `disper26.Error`（`code="not_converged"`）が発生する。 |
 
 海底残差の警告時には、`compute_mode_count(solution)` で指定番号を再確認できるように
-区間下端の速度を保存する。`bed_residual_ppm` はそこでの重み付き海底残差の絶対値（ppm）、
-`root_bracket_width` は球面補正前の平面モデルでの区間幅（km/s）である。
-幅の上限は `root_tolerance` と $10^{-12}$ km/s のうち小さい方。いずれも速度の物理的な
-誤差の推定値ではない。この警告がない解では理由は空文字、両数値は NaN。
+区間下端の速度を保存する。`solution.bed_residual_ppm` はそこでの重み付き海底残差の絶対値（ppm）、
+`solution.root_bracket_width` は球面補正前の平面モデルでの区間幅（km/s）である。
+幅の上限は `root_tolerance` と $10^{-12}$ km/s のうち小さい方。この区間が挟むのは数値計算した分散関数の符号変化であり、
+関数の評価自体に伴う丸め誤差は含まない。区間幅や残差から速度誤差の上限は求められない。この警告がない解では理由は空文字、両数値は NaN。
 C の `d26_api_solution_info`、Fortran の `%info` でも同名のキーを使う。
 
 群速度を要求した場合、区間両端で自動微分から得た符号付き群速度の差が、
 絶対値の大きい方の $10^{-9}$ 倍と倍精度機械イプシロンの 64 倍（km/s）の和以下なら
 値を返す。この判定は安定性の確認に限る。不安定な群速度と要求された H/V は NaN となり、
-`diagnostics.availability` は `"missing"`。未要求の量は従来どおり省略する。
-固有関数、エネルギー積分、感度、Hessian、周波数曲率、重力補正は
-`bed_residual_exceeded` エラーを返す。分散曲線ではこの点で追跡を区切り、
+`diagnostics.availability` の該当する項目は `"missing"` になる。
+Python では未要求の群速度や H/V は `None` で、状態は `"not_requested"` となる。
+固有関数、エネルギー積分、感度、Hessian、周波数曲率、重力補正を計算すると
+Python では `disper26.Error`（`code="bed_residual_exceeded"`）が発生する。分散曲線ではこの点で追跡を区切り、
 警告付きの速度を次の周期の予測に使わない。
 
 ### 符号付きRayleigh楕円率
@@ -618,6 +707,7 @@ EFT を変更したときは球面モデルの逆解析キャッシュを再生�
 ### 重力補正
 
 重力なしの平面 Layer-cake モデルで求めた Rayleigh 波の解を基準にする。
+どちらの補正にも CPS 速度補正後の解は使えない。
 `delta_c = c(g) − c(0)`、群速度も補正するときは `delta_u = U(g) − U(0)` を一次摂動で近似する。
 予測値を求めるときは基準値に足し、観測値を基準モデルと比較するときは観測値から引く。
 両関数とも、指定領域で下向きの重力加速度を一定とする。`gravity` は有限の非負値で、
@@ -671,7 +761,7 @@ C++ と Python の `get_capabilities` では `gravity_phase_correction` の手�
 [エネルギー積分との整合性検査](../docs/energy_integral.md#analytical-phase-sensitivity)では、
 保存した根でエネルギー積分から求めた群速度と基準解の群速度を比較する。
 モードが確認できても、極端に遅い堆積層がある場合や保存した根の精度が低い場合に検査に失敗することがある。
-このときは他の手法に切り替えずに `numerical_failure` を返す。
+このときは他の手法に切り替えず、Python では `disper26.Error`（`code="numerical_failure"`）が発生する。
 `root_tolerance` を緩めていた場合は、値を小さくして基準解を求め直してから再試行する。
 
 検査に合格しても、個々の有限層や半無限層の係数の相対精度は保証されない。
@@ -679,12 +769,15 @@ C++ と Python の `get_capabilities` では `gravity_phase_correction` の手�
 
 #### 数値積分による位相速度と群速度の補正
 
-`compute_gravity_correction` の既定値は層内 40 分割、角周波数の相対差分幅
-0.005 で、これらの値を変える場合は対象モデルで収束を確認する。結果は元の解を
+`compute_gravity_correction` の既定値は層内分割数 `num_sub_layers=40`、角周波数の相対差分幅
+`domega_relative=0.005` である。`Options.num_sub_layers` とは独立に関数に渡す。
+既定値を使う場合も、対象モデルで両方の値を変えて収束を確認する。結果は元の解を
 変更せず、補正前の速度と `delta_c` / `delta_u` を別フィールドで返す。
 [重力カーネルの数値積分](../docs/energy_integral.md#rayleigh-gravity-post-correction)は半無限層の上端までである。
-固体の補正を求めるときは、半無限層と同じ物性の有限層を加え、対象周期帯で
+`region="solid"` または `"all"` のときは、半無限層と同じ物性の有限層を加え、対象周期帯で
 `delta_c` と `delta_u` の両方が収束する深さを確認する。
+
+<a id="direct-cowling-rayleigh-dispersion"></a>
 
 ### Cowling 近似による Rayleigh 波の直接計算
 
@@ -747,7 +840,10 @@ Python の `ConvergenceWarning` は出さない。計算に成功すれば `stat
 重力ゼロでも直接計算し、両方の計算が成功したときだけ差を取る。
 各領域について個別に解く必要があり、領域別の変化量の和は全領域の変化量と一致するとは限らない。
 
-入力は重力を設定していない平面 Layer-cake モデルとし、重力の倍率には既定値を使う。
+入力は重力を設定していない平面 Layer-cake モデルとし、重力の倍率は既定の
+`gravity_internal_scale=1` と `gravity_surface_scale=0` を使う。
+ほかの倍率では `unsupported` となる。指定領域では `gravity` が一定なので、
+直接計算では重力加速度の深さによる変化は表せない。
 計算にはモデルのコピーを使う。固体半無限層のみ、等方・安定な VTI 固体の混在、
 表面に同一物性の音響流体層が複数ある場合にも対応する。直接法では各有限固体層を
 [層全厚の伝播式](../docs/compound_matrix.md#3-whole-layer-cowling-propagation)で一度に扱い、
@@ -787,9 +883,12 @@ Q 補正済みのモデルは補正時の周期でのみ評価できる。自己
 いずれも有限の重力で物理的に波が存在しないことを示すものではない。
 極低速度層がある場合や分枝が接近する場合は対応付けが難しい。
 [数値計算の限界](../docs/compound_matrix.md#32-numerical-limits)も参照。
-重力設定済みの物性、不安定な VTI 固体、音響流体の条件を満たさない海水には `Error` の `invalid_argument`、
-GRID、球面、埋没流体、成層した海水など対象外のモデルには `unsupported`、
-予期しない数値計算の失敗には `numerical_failure` を返す。
+次の場合、Python では `disper26.Error` が発生する。`code` で原因を区別できる。
+
+- `invalid_argument` は重力設定済みの物性、不安定な VTI 固体、音響流体の条件を満たさない海水を示す。
+- `unsupported` は GRID、球面、埋没流体、成層した海水など対象外のモデルを示す。
+- `numerical_failure` は予期しない数値計算の失敗を示す。
+
 例えば、極端に小さな正の重力加速度は半無限層の計算でスケーリングすると
 浮動小数点の正規化数の範囲を下回ることがある。重力なしの計算には `gravity=0` を使う。
 

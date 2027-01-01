@@ -136,8 +136,16 @@ Refinement: max_steps=5, max_levels=5, num_sub_layers=10, tolerance=1e-10,
 root_tolerance=1e-12, derivative_tolerance=1e-6.
 Mode selection: method='standard', predictor='auto', start='long', c_guess=None
 and c_range=None (km/s), verify_mode=None, verify=None, on_violation=None.
-Derivatives: backend='dual', integration='auto'. With strict=True every
-requested quantity needs verified accuracy. The default is strict=False.
+Derivatives: backend='dual', integration='auto'.
+For curves, start='long' or 'short' selects the longest or shortest period.
+Use verify='every' to check the mode index at every period.
+
+The default is strict=False. With strict=True, missing solutions, final
+residual failures and convergence states other than 'converged' raise an
+error. Extra seabed checks can trigger a new search. A layer-cake phase
+speed can pass without an independent error estimate. Requesting group
+velocity or Rayleigh H/V in a dispersion solve fails in strict mode on
+both layer-cake and GRID models.
 )doc")
 #define DISPER26_OPTION(field) .def_readwrite(#field, &Options::field)
         DISPER26_OPTION(max_steps) DISPER26_OPTION(max_levels)
@@ -194,9 +202,14 @@ requested quantity needs verified accuracy. The default is strict=False.
         .def_property_readonly("phase_velocity", &ModeSolution::phase_velocity)
         .def_property_readonly("group_velocity", &ModeSolution::group_velocity)
         .def_property_readonly("hv_ratio", &ModeSolution::hv_ratio)
-        .def_property_readonly("warning_reason", &ModeSolution::warning_reason)
-        .def_property_readonly("bed_residual_ppm", &ModeSolution::bed_residual_ppm)
-        .def_property_readonly("root_bracket_width", &ModeSolution::root_bracket_width)
+        .def_property_readonly("warning_reason", &ModeSolution::warning_reason,
+            "bed_residual_exceeded for a verified mode with uncertain velocity accuracy, otherwise empty.")
+        .def_property_readonly("bed_residual_ppm", &ModeSolution::bed_residual_ppm,
+            "Absolute weighted seabed mismatch in ppm at the saved lower endpoint, NaN without a bed warning. "
+            "It neither estimates nor bounds the speed error.")
+        .def_property_readonly("root_bracket_width", &ModeSolution::root_bracket_width,
+            "Width of the mode-count interval in flat-model km/s before any spherical correction, "
+            "NaN without a bed warning. It neither estimates nor bounds the speed error.")
         .def_property_readonly("period", &ModeSolution::period)
         .def_property_readonly("wave", &ModeSolution::wave)
         .def_property_readonly("mode", &ModeSolution::mode)

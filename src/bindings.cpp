@@ -1779,7 +1779,12 @@ PYBIND11_MODULE(disper26py, m) {
           py::arg("layers"), py::arg("thicknesses"), py::arg("half_space"),
           py::arg("omega"), py::arg("phase_velocity"), py::arg("wave_type") = "Rayleigh",
           "Deprecated alias. Use debug_mode_count.");
-    m.def("compute_dispersion_value", &py_calculateDispersionValue);
+    m.def("compute_dispersion_value", &py_calculateDispersionValue,
+          "Evaluate the secular residual. Pass layers, thicknesses (km), half_space, "
+          "omega (rad/s), phase_velocity (km/s) and wave_type in that order. "
+          "Use 'Rayleigh' or 'Love'. Only 'Love' and 'love' select Love waves. "
+          "For Rayleigh waves under a uniform gravity-free ocean this is the signed weighted "
+          "seabed mismatch in ppm. Its magnitude alone cannot identify a root or bound the speed error.");
     m.def("calculate_dispersion_value", &py_calculateDispersionValue,
           "Deprecated alias. Use compute_dispersion_value.");
     m.def("search_roots", &py_searchRoots);

@@ -38,7 +38,7 @@ Established verbs for other operations include `create_*`, `search_roots`,
 | Token | Quantity |
 |---|---|
 | `dispersion` | Phase velocity c, optionally with group velocity U and H/V |
-| `dispersion_curve` | Phase velocities along a monotonic period sequence with convergence and fallback diagnostics |
+| `dispersion_curve` | Phase velocities with convergence and fallback diagnostics. The shared API preserves input order and repeats. Low-level batch routines require strictly increasing or decreasing periods. |
 | `dispersion_cowling_rayleigh` | Direct Rayleigh phase and signed group speeds with background gravity |
 | `group_velocity`, `hv_ratio` | U or H/V returned individually |
 | `gravity_correction` | Sampled first-order gravity shifts of phase and group velocities |

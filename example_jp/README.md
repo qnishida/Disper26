@@ -4,6 +4,7 @@
 
 例 1〜3 では高水準 API（`import disper26 as d26`）を使い、モデルの作成から分散曲線・固有関数・感度・Hessian の計算までを試します。
 例 4 では低水準 API を使って海底コンプライアンスを求めます。
+例 5〜7 では高水準 API で重力の影響を調べ、海底残差の警告の読み方を学びます。
 論文で扱う手法から日常の利用に役立つものを選んだ例で、全図の再現は目的にしていません。
 入力は各スクリプト内にあり、別の研究用リポジトリや論文ソースは不要です。
 
@@ -39,7 +40,12 @@ $V_{SH}$ だけを変えるとLove波の位相速度が変化し、Rayleigh波�
 
 `python -m examples.tracking_options` で[追跡の例](../examples/tracking_options.py)を実行できます。
 開始周期、初期速度範囲、両端でのモード番号の確認を指定し、違反時には `on_violation="fallback"` で再探索します。
-既定では最長周期から計算し、入力順に結果を返します。各設定でのモード確認については [共通公開API](../docs_jp/public_api.md) を参照してください。
+既定では最長周期から計算し、入力順に結果を返します。
+
+`verify="endpoints"` で中間の周期に表示される `mode verified: False` は、
+モード番号が未確認という意味です。計算自体は成功している場合があります。
+両端で番号が一致しても、途中でモードが変わる可能性が残ります。
+全周期で番号を確認するには `verify="every"` を指定します。[共通公開 API](../docs_jp/public_api.md) も参照してください。
 
 ### 周期8秒のRayleigh波の固有関数
 
@@ -100,7 +106,8 @@ python -m examples.gradient_convergence
 
 [gradient_convergence.py](../examples/gradient_convergence.py) は `kind="grid"`、`interpolation="stiffness"` で
 弾性定数補間 GRID を作ります。深度ノード間で弾性定数と密度を線形補間し、
-Romberg の最大レベル `Options.max_steps` ごとに計算結果を表示します。
+Romberg の最大レベル `Options.max_steps` を変えて計算結果を表示します。
+例えば `max_steps=5` ならレベル 0 から 5 までの最大 6 段階を使えます。
 
 位相速度に加え、採用レベル、推定相対誤差、収束状態を確認します。
 小さいレベル上限での未収束は意図したものです。表に状態を表示するため、この例では
@@ -136,8 +143,86 @@ python -m examples.seabed_compliance
 
 表示するのは符号付き D/P と、Vp、密度を固定したときの Vs に対する感度です。
 海底下 0.8 km と 12.8 km には、界面の上下のカーネルを 1 行ずつ表示します。
-層番号 `-1` は半無限層です。このモデルと周期で堆積層全体の Vs を一様に変えた場合、
+`layer_index` では堆積層が 1、地殻が 2、半無限のマントルが `-1` です。
+`layer_kernels` は海水層を除くため、対応する行番号は順に 0、1、2 です。
+このモデルと周期で堆積層全体の Vs を一様に変えた場合、
 D/P の微分は外部重力波で +0.100976 s/GPa、Rayleigh 波で −0.004056 s/GPa です。
+
+<a id="gravity-examples"></a>
+
+## 5. 重力による位相速度の一次補正
+
+```sh
+python -m examples.gravity_phase_correction
+```
+
+[gravity_phase_correction.py](../examples/gravity_phase_correction.py) では、
+水深 3 km の海水層、厚さ 20 km の地殻、その下の半無限のマントルからなるモデルを使います。
+基準は重力を入れずに求めた周期 100 秒の Rayleigh 波の基本モードです。
+
+- **全領域に同じ重力加速度を与える場合**は `region="all"` を指定します。既定の `"solid"` では海水の寄与が抜けます。
+  基準の位相速度 `phase_velocity` に `delta_c` を一度だけ加えます。
+- **層ごとに重力加速度が異なる場合**は、`layer_coefficients` の各係数（秒）にその層の重力加速度（km/s²）を掛けて合計します。
+  係数の配列は海水を含む全有限層に対応します。半無限層の寄与は `halfspace_coefficient` に半無限層の重力加速度を掛けて別に加えます。
+
+## 6. Cowling 近似で分散を直接計算する
+
+```sh
+python -m examples.cowling_rayleigh
+```
+
+[cowling_rayleigh.py](../examples/cowling_rayleigh.py) では、重力を含む分散方程式から
+位相速度と符号付き群速度を求めます。海域の結果を例 5 と比較しましょう。
+周期は 100 秒、重力加速度は全領域で 0.00980665 km/s²（`region="all"`）です。
+
+| 計算方法 | 位相速度（km/s） |
+|---|---:|
+| 重力なしの基準解 | 4.050581 |
+| 一次補正による予測 | 4.047010 |
+| Cowling 近似の直接解 | 4.045996 |
+
+この例では重力による変化量が一次補正で −0.003571 km/s、直接解で −0.004585 km/s です。
+両者の差は直接解の変化量の大きさの約 22% です。この差から数値誤差は推定できません。
+各層の寄与を調べるには一次補正の係数を使います。指定した重力加速度での位相速度と群速度を
+求めるには直接計算を使います。
+
+直接解にはすでに重力の効果が含まれます。モード番号を確認できるのは重力なしの基準解だけです。
+`diagnostics.status` が `"missing"` なら、基準の位相速度と直接解の位相速度・群速度は
+すべて NaN で使えません。原因は `diagnostics.missing_reason` で確認します。
+計算結果が欠損していても、波が物理的に存在しないとは判断できません。
+
+海水層を除いた陸域でも計算します。陸域で `region="fluid"` を指定すると、
+計算に使う重力加速度はゼロですが、`result.gravity` には指定値が残ります。
+`status` が `"ok"` でも `diagnostics.messages` を確認してください。
+[直接解の適用範囲](../docs_jp/public_api.md#direct-cowling-rayleigh-dispersion)も参照してください。
+
+<a id="bed-warning"></a>
+
+## 7. モード番号を確認できても速度の精度が不確かな場合
+
+```sh
+python -m examples.seabed_warnings
+```
+
+[seabed_warnings.py](../examples/seabed_warnings.py) では、高速度層の下に低速度層がある
+モデルを周期 4 秒で計算します。狭い速度区間の両端でモード番号の変化を確認できますが、
+海底残差が上限を超えるため `ConvergenceWarning` が出ます。残差（ppm）や区間幅から
+速度誤差の上限は求められません。
+
+`solution.warning_reason` が `"bed_residual_exceeded"` のときは、出力ごとに扱いが異なります。
+
+- **位相速度**には根を挟む区間の下端の有限値が入ります。
+  `d26.compute_mode_count(solution)` は指定番号を返しますが、位相速度の収束状態は
+  `"not_converged"` です。
+- **H/V** は要求しても欠損します。
+- **群速度**の有無は `solution.diagnostics.availability["group_velocity"]` で確認します。
+  値が得られても、区間両端での安定性を確認しただけで、精度は保証されません。
+- **派生計算**では、この解から固有関数、エネルギー積分、微分、重力補正を求めることはできません。
+
+最後に、海底残差の影響を調べるため、位相速度だけを `strict=True` で再計算し、
+エラー `not_converged` を捕捉します。群速度と Rayleigh 波の H/V は、根が十分な精度で
+求まっても strict 判定に通らないため除外します。
+[海底残差の警告](../docs_jp/public_api.md#海底残差に対する警告)も参照してください。
 
 ## 例の検証
 
@@ -147,7 +232,8 @@ python -m pytest -q tests/python/test_examples.py
 
 同じスクリプトの計算部分を実行し、速度の範囲、指定精度での収束、二次近似の改善を
 確認します。堆積層の Vs を変えて連成根を求め直し、D/P の差分と層積分も比較します。
-通常の `tests/python` 回帰テストにも含まれます。
+重力補正量、直接解の速度、警告時の診断も確認します。
+これらは通常の `tests/python` 回帰テストにも含まれます。
 過去の固定データの再集計・図の再描画は [paper/README.md](../paper/README.md) を参照してください。
 
 <a id="advanced"></a>

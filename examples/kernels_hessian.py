@@ -38,7 +38,7 @@ def main():
     for delta_vs, exact, linear, quadratic in rows:
         print(f"{delta_vs:8.3f}  {exact:.9f}  {abs(linear-exact):12.3e}  "
               f"{abs(quadratic-exact):20.3e}")
-    print("Derivative convergence:", hessian.diagnostics.convergence)
+    print("Hessian convergence:", hessian.diagnostics.convergence)
 
 
 if __name__ == "__main__":

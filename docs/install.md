@@ -200,11 +200,21 @@ long-period mode diagnostics that use SciPy for trapezoidal integration.
 
 ```bash
 python -m pip install '.[test,paper]'
-python -c "import disper26, disper26py; print(disper26py.__file__)"
+python -c "import disper26, disper26py; print(disper26.__file__, disper26py.__file__)"
 python -m pytest -q tests/python/test_examples.py
 python -m pytest -q tests/python
-python tests/python/verify_integer_alignment.py
+PYTHONPATH="$PWD" python tests/python/verify_integer_alignment.py
 ```
+
+For development, rebuild in place as described above and check both
+`disper26.__file__` and `disper26py.__file__` in a fresh interpreter.
+Running a script by path puts its directory first on the import path.
+The command above adds the project root so the script can find the
+in-place extension even if another version is installed. Check that it
+prints ten roots and `SUCCESS`. A mismatch can still give exit status zero.
+
+To check the installed package separately, run the import check from
+outside the checkout with no project directory on `PYTHONPATH`.
 
 Some optional historical workflows also require the `paper` extra, which
 provides SciPy and Matplotlib. Inverse modelling uses the `inversion` extra:

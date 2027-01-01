@@ -911,8 +911,11 @@ python setup.py build_ext --inplace --force
 python tests/python/test_bran_mode_count.py
 python -m pytest tests/python/test_bran_mode_count.py \
   tests/python/test_mode_count_endpoint_reuse.py -q
-python tests/python/verify_integer_alignment.py
+PYTHONPATH="$PWD" python tests/python/verify_integer_alignment.py
 ```
+
+Set `PYTHONPATH` as shown to use the in-place build. Look for ten roots
+and the final `SUCCESS` line. The diagnostic can exit normally on a mismatch.
 
 `test_bran_mode_count.py` checks the counter against dispersion roots;
 `test_mode_count_endpoint_reuse.py` checks that the labels stay put when the

@@ -32,6 +32,18 @@ in the practice examples ([Japanese edition](example_jp/README.md)).
 For model parameters, units and solver options, see the [API guide](docs/public_api.md)
 ([Japanese edition](docs_jp/public_api.md)) or the [low-level API reference](docs/lowlevel_api.md).
 
+### Choosing a Python API
+
+Start with `disper26` for models, curves and derivatives. Use
+[`disper26.lowlevel`](docs/lowlevel_api.md) to scan a velocity interval
+or propagate a layer. The `disper26py` extension also exposes individual
+numerical methods. One installation provides all three imports.
+
+For Rayleigh waves, the [gravity examples](examples/README.md#gravity-examples)
+compare a first-order phase correction with a direct Cowling solve.
+Under a uniform ocean, the solver can verify a mode while its speed remains
+uncertain. See [how to check a seabed warning](examples/README.md#bed-warning).
+
 ## Theory and numerical methods
 
 - [Compound matrices](docs/compound_matrix.md), [eigenfunctions](docs/eigen_function.md), [energy integrals](docs/energy_integral.md) and [fluid layers](docs/fluid_layers.md)

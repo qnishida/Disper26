@@ -103,14 +103,19 @@ eta = [1.0] * len(depth)
 ## 2. 根探索とモードカウント
 
 波種には `"Rayleigh"` または `"Love"` を、`n_search` には正の整数を指定します。
-Python の共通関数で波種を受け取る4関数は、`"Love"` と `"love"` のときだけ Love 波を計算します。
+`disper26.lowlevel` の `search_roots`、`compute_mode_count`、`compute_group_velocity_ad`、
+`compute_hv_ratio` は、`"Love"` と `"love"` のときだけ Love 波を計算します。
 `"LOVE"` を含むその他の文字列は Rayleigh 波として扱います。
 Python の `search_roots` は `n_search` がゼロ以下のとき探索区間を1つとします。
 Fortran の低水準の根探索では、未定義の波種やゼロ以下の探索区間数はエラーになります。
 
+試行位相速度での残差は
+`disper26py.compute_dispersion_value(layers, thicknesses, half_space, omega, c, wave_type)`
+で求めます。角周波数（rad/s）、位相速度（km/s）の順に指定してください。どちらも浮動小数点数の位置引数です。
+
 重力を含めない通常の Rayleigh 波では、一様な海水は 1 層で指定できます。
 [海底で境界条件を合わせる](../docs/fluid_layers.md#matching-a-uniform-acoustic-ocean-at-the-seabed)ため、
-この場合の `disper26py.compute_dispersion_value` は重み付きの符号付き残差を ppm で返します。
+この場合は重み付きの符号付き残差を ppm で返します。
 正規化の分母には、応力の単位に換算した固体側の水平変位を重み 0.6 で含めます。
 `get_rayleigh_minors` は従来どおり海面の値を返します。残差が小さくても
 速度の精度は保証されません。特に海底の鉛直変位がゼロに近いときは、
@@ -180,12 +185,16 @@ c_grid_velocity = grid_curve["phase_velocities"]
 print("GRID fallback回数:", grid_curve["fallback_count"])
 ```
 
-Layer-cakeの `branch=0` は初回・再探索時の速度順の基本モードを選び、`verify_branch=True` は予測した根の整数カウントも確認します。GRIDの `branch=0` は各レベルで基本モードを指定します。既定の `branch=None` は近い根を追跡する経路で、モードブランチを指定した場合とは処理時間も異なります。
+海水に重力を入れていない Layer-cake では、初回と再探索で `branch=0` を指定すると、
+`(c_min, c_max)` 内で検出した根のうち位相速度が最も低いものを選びます。
+`verify_branch=True` でも、このときの番号は区間内の順序です。全体のモード番号と照合するのは予測した根だけです。
+GRID の `branch=0` は各レベルで位相速度順の先頭の根を指定します。既定の `branch=None` は近い根を追跡する経路で、モードブランチを指定した場合とは処理時間も異なります。
 
 一様な海水層で流体 Cowling 重力が有効な場合、`verify_branch=True` は初回と再探索でも
 全体の位相速度順で番号を確認します。指定した根が `(c_min, c_max)` の外にあれば
-例外になります。[コンプライアンスの例](#seabed-compliance)で周期 20 秒の外部重力波を
-含めるには、`c_min=0.01` のように下限を 0.031 km/s より小さく指定してください。
+例外になります。[コンプライアンスの例](#seabed-compliance)のモデルでは、外部重力波の位相速度は
+周期 100 秒で約 0.13717 km/s です。周期 20 秒では約 0.03122 km/s まで下がり、
+既定の下限 `c_min=0.1` を下回ります。両方の周期を計算するには `c_min=0.01` と指定してください。
 番号を確認しないスキャンでは従来どおり指定区間内の根を数えます。
 
 戻り値には `relative_errors`、`converged_levels`、`fallback_mask` もあります。fallbackは予測から通常探索へ戻ったことを示し、それ自体は失敗ではありません。Layer-cakeのレベルは `-1`、相対誤差は `NaN` です。バッチと単点計算の整合性・fallbackの回帰確認は [test_phase_velocity_curves.py](../tests/python/test_phase_velocity_curves.py) を参照してください。
@@ -269,9 +278,9 @@ GRIDでは値と勾配を符号付きで外挿します。一定物性の区間�
 振幅比 E = |ε| の微分は、ε ≠ 0 では sign(ε)·dε/dp です。
 水平変位がゼロを横切るときは |ε + 勾配 · Δp| から振幅を予測できます。
 滑らかなゼロ交差では符号付き比を微分できますが、振幅の微分と正規化感度
-(p/ε)·dε/dp は特異になります。鉛直変位がゼロの点は比の極で、値と感度は未定義です。低水準の比はこの極で NaN を返します。Love 波と未要求の出力には既存の可用性規則が適用されます。
+(p/ε)·dε/dp は特異になります。鉛直変位がゼロの点は比の極で、値と感度は未定義です。低水準 API ではこの極で比と感度が NaN になります。Love 波と未要求の出力には既存の可用性規則が適用されます。
 
-極の近くでは H/V が有限でも、`compute_sensitivity_kernels_fd` の固定の相対摂動幅（0.0001）の範囲で値が大きく変わることがあります。
+極の近くでは H/V が有限でも、`compute_kernels_fd_layer_cake` の固定の相対摂動幅（0.0001）の範囲で値が大きく変わることがあります。
 局所的な感度には自動微分を使ってください。差分で検算するときは摂動幅を変え、両側で同じモードを追えているか確認してください。
 
 <a id="seabed-compliance"></a>
@@ -311,7 +320,8 @@ print(rayleigh["dp_ratio"])
 ```
 
 上の例で $R$ は外部重力波が $-0.05683359$、Rayleigh 波が $-0.48599413$ です。
-`external_gravity` では流体の内部重力を正値（km/s²）、海面の補正をゼロにし、
+`external_gravity` では流体の内部重力を正値（km/s²）に設定し、
+通常の自由表面条件（`gravity_surface_scale=0`）のまま、
 圧縮性を含む剛体海底の根から連成根まで追跡します。
 海水層を除いた固体のモード数と海底応力の符号を使い、固体応答の極を越えないようにします。
 荷重を増やす各ステップの途中でも荷重とその傾きを調べます。分枝が折り返すなど、
@@ -332,7 +342,9 @@ print(rayleigh["dp_ratio"])
   層積分は固体の最上層から半無限層までを並べます。深さごとの値にはさらに 1/km が付きます。
 - `depths` に海底からの深さ（km）を昇順、重複なしで指定します。
   出力の `depth` と `layer_index` には指定した固体界面の上側・下側が含まれます。
-  層番号は入力に対応し、半無限層は `-1` です。深さを省略すると点の配列は空になります。
+  `layer_index` は海水層を 0 として数えます。有限の固体層 `i` の層積分は、
+  `layer_kernels` の各配列の `i - 1` 行目（0 始まり）にあります。
+  半無限層の番号は `-1` で、層積分は最終行です。深さを省略すると点の配列は空になります。
 - `diagnostics` には分枝、符号付きのモード番号、残差、根の探索での評価回数、
   `solid_slope`（周波数を固定した $-\partial R_s/\partial c$）、分母の条件数が入ります。
   残差は外部重力波では規格化した応力の不一致、Rayleigh 波では位相速度に対する
